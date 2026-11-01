@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/BuildingBlocks/">
+    <Project Path="src/BuildingBlocks/WayCargo.BuildingBlocks.Application/WayCargo.BuildingBlocks.Application.csproj" />
+    <Project Path="src/BuildingBlocks/WayCargo.BuildingBlocks.Domain/WayCargo.BuildingBlocks.Domain.csproj" />
+    <Project Path="src/BuildingBlocks/WayCargo.BuildingBlocks.Infrastructure/WayCargo.BuildingBlocks.Infrastructure.csproj" />
+    <Project Path="src/BuildingBlocks/WayCargo.BuildingBlocks.Presentation/WayCargo.BuildingBlocks.Presentation.csproj" />
+  </Folder>
+  <Folder Name="/src/Host/">
+    <Project Path="src/Host/WayCargo.Api/WayCargo.Api.csproj" />
+  </Folder>
+</Solution>
