@@ -1,0 +1,287 @@
+# Контракты модулей WayCargo v1
+
+Спецификация для первого контрактного PR A и B. Сигнатуры ниже — объявления C# в документации. Состояния, права HTTP, порядок блокировок и приёмку задаёт [ТЗ 2.1](../../FreightPlatform_TZ_Architecture_v2.1.md). Каждый интерфейс и его DTO находятся в `WayCargo.<Owner>.Contracts.V1`; для общих типов обмена используется BuildingBlocks. Адаптеры доступа к БД и Geoapify принадлежат Infrastructure и не попадают в Contracts. Ссылки направлены от составных снимков к простым; Orders вызывает Matching, Matching читает Trips, Trips передаёт типы Routing и Packing, Packing принимает описания Cargo и Fleet. Обратная связь из Application другого модуля ссылается только на Contracts.
+
+## Общие соглашения
+
+Все record в примерах — публичные неизменяемые позиционные DTO v1. Для краткости опущены namespace и using (включая System.Collections.Immutable). ImmutableArray всегда инициализирован; пустой массив означает известное отсутствие элементов. Только тип с ? допускает null. Guid — UUIDv7, версии начинаются с 1. Время DateTimeOffset с нулевым смещением. Имя поля определяет единицу. JSON camelCase, enum — строка с именем значения, все long и decimal на проводе — строки по ТЗ §2. Например, {"massKg":"0.001","volumeM3":"0.000000001","distanceMeters":"9007199254740993","price":{"amount":"18000.00","currency":"RUB"}}. Координаты в GeoJSON — массивы [longitude,latitude]; в бизнес-DTO — именованные свойства. Значения из UI и непривилегированных команд не являются источником subjectId пользователя или разрешений.
+
+~~~csharp
+public sealed record Point(double Latitude, double Longitude);
+public sealed record Window(DateTimeOffset Start, DateTimeOffset End);
+public sealed record SizeMm(int LengthMm, int WidthMm, int HeightMm);
+public sealed record Money(decimal Amount, string Currency);
+public sealed record Temperature(decimal MinCelsius, decimal MaxCelsius);
+public enum ReadMode { Snapshot, ForUpdate }
+public enum CargoState { Draft, Published, Assigned, Completed, Cancelled, Expired }
+public enum TripState { Draft, Planned, Active, Completed, Cancelled }
+public enum ApplicationState { Pending, Approved, Rejected, Withdrawn, Expired, Invalidated }
+public enum OrderState { Confirmed, Loaded, InTransit, Delivered, Closed, Cancelled }
+public enum StopKind { Start, Pickup, Delivery, Break, Waypoint, End }
+public enum StopState { Pending, Arrived, Completed, Skipped }
+~~~
+
+CargoState, Orientation, Place, Visit и Piece принадлежат Cargo.Contracts; TripState, StopKind и StopState — Trips.Contracts; ApplicationState и OrderState — Orders.Contracts. LoadOperation, Move, Placement и результаты проверок принадлежат Packing.Contracts. Packing ссылается только на общие значения и входные DTO Cargo/Fleet. Остальные перечисления и записи принадлежат модулю возвращающего их порта. Point, Window, SizeMm, Money, Temperature и ReadMode доступны обеим сторонам как общие типы обмена. Потребитель использует типы владельца без копий DTO.
+
+ReadMode.Snapshot — авторитетное чтение с версией. ForUpdate — блокировка корня до завершения уже открытой транзакции. Технический scope передаётся адаптерам через DI в рамках команды; публичные сигнатуры не передают соединение, DbContext, IQueryable. Вызов ForUpdate/транзакционной записи без общего scope считается ошибкой программирования. Координатор владеет единственными commit и rollback. Внутри транзакции исключены HTTP, расчёт укладки, работа с S3 и публикация в RabbitMQ.
+
+`Task<T?>` для чтения возвращает null для отсутствующего или скрытого объекта. Для прочих ожидаемых отказов адаптер сообщает типизированный ContractFailure с полями Code (string) и ResourceId (Guid?); это общий контракт ошибки исключения. Отмена пробрасывается как OperationCanceledException. Общие коды: Forbidden (403; скрытые объекты → 404), NotFound (404), StaleVersion/StateConflict/TermsChanged/Expired (409), InvalidInput (422), ProviderUnavailable (503), QuotaExceeded (429 с доступным Retry-After). Несовпадение пользовательского If-Match обрабатывает Presentation как 412. Таймаут/ошибка инфраструктуры не превращается в успех или нулевой расчёт. В таблицах ниже приведены дополнительные условия каждого порта.
+
+## A · Identity, Cargo
+
+~~~csharp
+public enum BusinessRole { Shipper, Driver, Administrator }
+public sealed record ActorSnapshot(Guid Id, long Version, bool Enabled, bool EmailConfirmed,
+    ImmutableArray<BusinessRole> Roles);
+public interface ICurrentActor { Guid? UserId { get; } }
+public interface IActorReader {
+    Task<ActorSnapshot?> GetAsync(Guid userId, ReadMode mode, CancellationToken ct);
+}
+
+public enum Orientation { XYZ, XZY, YXZ, YZX, ZXY, ZYX }
+public sealed record Place(Point Location, string DisplayAddress, string TimeZoneId);
+public sealed record Visit(Place Place, Window Window, long ServiceSeconds);
+public sealed record Piece(Guid Id, string Shape, SizeMm? Size, decimal MassKg, decimal VolumeM3,
+    ImmutableArray<Orientation> AllowedOrientations, bool Stackable, decimal? MaxTopMassKg,
+    bool UniformMass, Temperature? RequiredTemperature, ImmutableArray<string> Tags,
+    ImmutableArray<string> IncompatibleTags, bool ConstraintsKnown);
+public sealed record CargoSnapshot(Guid Id, long Version, Guid ShipperId, CargoState State,
+    Visit Pickup, Visit Delivery, ImmutableArray<Piece> Pieces, decimal TotalMassKg,
+    decimal TotalVolumeM3, Money OfferPrice, DateTimeOffset ExpiresAt);
+public interface ICargoReadService {
+    Task<CargoSnapshot?> GetAsync(Guid cargoId, ReadMode mode, CancellationToken ct);
+    Task<ImmutableArray<CargoSnapshot>> GetPublishedAsync(ImmutableArray<Guid> cargoIds,
+        CancellationToken ct);
+}
+public interface ICargoAssignmentPort {
+    Task AssignAsync(Guid cargoId, long expectedVersion, Guid orderId, CancellationToken ct);
+    Task CancelAssignmentAsync(Guid cargoId, long expectedVersion, Guid orderId, CancellationToken ct);
+    Task CompleteAsync(Guid cargoId, long expectedVersion, Guid orderId, CancellationToken ct);
+}
+~~~
+
+Identity определяет UserId из проверенной сессии, null у анонимного запроса/Worker. Для фоновых операций применяются отдельные обработчики с проверкой сохранённого владельца/полномочия. Авторитетные роли/блокировка читаются через IActorReader. Масса и объём Piece относятся к одному физическому месту, Id стабилен во всех расчётах. Cargo разворачивает группы только после проверки лимита. Для кубоида объём рассчитывает backend. UniformMass=true означает заданную в демо однородность, позволяющую брать геометрический центр; иначе модель осей требует отдельно поддерживаемых данных. Пустой RequiredTemperature означает отсутствие температурного требования только при ConstraintsKnown. Снимок для планирования существует после первой публикации (до неё GetAsync возвращает null); опубликованные условия сохраняются для Assigned/Completed/снятого груза. Данные подтверждённых грузов берутся из закреплённых при назначении снимков.
+
+| Порт | Потребитель и режим | Пример и обязательный тест |
+|---|---|---|
+| ICurrentActor | Presentation и Application всех модулей, без I/O | Подача использует UserId сессии; иной driverId в теле не меняет владельца. null → 401 на защищённом API |
+| IActorReader | Orders, Trips, Tracking, Documents; авторизованный сценарий, Snapshot/ForUpdate | Блокировка водителя между расчётом и выбором → Forbidden после повторного чтения; несколько пользователей блокируются в порядке UUID |
+| ICargoReadService | Matching и Orders; доверенное внутреннее чтение по заданию/отклику | GetPublishedAsync пачкой до 200 уникальных ID возвращает только актуальные Published, доступные по сроку, в порядке входа; отсутствующие пропускает. Тест: проекция ещё содержит Assigned |
+| ICargoAssignmentPort | Только координатор Orders в общей транзакции, после проверки участников и версии | Published v7 → Assigned v8 с orderId; отмена до погрузки проверяет тот же orderId, выбирает Published/Expired по часам БД; завершение → Completed. Чужой заказ, повтор с другой версией или гонка → StateConflict/StaleVersion и rollback |
+
+## B · Fleet и Routing
+
+~~~csharp
+public sealed record RearDoor(int LeftMm, int BottomMm, int WidthMm, int HeightMm);
+public sealed record Support(int Xmm, decimal TareReactionKg, decimal MaxReactionKg);
+public sealed record VehicleSpecSnapshot(Guid Id, long Version, Guid DriverId, bool Active,
+    string BodyKind, SizeMm? Interior, RearDoor? Door, decimal MaxPayloadKg, decimal MaxGrossKg,
+    SizeMm? Exterior, decimal? TareKg, ImmutableArray<Support> Supports,
+    Temperature? OperatingRange, ImmutableArray<string> Tags);
+public interface IVehicleReadService {
+    Task<VehicleSpecSnapshot?> GetAsync(Guid vehicleId, ReadMode mode, CancellationToken ct);
+}
+
+public sealed record GeocodeCandidate(Point Point, string Label, string? CountryCode,
+    string? Region, string? Kind, double? Confidence, string? TimeZoneId, string? ProviderPlaceId);
+public interface IGeocoder {
+    Task<ImmutableArray<GeocodeCandidate>> SearchAsync(string text, int limit, CancellationToken ct);
+    Task<GeocodeCandidate?> ReverseAsync(Point point, CancellationToken ct);
+}
+public interface IAddressAutocompleteProvider {
+    Task<ImmutableArray<GeocodeCandidate>> SuggestAsync(string text, int limit, CancellationToken ct);
+}
+public sealed record TruckProfile(SizeMm? Exterior, decimal? GrossKg, string Revision);
+public sealed record RouteRequest(ImmutableArray<Point> Stops, TruckProfile Profile);
+public sealed record MatrixRequest(ImmutableArray<Point> Sources, ImmutableArray<Point> Targets,
+    TruckProfile Profile);
+public sealed record Leg(long DistanceMeters, long DrivingSeconds);
+public enum Territory { DomesticConfirmed, ForeignDetected, Unknown }
+public sealed record RouteResult(ImmutableArray<ImmutableArray<Point>> Lines,
+    ImmutableArray<Leg> Legs, Leg Total, Territory Territory, bool? HasFerry, bool? HasToll,
+    Money? KnownTollCost, string ProviderRevision, string? Dataset, ImmutableArray<string> Warnings);
+public sealed record Cell(int SourceIndex, int TargetIndex, Leg? Estimate);
+public interface IRoutingProvider {
+    Task<RouteResult> RouteAsync(RouteRequest request, CancellationToken ct);
+    Task<ImmutableArray<Cell>> MatrixAsync(MatrixRequest request, CancellationToken ct);
+}
+~~~
+
+| Порт | Потребитель, доступ и транзакция | Пример и обязательный тест |
+|---|---|---|
+| IVehicleReadService (Fleet) | Trips, Matching, Orders, Documents для привязки файла машины; чтение внутреннее, caller проверяет driverId. При выборе — ForUpdate | Чужая машина скрыта в HTTP; смена спецификации между расчётом и подтверждением → StaleVersion. Пустые Supports → NeedsManualReview |
+| IGeocoder (Routing) | Cargo, Trips и авторизованный UI через Routing; только до блокировок | Запрос по полному адресу → варианты; reverse без совпадения → null. Неверная координата → InvalidInput. Регион и placeId могут отличаться при совпадении точки |
+| IAddressAutocompleteProvider (Routing) | Формы Cargo и Trips через API Routing, авторизация/лимит у API, вне транзакции | limit 1–5, короткий ввод даёт POI с Kind или пустой массив; таймаут даёт ProviderUnavailable, отмена прекращает запрос |
+| IRoutingProvider (Routing) | Trips/Matching, внутренний грузовой профиль, вне транзакции | A→B и B→A различаются. Для каждой запрошенной пары одна Cell с null при отсутствии данных; лишний/повторный индекс — InvalidProviderResponse (503). Route(A,B,C) возвращает два legs. Непригодный профиль/недостижимость → UnsupportedProfile/NoRoute (422); 429/5xx не подменяют профиль |
+
+RouteResult.Lines сохраняет границы частей MultiLineString и их порядок; на HTTP выдавать GeoJSON с longitude первым. Nullable bool у сведений о пароме/платной дороге означает «поставщик не сообщил». KnownTollCost — сумма для запрошенного маршрута в RUB из доступной оценки. При явном отсутствии платных участков это 0,00 RUB. При отсутствии надёжной суммы — null; если разность сборов по базовому и предложенному маршрутам неизвестна, экономика остаётся неполной. Ограничения размеров, числа точек, Matrix и времени определяются настройками адаптера, превышение → InvalidInput до HTTP.
+
+## B · Packing, Trips
+
+~~~csharp
+public enum PackingStatus { Feasible, ProvenInfeasible, NotFoundWithinBudget, NeedsManualReview }
+public enum LoadOperation { Pickup, Delivery }
+public sealed record Move(Guid StopId, Guid CargoId, Guid PieceId, LoadOperation Kind);
+public sealed record Placement(Guid PieceId, int Xmm, int Ymm, int Zmm, Orientation Orientation);
+public sealed record PackingInput(VehicleSpecSnapshot Vehicle, ImmutableArray<Piece> Pieces,
+    ImmutableArray<Placement> Onboard, ImmutableArray<Move> RemainingMoves);
+public sealed record PackingStep(Move Move, Placement Placement);
+public sealed record PackingPlan(string AlgorithmVersion, string InputHash,
+    ImmutableArray<PackingStep> Steps);
+public sealed record PackingResult(PackingStatus Status, PackingPlan? Plan,
+    ImmutableArray<string> Reasons);
+public sealed record Verification(bool Passed, ImmutableArray<string> Violations);
+public interface ILoadFeasibilityStrategy {
+    PackingResult Solve(PackingInput input, int maxExpansions, CancellationToken ct);
+}
+public interface ILoadPlanVerifier {
+    Verification Verify(PackingInput input, PackingPlan plan, CancellationToken ct);
+}
+
+public sealed record Stop(Guid Id, StopKind Kind, StopState State, Guid? CargoId, Guid? OrderId,
+    Visit Visit, DateTimeOffset? ActualAt);
+public sealed record TimedStop(Stop Stop, DateTimeOffset Arrival, DateTimeOffset Departure);
+public sealed record LegCapacity(Guid FromStopId, Guid ToStopId, decimal RemainingKg,
+    decimal RemainingM3);
+public sealed record RoutePlanSnapshot(long Version, ImmutableArray<TimedStop> Stops,
+    RouteResult Route, ImmutableArray<LegCapacity> Capacity);
+public sealed record CostProfile(decimal? LitersPer100Km, decimal? RubPerLiter,
+    decimal? OperatingRubPerKm, decimal? DrivingRubPerHour, decimal? ServiceWaitRubPerHour);
+public sealed record TripSnapshot(Guid Id, long Version, Guid DriverId, Guid VehicleId,
+    TripState State, Point OriginForCalculation, DateTimeOffset StartForCalculation,
+    DateTimeOffset LatestEnd, ImmutableArray<Window> Unavailable, long MaxExtraMeters,
+    long MaxExtraSeconds, long FrozenHorizonSeconds, CostProfile Costs,
+    RoutePlanSnapshot CurrentRoute, PackingPlan? CurrentPacking,
+    ImmutableArray<CargoSnapshot> Commitments, ImmutableArray<Placement> Onboard);
+public interface ITripSnapshotReader {
+    Task<TripSnapshot?> GetAsync(Guid tripId, ReadMode mode, CancellationToken ct);
+    Task<bool> HasCommitmentsAsync(Guid vehicleId, CancellationToken ct);
+}
+public sealed record TripChange(Guid TripId, long ExpectedVersion, Guid OrderId, Guid CargoId,
+    long VehicleVersion, RoutePlanSnapshot NextRoute, PackingPlan NextPacking, string PlanHash);
+public interface ITripPlanPort {
+    Task ApplyAssignmentAsync(TripChange change, CargoSnapshot assignedCargo, CancellationToken ct);
+    Task RemoveAssignmentAsync(TripChange change, CancellationToken ct);
+}
+public interface ITripOrderLifecyclePort {
+    Task CompleteStopAsync(Guid tripId, long expectedVersion, Guid orderId, Guid stopId,
+        StopKind kind, DateTimeOffset occurredAt, CancellationToken ct);
+}
+~~~
+
+Move — одна операция Pickup или Delivery над устойчивым ID места. Полный каталог Pieces включает остаток на борту и будущие погрузки; RemainingMoves упорядочен, включая операции в одной остановке. Placement для выгрузки указывает фактическое размещение снимаемого места. План связывается с каноническим входом (упорядочение полей, единиц, ID и ревизия алгоритма), verifier воспроизводит каждую операцию с Onboard. Feasible несёт Plan, остальные статусы — null и причины. Для пустого остатка допустим пустой проверенный план. TripSnapshot отдаётся для планируемого или активного рейса с рассчитанным CurrentRoute; черновик без плана даёт StateConflict при запросе планирования Matching. Commitments содержит закреплённые версии грузов; Stop связывает заказ, груз и операции, остановки рейса без груза имеют null. Для новой вставки до выбора OrderId равен null, при подтверждении Trips привязывает к заранее сгенерированному OrderId только новые остановки. Trip.Version меняется и при сдвиге оперативной базы, завершении остановки, изменении затрат или спецификации маршрута.
+
+| Порт | Потребитель, доступ и транзакция | Пример и обязательный тест |
+|---|---|---|
+| ILoadFeasibilityStrategy (Packing) | Matching и перепланирование Trips; чистый вызов вне транзакции, вход проверен владельцем | На одинаковом входе и бюджете идентичные шаги; вес выше предела → ProvenInfeasible, исчерпание поиска → NotFoundWithinBudget; неизвестная опора → NeedsManualReview |
+| ILoadPlanVerifier (Packing) | Matching/Trips перед применением плана; чистая независимая проверка без solver | Смещённое место блокирует прямую выгрузку; суммарная масса допустима, перегружена одна опора. Passed=false с конкретной причиной; отмена прекращает воспроизведение |
+| ITripSnapshotReader (Trips) | Matching, Orders, Tracking; Documents через доступ заказа; Fleet при изменении машины проверяет HasCommitmentsAsync под блокировкой Fleet (назначение берёт тот же Fleet) | v12 включает загруженное место с прежними координатами; неподходящий владелец → 404 в API. Уже подтверждённая загрузка блокирует изменение машины |
+| ITripPlanPort (Trips) | Только координатор Orders после проверки Cargo/Fleet и блокировки Trips; локальная транзакция обязательна | v12 → v13; Apply сохраняет маршрут, укладку и снимок груза. Remove до загрузки сохраняет проверенный остаток и предыдущие обязательства; чужой orderId, неверный planHash, версия/операция → StateConflict/StaleVersion |
+| ITripOrderLifecyclePort (Trips) | Orders, только в одной транзакции с переходом заказа; перевозчик из текущего рейса | CompleteStop(Pickup) переносит расчётные места в фактически загруженные; Delivery удаляет их. Выгрузка до погрузки, несовпадающий ID остановки/заказа → StateConflict. При повторе исходной команды по ключу операции не дублируются |
+
+## B · Matching и пересчёт плана
+
+~~~csharp
+public sealed record Inputs(long CargoVersion, long TripVersion, long VehicleVersion,
+    string RoutingRevision, string PackingRevision);
+public sealed record Economics(Money KnownExtraCosts, Money? ExtraProfit,
+    ImmutableArray<string> MissingCosts);
+public sealed record OfferTerms(Guid CargoId, Guid TripId, Guid VehicleId, Guid DriverId,
+    Guid ShipperId, Money Price, Window Pickup, Window Delivery, string TermsHash);
+public sealed record RecommendationSnapshot(Guid Id, Guid JobId, DateTimeOffset ValidUntil,
+    Inputs Inputs, OfferTerms Terms, RoutePlanSnapshot ProposedRoute, PackingPlan Packing,
+    long AdditionalMeters, long AdditionalDrivingSeconds, long AdditionalTotalSeconds,
+    Economics Economics, string PlanHash, ImmutableArray<string> Warnings);
+public interface IRecommendationReader {
+    Task<RecommendationSnapshot?> GetAsync(Guid recommendationId, Guid driverId, CancellationToken ct);
+}
+public interface IRecommendationRevalidator {
+    Task<RecommendationSnapshot> RecalculateAsync(RecommendationSnapshot submitted,
+        CargoSnapshot cargo, TripSnapshot trip, VehicleSpecSnapshot vehicle, CancellationToken ct);
+}
+public sealed record RemainingPlan(RoutePlanSnapshot Route, PackingPlan Packing, string PlanHash);
+public interface ITripReplanner {
+    Task<RemainingPlan> WithoutOrderAsync(TripSnapshot trip, VehicleSpecSnapshot vehicle,
+        Guid orderId, CancellationToken ct);
+}
+~~~
+
+| Порт | Потребитель, доступ и транзакция | Пример и обязательный тест |
+|---|---|---|
+| IRecommendationReader (Matching) | Orders при подаче; доверенный driverId по текущему актору, чтение без блокировок | Чужая рекомендация скрыта. По истекшему ValidUntil подача даёт Expired. Сохранённый снимок отклика переживает очистку кеша рекомендаций |
+| IRecommendationRevalidator (Matching) | Координатор Orders при выборе отправителем, вне БД-транзакции | На 20-й минуте исходная рекомендация истекла, отклик ещё Pending; пересчёт из submitted и свежих входов допустим. Новый TermsHash → Invalidated. Для укладки порт передаёт точную причину в ContractFailure с кодом ProvenInfeasible, NotFoundWithinBudget или NeedsManualReview (409). Каждый исход блокирует назначение. Исчерпание бюджета само по себе сохраняет Pending до истечения срока. Сбой провайдера → ProviderUnavailable |
+| ITripReplanner (Trips) | Orders перед отменой Confirmed, после проверки участника, вне блокировок | Убрать только незагруженный заказ, проверить маршрут/укладку оставшихся грузов. Погруженный груз → StateConflict; если проверенный остаток получить не удалось, все данные сохраняют прежнее состояние |
+
+Версия схемы DTO отделена от версии агрегата, алгоритма и адаптера. Версия маршрута при применении — следующая относительно активного RoutePlanSnapshot. Для TermsHash сериализовать по фиксированной схеме v1 идентификаторы сторон/машины/груза, фиксированную цену, существенные характеристики груза, окна, согласованные ETA, обещанную последовательность остановок, ограничения, дополнительные путь и время, показанную экономику и существенные предупреждения. Для PlanHash включить версии входов, упорядоченные stopId, временную шкалу, геометрию, вместимость, шаги укладки, ревизии расчёта. Поле OrderId у новых точек заполняется после выбора и исключается из обоих хешей этих точек. Повторный расчёт сохраняет идентификаторы новых остановок и мест. Правило канонизации v1 — UTF-8 компактного JSON с фиксированным порядком полей по объявлению DTO, числа по ТЗ §2 (decimal без лишних конечных нулей, кроме Money), UTC с фиксированными 7 знаками дробных секунд, Guid lowercase D, массивы в порядке исполнения, множества сортируются по ordinal. SHA-256 в lowercase hex. В первом PR заморозить общие входные байты и ожидаемые хеши на фикстуре. Для простой демонстрации изменение обещанных ETA или стоимости сравнивается по точному значению на согласованной отображаемой точности (секунды/копейки).
+
+## A · Orders, Documents и права на трекинг
+
+~~~csharp
+public sealed record OrderAccessSnapshot(Guid Id, long Version, Guid CargoId, Guid TripId,
+    Guid VehicleId, Guid DriverId, Guid ShipperId, OrderState State,
+    DateTimeOffset ConfirmedAt, DateTimeOffset? EndedAt);
+public interface IOrderReadService {
+    Task<OrderAccessSnapshot?> GetAsync(Guid orderId, ReadMode mode, CancellationToken ct);
+}
+public interface ITrackingAccessPolicy {
+    Task<Window?> GetVisibleWindowAsync(Guid orderId, Guid viewerId, CancellationToken ct);
+}
+public interface IApplicationInvalidationPort {
+    Task InvalidateForCargoAsync(Guid cargoId, long newCargoVersion, string reason,
+        CancellationToken ct);
+}
+public interface IOrderDisputePort {
+    Task SetOpenDisputeAsync(Guid orderId, long expectedVersion, bool isOpen, CancellationToken ct);
+}
+
+public enum DocumentPurpose { DriverLicense, VehicleDocument, DeliveryEvidence, DisputeEvidence }
+public enum DocumentState { Pending, Approved, Rejected, Available }
+public sealed record DocumentSnapshot(Guid Id, long Version, Guid OwnerId, Guid SubjectId,
+    DocumentPurpose Purpose, DocumentState State);
+public sealed record DocumentEligibility(Guid DriverDocumentId, long DriverDocumentVersion,
+    Guid VehicleDocumentId, long VehicleDocumentVersion);
+public interface IDocumentReader {
+    Task<DocumentSnapshot?> GetAsync(Guid documentId, ReadMode mode, CancellationToken ct);
+    Task<DocumentEligibility?> GetEligibilityAsync(Guid driverId, Guid vehicleId, ReadMode mode,
+        CancellationToken ct);
+}
+~~~
+
+| Порт | Потребитель, доступ и транзакция | Пример и обязательный тест |
+|---|---|---|
+| IOrderReadService (Orders) | Tracking, Reviews, Documents, Administration в авторизованном сценарии; Snapshot для чтения, ForUpdate для связанных команд | Сторона получает только свой заказ, для системной политики доверенный caller сверяет ID сторон. Отзыв для Delivered → StateConflict; доказательство другого заказа скрыто |
+| ITrackingAccessPolicy (Orders, A) | Tracking REST и SignalR; актуальное чтение перед подпиской/отправкой, без сетевого провайдера | Возвращает [ConfirmedAt, min(текущее время, предел доступа)] для допущенного участника активного рейса через Trips и Identity. Пустое пересечение, Closed/Cancelled, чужой заказ, отозванные права → null; после повторного подключения закрытый заказ недоступен |
+| IApplicationInvalidationPort (Orders) | Cargo при правке, отмене, истечении публикации, в транзакции изменения груза под его блокировкой | Цена v7→v8 — затронутые Pending со старой версией закрываются в порядке UUID, причины/история/Outbox записаны; повтор или запоздалый вызов не закрывает отклик на v8 |
+| IOrderDisputePort (Orders) | Administration при открытии и решении обращения в общей транзакции; авторство сверять через OrderAccessSnapshot | Один открытый спор на заказ (условный unique в Administration); изменение флага под заблокированным Order с проверкой версии. Открытие одновременно с автозакрытием даёт одно допустимое состояние; решение сохраняет аудит и снимает блокировку закрытия |
+| IDocumentReader (Documents) | Fleet/Trips/Matching/Orders проверяют допуск; Orders и Administration проверяют привязку доказательства. Только серверный сценарий, файл через этот порт не читается | Удостоверение + актуальный документ именно этой машины Approved → пара ID/версий; отсутствие, замена или отказ → null. Чужое доказательство или purpose → отказ. Конкурентная замена сериализуется с выбором по одному субъекту |
+
+SubjectId равен driverId для DriverLicense, vehicleId для VehicleDocument, orderId для доказательств. Владелец машины проверяется по Fleet, владелец удостоверения по Identity, участник по Orders. Для каждого проверяемого субъекта существует одна текущая ссылка на документ (unique purpose/subjectId). Загрузка замены, ручное решение и GetEligibilityAsync(ForUpdate) блокируют те же строки субъекта в стабильном порядке; замена повышает версию, прежний файл для очередной проверки не подходит. Отсутствие хотя бы одной строки всегда даёт отказ. Внешние проекции статуса служат только для отображения. Для доказательств состояние Available сразу после валидной записи; ручное подтверждение относится к DriverLicense и VehicleDocument. Личное удостоверение и документ машины не становятся доступны отправителю при назначении.
+
+## Протокол взаимодействия и контрольная трасса
+
+1. Matching получает груз C версии 7, рейс T версии 12 и машину V версии 3. При успешном verifier и финальном маршруте выпускает рекомендацию R до 10:15 UTC. Отправка R в 10:05 создаёт отклик P до 12:05. На другом рейсе другого перевозчика допускается Q для C. Текущий план T остаётся v12.
+2. Отправитель выбирает P в 10:30. Orders восстанавливает снимок из P, вызывает RecalculateAsync и сравнивает согласованные условия. При совпадении открывает транзакцию, блокирует участников, V, C, T, набор откликов C, проверяет актуальные документы. Проверяет срок через clock_timestamp() **после** получения блокировок. Чтение версий и запись новых строк разделены только операциями внутри текущей транзакции. При необходимости добавление новой строки Order с известным уникальным ID не требует захвата ранее существующего Order. Один и тот же порядок используется при подаче/отзыве/истечении, обновлении груза, отмене и открытии спора.
+3. Создаёт Order O, AssignAsync(C,7,O), ApplyAssignmentAsync(change,cargo), Approved для P, Invalidated для Q, Outbox и история. Закреплённый CargoSnapshot описывает согласованные характеристики v7; состояние и текущая версия Cargo изменятся в транзакции. T получает v13. Искусственный сбой после любого вызова оставляет Published, оба Pending и T v12. Повтор исходной успешной команды с тем же ключом возвращает O. Проигравший рейс не блокируется и не обновляется.
+4. Финализация использует авторитетные права/версии под блокировками без HTTP. Для подтверждённого заказа повтор «загружено» по исходному ключу возвращает записанный результат, другой ключ не позволяет повторно изменить борт. Пропущенная выгрузка препятствует закрытию рейса. При позднем фактическом событии нельзя задним числом перезаписать выполненную остановку.
+5. Если при первой проверке выявлено изменение условий или физическая недопустимость, повторно проверить исходные версии и Pending перед записью Invalidated. При гонке читать заново; сбой инфраструктуры допускает повтор. При истечении отклика во время ожидания возвращается Expired с терминальным переходом. TTL рекомендации проверяется только при подаче.
+
+## События и команды v1
+
+Имена ниже — routing keys с суффиксом .v1. В фигурных скобках перечислены альтернативные действия одного семейства. В каждом payload поля из строки обязательны, кроме явно помеченных ?. Для application.approved.v1 поле orderId обязательно и содержит ID созданного заказа. Тип идентификаторов Guid, время DateTimeOffset, reasonCode — string, версия — long. eventId уникален на факт, correlationId общий для одной команды, causationId указывает породившую команду/событие. envelope.schemaVersion = 1. Внепроцессные payload не включают внутренние снимки с адресами и деталями профиля.
+
+| Производитель → потребители | События и payload | Реакция |
+|---|---|---|
+| Cargo → Matching, карточки Mongo, Orders/уведомления | cargo.{published,revised,assigned,republished,completed,cancelled,expired}.v1: cargoId, shipperId, state (CargoState), orderId? | Версия в envelope; перечитать авторитетный снимок пачкой или применить tombstone. Повтор/нарушение порядка сохраняет максимальную версию |
+| Orders → Notifications, карточки откликов | application.{submitted,approved,rejected,withdrawn,expired,invalidated}.v1: applicationId, cargoId, tripId, driverId, shipperId, state (ApplicationState), expiresAt, orderId?, reasonCode? | Уведомить участников, при выборе закрыть прочие уже в исходной транзакции |
+| Orders → Notifications, Tracking, история Mongo, Reviews | order.{confirmed,loaded,in-transit,delivered,closed,cancelled}.v1: orderId, applicationId, cargoId, tripId, driverId, shipperId, state (OrderState), reasonCode? | Обновить карточку/историю, отозвать подписки и повторно проверить доступ |
+| Trips → Matching, Tracking | trip.{planned,plan-changed,activated,completed,cancelled}.v1: tripId, vehicleId, driverId, state (TripState), planVersion | Устаревший результат перепроверить, завершение отзывает доступ |
+| Fleet → Matching | vehicle.revised.v1: vehicleId, driverId | Устаревший снимок машины исключить по версии |
+| Documents → Notifications, карточки допуска | document.reviewed.v1: documentId, ownerId, subjectId, purpose (DocumentPurpose), state (DocumentState) | Уведомить владельца, показывать актуальное решение |
+| Identity → Tracking и доступ | user.suspended.v1: userId | Завершить подписки; каждый защищённый вызов проверяет действующее состояние |
+| Administration / Reviews → Notifications | dispute.{opened,resolved}.v1: disputeId, orderId; review.moderated.v1: reviewId, orderId | Участников получить через Orders, решение с причиной хранить в авторитетной истории |
+
+Единственная обязательная команда тяжёлого поиска — matching.compute.v1 с jobId, записывается вместе с заданием в Outbox. Повторное получение продолжает работу по lease и курсору. Периодическое истечение откликов и автозакрытие читают ограниченные пачки ID; обработчик заново берёт нужные блокировки. Повторная доставка одного факта сохраняет eventId; новое бизнес-событие получает новый eventId. Контрактные тесты сериализуют одно событие каждого семейства, проверяют повторную доставку, неизвестное дополнительное поле, отсутствие приватных данных и точность чисел.
+
+## Набор проверок для первого PR
+
+A и B фиксируют общие JSON-векторы и проверяют каждый порт по таблицам сначала на двойнике, затем на реализации владельца. Тест с двумя независимыми соединениями PostgreSQL покрывает одновременное подтверждение, смену цены, истечение под блокировкой, отзыв, замену документа, задержку проекции и откат после записи Trips. Проверка ссылок между сборками запрещает доступ к чужим Domain/Infrastructure. Снимки пересобираются из зафиксированных данных даже после удаления Redis. Для S3 нужен отдельный тест через настоящий приватный бакет: владелец и администратор получают временную ссылку, посторонний получает отказ, ссылка по истечении срока перестаёт работать.
