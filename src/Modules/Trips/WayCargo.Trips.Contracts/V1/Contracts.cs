@@ -1,0 +1,87 @@
+using System.Collections.Immutable;
+
+using WayCargo.BuildingBlocks.Application;
+using WayCargo.BuildingBlocks.Domain;
+using WayCargo.Cargo.Contracts.V1;
+using WayCargo.Fleet.Contracts.V1;
+using WayCargo.Packing.Contracts.V1;
+using WayCargo.Routing.Contracts.V1;
+
+namespace WayCargo.Trips.Contracts.V1;
+
+public enum TripState
+{
+    Draft,
+    Planned,
+    Active,
+    Completed,
+    Cancelled
+}
+
+public enum StopKind
+{
+    Start,
+    Pickup,
+    Delivery,
+    Break,
+    Waypoint,
+    End
+}
+
+public enum StopState
+{
+    Pending,
+    Arrived,
+    Completed,
+    Skipped
+}
+
+public sealed record Stop(Guid Id, StopKind Kind, StopState State, Guid? CargoId, Guid? OrderId,
+    Visit Visit, DateTimeOffset? ActualAt);
+
+public sealed record TimedStop(Stop Stop, DateTimeOffset Arrival, DateTimeOffset Departure);
+
+public sealed record LegCapacity(Guid FromStopId, Guid ToStopId, decimal RemainingKg,
+    decimal RemainingM3);
+
+public sealed record RoutePlanSnapshot(long Version, ImmutableArray<TimedStop> Stops,
+    RouteResult Route, ImmutableArray<LegCapacity> Capacity);
+
+public sealed record CostProfile(decimal? LitersPer100Km, decimal? RubPerLiter,
+    decimal? OperatingRubPerKm, decimal? DrivingRubPerHour, decimal? ServiceWaitRubPerHour);
+
+public sealed record TripSnapshot(Guid Id, long Version, Guid DriverId, Guid VehicleId,
+    TripState State, Point OriginForCalculation, DateTimeOffset StartForCalculation,
+    DateTimeOffset LatestEnd, ImmutableArray<Window> Unavailable, long MaxExtraMeters,
+    long MaxExtraSeconds, long FrozenHorizonSeconds, CostProfile Costs,
+    RoutePlanSnapshot CurrentRoute, PackingPlan? CurrentPacking,
+    ImmutableArray<CargoSnapshot> Commitments, ImmutableArray<Placement> Onboard);
+
+public interface ITripSnapshotReader
+{
+    Task<TripSnapshot?> GetAsync(Guid tripId, ReadMode mode, CancellationToken ct);
+    Task<bool> HasCommitmentsAsync(Guid vehicleId, CancellationToken ct);
+}
+
+public sealed record TripChange(Guid TripId, long ExpectedVersion, Guid OrderId, Guid CargoId,
+    long VehicleVersion, RoutePlanSnapshot NextRoute, PackingPlan NextPacking, string PlanHash);
+
+public interface ITripPlanPort
+{
+    Task ApplyAssignmentAsync(TripChange change, CargoSnapshot assignedCargo, CancellationToken ct);
+    Task RemoveAssignmentAsync(TripChange change, CancellationToken ct);
+}
+
+public interface ITripOrderLifecyclePort
+{
+    Task CompleteStopAsync(Guid tripId, long expectedVersion, Guid orderId, Guid stopId,
+        StopKind kind, DateTimeOffset occurredAt, CancellationToken ct);
+}
+
+public sealed record RemainingPlan(RoutePlanSnapshot Route, PackingPlan Packing, string PlanHash);
+
+public interface ITripReplanner
+{
+    Task<RemainingPlan> WithoutOrderAsync(TripSnapshot trip, VehicleSpecSnapshot vehicle,
+        Guid orderId, CancellationToken ct);
+}

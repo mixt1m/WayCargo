@@ -1,0 +1,34 @@
+using System.Collections.Immutable;
+
+using WayCargo.BuildingBlocks.Domain;
+using WayCargo.Cargo.Contracts.V1;
+using WayCargo.Fleet.Contracts.V1;
+using WayCargo.Packing.Contracts.V1;
+using WayCargo.Trips.Contracts.V1;
+
+namespace WayCargo.Matching.Contracts.V1;
+
+public sealed record Inputs(long CargoVersion, long TripVersion, long VehicleVersion,
+    string RoutingRevision, string PackingRevision);
+
+public sealed record Economics(Money KnownExtraCosts, Money? ExtraProfit,
+    ImmutableArray<string> MissingCosts);
+
+public sealed record OfferTerms(Guid CargoId, Guid TripId, Guid VehicleId, Guid DriverId,
+    Guid ShipperId, Money Price, Window Pickup, Window Delivery, string TermsHash);
+
+public sealed record RecommendationSnapshot(Guid Id, Guid JobId, DateTimeOffset ValidUntil,
+    Inputs Inputs, OfferTerms Terms, RoutePlanSnapshot ProposedRoute, PackingPlan Packing,
+    long AdditionalMeters, long AdditionalDrivingSeconds, long AdditionalTotalSeconds,
+    Economics Economics, string PlanHash, ImmutableArray<string> Warnings);
+
+public interface IRecommendationReader
+{
+    Task<RecommendationSnapshot?> GetAsync(Guid recommendationId, Guid driverId, CancellationToken ct);
+}
+
+public interface IRecommendationRevalidator
+{
+    Task<RecommendationSnapshot> RecalculateAsync(RecommendationSnapshot submitted,
+        CargoSnapshot cargo, TripSnapshot trip, VehicleSpecSnapshot vehicle, CancellationToken ct);
+}

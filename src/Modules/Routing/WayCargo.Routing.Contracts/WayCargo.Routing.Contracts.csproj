@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../../BuildingBlocks/WayCargo.BuildingBlocks.Domain/WayCargo.BuildingBlocks.Domain.csproj" />
+  </ItemGroup>
+</Project>

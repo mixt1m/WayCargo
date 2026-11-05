@@ -15,6 +15,21 @@
         "type": "Transitive",
         "resolved": "2.12.0",
         "contentHash": "0xB/be+f6qYOhvQPUrVsLrau+fkowYv6gt9RIkajMhwT7sZnqtcA797yW3bS5kgSje+AQW4xZgyLnW641YFioQ=="
+      },
+      "waycargo.buildingblocks.application": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.BuildingBlocks.Domain": "[1.0.0, )"
+        }
+      },
+      "waycargo.buildingblocks.domain": {
+        "type": "Project"
+      },
+      "waycargo.buildingblocks.infrastructure": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
+        }
       }
     }
   }

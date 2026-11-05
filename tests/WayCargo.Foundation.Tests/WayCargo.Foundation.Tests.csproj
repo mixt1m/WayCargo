@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../src/BuildingBlocks/WayCargo.BuildingBlocks.Infrastructure/WayCargo.BuildingBlocks.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/BuildingBlocks/WayCargo.BuildingBlocks.Presentation/WayCargo.BuildingBlocks.Presentation.csproj" />
+    <ProjectReference Include="../../src/Modules/Administration/WayCargo.Administration.Contracts/WayCargo.Administration.Contracts.csproj" />
+    <ProjectReference Include="../../src/Modules/Cargo/WayCargo.Cargo.Contracts/WayCargo.Cargo.Contracts.csproj" />
+    <ProjectReference Include="../../src/Modules/Documents/WayCargo.Documents.Contracts/WayCargo.Documents.Contracts.csproj" />
+    <ProjectReference Include="../../src/Modules/Fleet/WayCargo.Fleet.Contracts/WayCargo.Fleet.Contracts.csproj" />
+    <ProjectReference Include="../../src/Modules/Identity/WayCargo.Identity.Contracts/WayCargo.Identity.Contracts.csproj" />
+    <ProjectReference Include="../../src/Modules/Matching/WayCargo.Matching.Contracts/WayCargo.Matching.Contracts.csproj" />
+    <ProjectReference Include="../../src/Modules/Orders/WayCargo.Orders.Contracts/WayCargo.Orders.Contracts.csproj" />
+    <ProjectReference Include="../../src/Modules/Packing/WayCargo.Packing.Contracts/WayCargo.Packing.Contracts.csproj" />
+    <ProjectReference Include="../../src/Modules/Reviews/WayCargo.Reviews.Contracts/WayCargo.Reviews.Contracts.csproj" />
+    <ProjectReference Include="../../src/Modules/Routing/WayCargo.Routing.Contracts/WayCargo.Routing.Contracts.csproj" />
+    <ProjectReference Include="../../src/Modules/Trips/WayCargo.Trips.Contracts/WayCargo.Trips.Contracts.csproj" />
+    <None Update="Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

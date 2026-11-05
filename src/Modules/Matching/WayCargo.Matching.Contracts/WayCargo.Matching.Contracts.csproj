@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../../BuildingBlocks/WayCargo.BuildingBlocks.Domain/WayCargo.BuildingBlocks.Domain.csproj" />
+    <ProjectReference Include="../../Cargo/WayCargo.Cargo.Contracts/WayCargo.Cargo.Contracts.csproj" />
+    <ProjectReference Include="../../Fleet/WayCargo.Fleet.Contracts/WayCargo.Fleet.Contracts.csproj" />
+    <ProjectReference Include="../../Packing/WayCargo.Packing.Contracts/WayCargo.Packing.Contracts.csproj" />
+    <ProjectReference Include="../../Trips/WayCargo.Trips.Contracts/WayCargo.Trips.Contracts.csproj" />
+    <ProjectReference Include="../../Routing/WayCargo.Routing.Contracts/WayCargo.Routing.Contracts.csproj" />
+  </ItemGroup>
+</Project>
