@@ -1,0 +1,12 @@
+{
+  "results": [
+    {
+      "name": "Example Hotel",
+      "formatted": "Example Hotel, Example City",
+      "result_type": "amenity",
+      "country_code": "ru",
+      "lat": 54.0,
+      "lon": 101.0
+    }
+  ]
+}

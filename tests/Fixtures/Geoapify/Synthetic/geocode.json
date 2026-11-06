@@ -1,0 +1,19 @@
+{
+  "results": [
+    {
+      "formatted": "1 Example Street, Example City",
+      "street": "Example Street",
+      "housenumber": "1",
+      "city": "Example City",
+      "county": "Example District",
+      "state_code": "EX",
+      "country_code": "ru",
+      "result_type": "building",
+      "lat": 54.0,
+      "lon": 101.0,
+      "place_id": "synthetic-forward",
+      "timezone": { "name": "Asia/Irkutsk" },
+      "rank": { "confidence": 1, "match_type": "full_match" }
+    }
+  ]
+}

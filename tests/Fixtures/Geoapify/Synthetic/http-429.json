@@ -1,0 +1,11 @@
+{
+  "status": 429,
+  "headers": {
+    "Content-Type": "application/json",
+    "Retry-After": "2"
+  },
+  "body": {
+    "statusCode": 429,
+    "message": "Synthetic rate-limit response"
+  }
+}

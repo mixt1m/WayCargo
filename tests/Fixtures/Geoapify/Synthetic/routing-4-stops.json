@@ -1,0 +1,27 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "mode": "truck",
+        "distance": 25301,
+        "distance_units": "meters",
+        "time": 1850.75,
+        "legs": [
+          { "distance": 6600, "time": 490.25 },
+          { "distance": 11200, "time": 830.5 },
+          { "distance": 7500, "time": 530 }
+        ]
+      },
+      "geometry": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [[101.0, 54.0], [101.1, 54.0]],
+          [[101.1, 54.0], [101.1, 54.1]],
+          [[101.1, 54.1], [101.2, 54.1]]
+        ]
+      }
+    }
+  ]
+}

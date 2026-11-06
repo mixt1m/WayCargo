@@ -1,0 +1,17 @@
+{
+  "results": [
+    {
+      "formatted": "1 Example Street, Example City",
+      "street": "Example Street",
+      "housenumber": "1",
+      "city": "Example City",
+      "county": "Unrelated District",
+      "state_code": "ZZ",
+      "country_code": "ru",
+      "result_type": "building",
+      "lat": 54.0,
+      "lon": 101.0,
+      "place_id": "synthetic-reverse"
+    }
+  ]
+}

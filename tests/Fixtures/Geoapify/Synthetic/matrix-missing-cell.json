@@ -1,0 +1,17 @@
+{
+  "sources": [
+    { "original_location": [101.0, 54.0], "location": [101.0, 54.0] },
+    { "original_location": [101.2, 54.0], "location": [101.2, 54.0] }
+  ],
+  "targets": [
+    { "original_location": [101.0, 54.0], "location": [101.0, 54.0] },
+    { "original_location": [101.2, 54.0], "location": [101.2, 54.0] }
+  ],
+  "sources_to_targets": [
+    [{ "source_index": 0, "target_index": 0, "distance": 0, "time": 0 }],
+    [
+      { "source_index": 1, "target_index": 0, "distance": null, "time": null },
+      { "source_index": 1, "target_index": 1, "distance": 0, "time": 0 }
+    ]
+  ]
+}
