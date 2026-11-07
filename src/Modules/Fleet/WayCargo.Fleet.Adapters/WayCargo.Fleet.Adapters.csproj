@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <ProjectReference Include="../WayCargo.Fleet.Application/WayCargo.Fleet.Application.csproj" />
+    <ProjectReference Include="../../../BuildingBlocks/WayCargo.BuildingBlocks.Infrastructure/WayCargo.BuildingBlocks.Infrastructure.csproj" />
+    <ProjectReference Include="../../../BuildingBlocks/WayCargo.BuildingBlocks.Presentation/WayCargo.BuildingBlocks.Presentation.csproj" />
+  </ItemGroup>
+</Project>

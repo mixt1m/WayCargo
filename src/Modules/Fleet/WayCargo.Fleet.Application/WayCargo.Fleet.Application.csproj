@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="FluentValidation" />
+    <ProjectReference Include="../WayCargo.Fleet.Domain/WayCargo.Fleet.Domain.csproj" />
+    <ProjectReference Include="../../Identity/WayCargo.Identity.Contracts/WayCargo.Identity.Contracts.csproj" />
+    <ProjectReference Include="../../Trips/WayCargo.Trips.Contracts/WayCargo.Trips.Contracts.csproj" />
+    <ProjectReference Include="../../Documents/WayCargo.Documents.Contracts/WayCargo.Documents.Contracts.csproj" />
+  </ItemGroup>
+</Project>

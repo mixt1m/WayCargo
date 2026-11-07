@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../WayCargo.Fleet.Contracts/WayCargo.Fleet.Contracts.csproj" />
+  </ItemGroup>
+</Project>

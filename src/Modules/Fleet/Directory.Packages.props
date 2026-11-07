@@ -1,0 +1,7 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Packages.props', '$(MSBuildThisFileDirectory)..'))" />
+  <ItemGroup>
+    <PackageVersion Include="FluentValidation" Version="12.1.1" Condition="'@(PackageVersion->WithMetadataValue(&quot;Identity&quot;, &quot;FluentValidation&quot;))' == ''" />
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" Condition="'@(PackageVersion->WithMetadataValue(&quot;Identity&quot;, &quot;Npgsql.EntityFrameworkCore.PostgreSQL&quot;))' == ''" />
+  </ItemGroup>
+</Project>
