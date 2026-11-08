@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../WayCargo.Routing.Contracts/WayCargo.Routing.Contracts.csproj" />
+    <ProjectReference Include="../../../BuildingBlocks/WayCargo.BuildingBlocks.Infrastructure/WayCargo.BuildingBlocks.Infrastructure.csproj" />
+    <ProjectReference Include="../../../BuildingBlocks/WayCargo.BuildingBlocks.Presentation/WayCargo.BuildingBlocks.Presentation.csproj" />
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="NetTopologySuite" />
+    <PackageReference Include="StackExchange.Redis" />
+    <InternalsVisibleTo Include="WayCargo.Routing.Tests" />
+  </ItemGroup>
+</Project>

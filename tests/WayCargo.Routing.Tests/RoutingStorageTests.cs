@@ -1,0 +1,81 @@
+using Microsoft.Extensions.Options;
+
+using Npgsql;
+
+using StackExchange.Redis;
+
+using WayCargo.Routing.Contracts.V1;
+using WayCargo.Routing.Infrastructure;
+
+using static WayCargo.Routing.Tests.GeoapifyReplayTests;
+
+namespace WayCargo.Routing.Tests;
+
+public sealed class RoutingStorageTests
+{
+    private static readonly RouteResult Route = new([[A, B]], [new(14_000, 1000)], new(14_000, 1000),
+        Territory.Unknown, null, null, null, "geoapify/1/truck", null, []);
+
+    [Fact]
+    public void Nts_preserves_order_srid_and_coordinate_axes()
+    {
+        var shape = PostgisRouteGeometry.ToMultiLineString(Route);
+        Assert.Equal(4326, shape.SRID);
+        Assert.Equal(101, shape.Coordinates[0].X);
+        Assert.Equal(54, shape.Coordinates[0].Y);
+        Assert.Equal(101.2, shape.Coordinates[1].X);
+    }
+
+    [ExternalServiceFact("WAYCARGO_ROUTING_POSTGIS")]
+    public async Task Postgis_corridor_is_measured_in_meters()
+    {
+        await using var source = NpgsqlDataSource.Create(
+            Environment.GetEnvironmentVariable("WAYCARGO_ROUTING_POSTGIS")!);
+        var spatial = new PostgisRouteGeometry(source);
+        Assert.True(await spatial.IsWithinCorridorAsync(Route, new(54.001, 101.1), 200, default));
+        Assert.False(await spatial.IsWithinCorridorAsync(Route, new(54.001, 101.1), 50, default));
+        Assert.False(await spatial.IsWithinCorridorAsync(Route, new(55, 101.1), 25_000, default));
+    }
+
+    [ExternalServiceFact("WAYCARGO_ROUTING_REDIS")]
+    public async Task Redis_shares_cache_and_atomically_enforces_budget_between_clients()
+    {
+        string address = Environment.GetEnvironmentVariable("WAYCARGO_ROUTING_REDIS")!;
+        using var api = await ConnectionMultiplexer.ConnectAsync(address);
+        using var worker = await ConnectionMultiplexer.ConnectAsync(address);
+        var config = OptionsForTest(cache: true);
+        config.BudgetScope = Guid.NewGuid().ToString("N");
+        config.RequestsPerSecond = 1;
+        config.DailyCreditBudget = 2;
+        config.CacheTtl = TimeSpan.FromSeconds(1);
+        var settings = Options.Create(config);
+        var left = new RedisGeoapifyState(api, settings);
+        var right = new RedisGeoapifyState(worker, settings);
+
+        await left.WriteAsync("test", [1, 2, 3], default);
+        Assert.Equal(new byte[] { 1, 2, 3 }, await right.ReadAsync("test", default));
+        var results = await Task.WhenAll(left.ReserveAsync(1, default), right.ReserveAsync(1, default));
+        Assert.Single(results, wait => wait == TimeSpan.Zero);
+        Assert.Single(results, wait => wait > TimeSpan.Zero && wait <= TimeSpan.FromSeconds(1));
+        await right.ChargeAsync(1, default);
+        Assert.True(await left.ReserveAsync(1, default) > TimeSpan.Zero);
+
+        var expiry = DateTime.UtcNow.AddSeconds(5);
+        while (await right.ReadAsync("test", default) is not null && DateTime.UtcNow < expiry)
+        {
+            await Task.Delay(50);
+        }
+        Assert.Null(await left.ReadAsync("test", default));
+    }
+
+    private sealed class ExternalServiceFactAttribute : FactAttribute
+    {
+        public ExternalServiceFactAttribute(string variable)
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(variable)))
+            {
+                Skip = $"Set {variable} to run this integration test.";
+            }
+        }
+    }
+}

@@ -13,16 +13,22 @@
     <Project Path="src/Modules/Administration/WayCargo.Administration.Contracts/WayCargo.Administration.Contracts.csproj" />
     <Project Path="src/Modules/Cargo/WayCargo.Cargo.Contracts/WayCargo.Cargo.Contracts.csproj" />
     <Project Path="src/Modules/Documents/WayCargo.Documents.Contracts/WayCargo.Documents.Contracts.csproj" />
+    <Project Path="src/Modules/Fleet/WayCargo.Fleet.Adapters/WayCargo.Fleet.Adapters.csproj" />
+    <Project Path="src/Modules/Fleet/WayCargo.Fleet.Application/WayCargo.Fleet.Application.csproj" />
     <Project Path="src/Modules/Fleet/WayCargo.Fleet.Contracts/WayCargo.Fleet.Contracts.csproj" />
+    <Project Path="src/Modules/Fleet/WayCargo.Fleet.Domain/WayCargo.Fleet.Domain.csproj" />
     <Project Path="src/Modules/Identity/WayCargo.Identity.Contracts/WayCargo.Identity.Contracts.csproj" />
     <Project Path="src/Modules/Matching/WayCargo.Matching.Contracts/WayCargo.Matching.Contracts.csproj" />
     <Project Path="src/Modules/Orders/WayCargo.Orders.Contracts/WayCargo.Orders.Contracts.csproj" />
     <Project Path="src/Modules/Packing/WayCargo.Packing.Contracts/WayCargo.Packing.Contracts.csproj" />
     <Project Path="src/Modules/Reviews/WayCargo.Reviews.Contracts/WayCargo.Reviews.Contracts.csproj" />
+    <Project Path="src/Modules/Routing/WayCargo.Routing.Adapters/WayCargo.Routing.Adapters.csproj" />
     <Project Path="src/Modules/Routing/WayCargo.Routing.Contracts/WayCargo.Routing.Contracts.csproj" />
     <Project Path="src/Modules/Trips/WayCargo.Trips.Contracts/WayCargo.Trips.Contracts.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/WayCargo.Fleet.Tests/WayCargo.Fleet.Tests.csproj" />
     <Project Path="tests/WayCargo.Foundation.Tests/WayCargo.Foundation.Tests.csproj" />
+    <Project Path="tests/WayCargo.Routing.Tests/WayCargo.Routing.Tests.csproj" />
   </Folder>
 </Solution>
