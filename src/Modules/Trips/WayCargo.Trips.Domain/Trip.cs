@@ -1,0 +1,182 @@
+using System.Collections.Immutable;
+
+using WayCargo.BuildingBlocks.Application;
+using WayCargo.BuildingBlocks.Domain;
+using WayCargo.Cargo.Contracts.V1;
+using WayCargo.Packing.Contracts.V1;
+using WayCargo.Routing.Contracts.V1;
+using WayCargo.Trips.Contracts.V1;
+
+namespace WayCargo.Trips.Domain;
+
+public sealed record StopInput(Guid? Id, StopKind Kind, Visit Visit);
+public sealed record TripInput(Guid VehicleId, DateTimeOffset Departure, DateTimeOffset LatestEnd,
+    ImmutableArray<StopInput> Stops, ImmutableArray<Window> Unavailable, long MaxExtraMeters = 50_000,
+    long MaxExtraSeconds = 7_200, long FrozenHorizonSeconds = 1_800, CostProfile? Costs = null);
+public sealed record OperationalBase(Point Location, DateTimeOffset At);
+public sealed record Commitment(Guid OrderId, CargoSnapshot Cargo);
+
+public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State, TripInput Input,
+    long? VehicleVersion, RoutePlanSnapshot? Plan, PackingPlan? Packing,
+    ImmutableArray<Commitment> Commitments, ImmutableArray<Placement> Onboard, OperationalBase? Base,
+    TruckProfile? AppliedProfile = null)
+{
+    public Guid VehicleId => Input.VehicleId;
+
+    public static Trip Create(Guid driverId, TripInput input) =>
+        new(Guid.CreateVersion7(), driverId, 1, TripState.Draft, Normalize(input, null), null, null, null, [], [], null);
+
+    public Trip Edit(TripInput input)
+    {
+        Require(State is TripState.Draft or TripState.Planned && Commitments.IsEmpty);
+        return Next() with { Input = Normalize(input, Input) };
+    }
+
+    public Trip WithPlan(RoutePlanSnapshot plan, long vehicleVersion)
+    {
+        Require(State is TripState.Draft or TripState.Planned && Commitments.IsEmpty);
+        return Next() with { Plan = plan, State = TripState.Planned, VehicleVersion = vehicleVersion };
+    }
+
+    public Trip Activate(DateTimeOffset now, long vehicleVersion)
+    {
+        Require(State == TripState.Planned && VehicleVersion == vehicleVersion && now < Input.LatestEnd);
+        return Next() with { State = TripState.Active };
+    }
+
+    public Trip UpdateBase(OperationalBase operationalBase, DateTimeOffset now)
+    {
+        Require(State == TripState.Active);
+        if (operationalBase.Location is null || operationalBase.At.Offset != TimeSpan.Zero ||
+            operationalBase.At < (Base?.At ?? Input.Departure) || operationalBase.At > now ||
+            operationalBase.At >= Input.LatestEnd)
+        {
+            throw new ContractFailure(ErrorCodes.InvalidInput, Id);
+        }
+
+        return Next() with { Base = operationalBase };
+    }
+
+    public Trip Finish()
+    {
+        Require(State == TripState.Active && Plan!.Stops.All(stop => stop.Stop.State == StopState.Completed)
+            && Onboard.IsEmpty);
+        return Next() with { State = TripState.Completed };
+    }
+
+    public Trip Cancel()
+    {
+        Require(State is TripState.Draft or TripState.Planned && Commitments.IsEmpty);
+        return Next() with { State = TripState.Cancelled };
+    }
+
+    public Trip Complete(Guid stopId, Guid? orderId, StopKind? kind, DateTimeOffset at)
+    {
+        Require(State == TripState.Active && at.Offset == TimeSpan.Zero && (Base is null || at >= Base.At));
+        var pending = Plan!.Stops.FirstOrDefault(item => item.Stop.State != StopState.Completed);
+        Require(pending is not null && pending.Stop.Id == stopId && pending.Stop.OrderId == orderId
+            && (kind is null || pending.Stop.Kind == kind));
+        var index = Plan.Stops.IndexOf(pending!);
+        Require(index == 0 ? at >= Input.Departure : at >= Plan.Stops[index - 1].Stop.ActualAt);
+        var onboard = Onboard;
+        if (orderId is { } order)
+        {
+            var commitment = Commitments.SingleOrDefault(item => item.OrderId == order);
+            Require(commitment is not null && Packing is not null && kind is StopKind.Pickup or StopKind.Delivery);
+            var operation = kind == StopKind.Pickup ? LoadOperation.Pickup : LoadOperation.Delivery;
+            var steps = Packing!.Steps.Where(step => step.Move.StopId == stopId &&
+                step.Move.CargoId == commitment!.Cargo.Id && step.Move.Kind == operation).ToArray();
+            Require(steps.Select(step => step.Placement.PieceId).ToHashSet()
+                .SetEquals(commitment!.Cargo.Pieces.Select(piece => piece.Id)));
+            foreach (var step in steps)
+            {
+                var placement = step.Placement;
+                var loaded = onboard.FirstOrDefault(item => item.PieceId == placement.PieceId);
+                Require(operation == LoadOperation.Pickup ? loaded is null : loaded == placement);
+                onboard = operation == LoadOperation.Pickup ? onboard.Add(placement) : onboard.Remove(placement);
+            }
+        }
+
+        Require(Plan.Version < long.MaxValue);
+        var completed = pending! with { Stop = pending!.Stop with { State = StopState.Completed, ActualAt = at } };
+        return Next() with
+        {
+            Plan = Plan with { Version = checked(Plan.Version + 1), Stops = Plan.Stops.SetItem(index, completed) },
+            Onboard = onboard,
+            Base = new(completed.Stop.Visit.Place.Location, at)
+        };
+    }
+
+    public Trip Next() => Version == long.MaxValue
+        ? throw new ContractFailure(ErrorCodes.StateConflict, Id)
+        : this with { Version = Version + 1 };
+
+    public TripSnapshot Snapshot()
+    {
+        Require(State is TripState.Planned or TripState.Active && Plan is not null);
+        var origin = Base?.Location ?? Input.Stops[0].Visit.Place.Location;
+        return new(Id, Version, DriverId, VehicleId, State, origin, Base?.At ?? Input.Departure,
+            Input.LatestEnd, Input.Unavailable, Input.MaxExtraMeters, Input.MaxExtraSeconds,
+            Input.FrozenHorizonSeconds, Input.Costs!, Plan!, Packing,
+            [.. Commitments.Select(item => item.Cargo)], Onboard);
+    }
+
+    public void Require(bool condition)
+    {
+        if (!condition)
+        {
+            throw new ContractFailure(ErrorCodes.StateConflict, Id);
+        }
+    }
+
+    private static TripInput Normalize(TripInput input, TripInput? previous)
+    {
+        if (input.VehicleId == Guid.Empty || !ValidWindow(new(input.Departure, input.LatestEnd)) ||
+            input.LatestEnd - input.Departure > TimeSpan.FromDays(365) ||
+            input.Stops.IsDefault || input.Stops.Length is < 2 or > 50 ||
+            input.Unavailable.IsDefault || input.Unavailable.Length > 100 ||
+            input.MaxExtraMeters is < 0 or > 10_000_000 ||
+            input.MaxExtraSeconds is < 0 or > 604_800 || input.FrozenHorizonSeconds is < 0 or > 604_800 ||
+            input.Stops.Any(stop => stop is null || !ValidVisit(stop.Visit)) ||
+            input.Stops[0].Kind != StopKind.Start || input.Stops[^1].Kind != StopKind.End ||
+            input.Stops.Skip(1).SkipLast(1).Any(stop => stop.Kind is not (StopKind.Waypoint or StopKind.Break)) ||
+            input.Stops.Any(stop => stop.Kind == StopKind.Break && stop.Visit.ServiceSeconds == 0) ||
+            input.Stops.Any(stop => stop.Id is { } id && !(previous?.Stops.Any(old => old.Id == id) ?? false)) ||
+            input.Stops.Where(stop => stop.Id.HasValue).Select(stop => stop.Id).Distinct().Count() !=
+                input.Stops.Count(stop => stop.Id.HasValue) ||
+            input.Unavailable.Any(window => window is null || !ValidWindow(window)))
+        {
+            throw new ContractFailure(ErrorCodes.InvalidInput);
+        }
+
+        var unavailable = input.Unavailable.OrderBy(window => window.Start).ToImmutableArray();
+        if (unavailable.Zip(unavailable.Skip(1)).Any(pair => pair.First.End > pair.Second.Start))
+        {
+            throw new ContractFailure(ErrorCodes.InvalidInput);
+        }
+
+        var costs = input.Costs ?? new(null, null, null, null, null);
+        if (new[] { costs.LitersPer100Km, costs.RubPerLiter, costs.OperatingRubPerKm, costs.DrivingRubPerHour,
+                costs.ServiceWaitRubPerHour }.Any(value => value is < 0 or > 999_999_999_999_999.99m ||
+                    value.HasValue && decimal.Round(value.Value, 2) != value))
+        {
+            throw new ContractFailure(ErrorCodes.InvalidInput);
+        }
+
+        return input with
+        {
+            Stops = [.. input.Stops.Select(stop => stop with { Id = stop.Id ?? Guid.CreateVersion7() })],
+            Unavailable = unavailable,
+            Costs = costs
+        };
+    }
+
+    private static bool ValidWindow(Window window) => window.Start.Offset == TimeSpan.Zero &&
+        window.End.Offset == TimeSpan.Zero && window.Start < window.End;
+
+    private static bool ValidVisit(Visit? visit) =>
+        visit is { Place: { Location: not null, DisplayAddress.Length: > 0 and <= 500, TimeZoneId.Length: > 0 and <= 100 },
+            Window: not null, ServiceSeconds: >= 0 and <= 604_800 } &&
+        !string.IsNullOrWhiteSpace(visit.Place.DisplayAddress) && ValidWindow(visit.Window) &&
+        (visit.Place.TimeZoneId == "UTC" || TimeZoneInfo.TryConvertIanaIdToWindowsId(visit.Place.TimeZoneId, out _));
+}

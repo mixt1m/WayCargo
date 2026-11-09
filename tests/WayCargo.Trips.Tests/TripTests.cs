@@ -1,0 +1,81 @@
+using System.Collections.Immutable;
+
+using WayCargo.BuildingBlocks.Application;
+using WayCargo.BuildingBlocks.Domain;
+using WayCargo.Cargo.Contracts.V1;
+using WayCargo.Routing.Contracts.V1;
+using WayCargo.Trips.Contracts.V1;
+using WayCargo.Trips.Domain;
+
+namespace WayCargo.Trips.Tests;
+
+public sealed class TripTests
+{
+    internal static readonly DateTimeOffset Start = new(2026, 12, 9, 10, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void ScheduleHonorsServiceWindowWaitingAndUnavailableIntervals()
+    {
+        var input = Spec(Guid.NewGuid()) with
+        {
+            Unavailable = [new(Start.AddMinutes(25), Start.AddMinutes(40))],
+            Stops =
+            [
+                new(null, StopKind.Start, VisitAt(55, 37, Start, Start.AddMinutes(15), 600)),
+                new(null, StopKind.Break, VisitAt(56, 38, Start.AddMinutes(70), Start.AddMinutes(95), 1200)),
+                new(null, StopKind.End, VisitAt(57, 39, Start, Start.AddHours(3), 0))
+            ]
+        };
+        var draft = Trip.Create(Guid.NewGuid(), input);
+        var stops = Stops(draft);
+        var route = Route([.. stops.Select(stop => stop.Visit.Place.Location)]);
+        var plan = TripSchedule.Build(1, stops, route, Start, input.LatestEnd, input.Unavailable, []);
+        Assert.Equal(Start.AddMinutes(60), plan.Stops[1].Arrival);
+        Assert.Equal(Start.AddMinutes(90), plan.Stops[1].Departure);
+        Assert.Equal(Start.AddMinutes(110), plan.Stops[2].Arrival);
+        var failure = Assert.Throws<ContractFailure>(() =>
+            TripSchedule.Build(1, stops, route, Start, Start.AddMinutes(100), input.Unavailable, []));
+        Assert.Equal(ErrorCodes.NoRoute, failure.Code);
+    }
+
+    [Fact]
+    public void ControlledTransitionsPreserveStopIdsAndVersions()
+    {
+        var draft = Trip.Create(Guid.NewGuid(), Spec(Guid.NewGuid()));
+        var stops = Stops(draft);
+        var route = Route([.. stops.Select(stop => stop.Visit.Place.Location)]);
+        var plan = TripSchedule.Build(1, stops, route, Start, draft.Input.LatestEnd, [], []);
+        var trip = draft.WithPlan(plan, 1).Activate(Start, 1);
+        Assert.Equal(TripState.Cancelled, draft.Cancel().State);
+        Assert.Throws<ContractFailure>(() => draft.Snapshot());
+        Assert.Throws<ContractFailure>(() => trip.Cancel());
+        Assert.Throws<ContractFailure>(() => trip.Finish());
+        Assert.Throws<ContractFailure>(() => trip.Complete(stops[1].Id, null, null, Start));
+        trip = trip.Complete(stops[0].Id, null, null, Start);
+        Assert.Equal(2, trip.Plan!.Version);
+        Assert.Equal(stops[0].Id, trip.Plan.Stops[0].Stop.Id);
+        Assert.Throws<ContractFailure>(() => trip.Complete(stops[0].Id, null, null, Start));
+        Assert.Equal(TripState.Completed, trip.Complete(stops[1].Id, null, null, Start.AddHours(1)).Finish().State);
+    }
+
+    internal static TripInput Spec(Guid vehicle, DateTimeOffset? at = null)
+    {
+        var start = at ?? Start;
+        return new(vehicle, start, start.AddHours(3),
+            [new(null, StopKind.Start, VisitAt(55, 37, start, start.AddHours(3), 0)),
+             new(null, StopKind.End, VisitAt(56, 38, start, start.AddHours(3), 0))], []);
+    }
+
+    internal static Visit VisitAt(double lat, double lon, DateTimeOffset start, DateTimeOffset end, long service) =>
+        new(new(new(lat, lon), "Synthetic stop", "Europe/Moscow"), new(start, end), service);
+
+    internal static ImmutableArray<Stop> Stops(Trip trip) =>
+        [.. trip.Input.Stops.Select(stop => new Stop(stop.Id!.Value, stop.Kind, StopState.Pending, null, null, stop.Visit, null))];
+
+    internal static RouteResult Route(ImmutableArray<Point> points)
+    {
+        var lines = points.Zip(points.Skip(1)).Select(pair => ImmutableArray.Create(pair.First, pair.Second)).ToImmutableArray();
+        return new(lines, [.. lines.Select(_ => new Leg(1000, 1200))], new(lines.Length * 1000, lines.Length * 1200),
+            Territory.DomesticConfirmed, false, false, new(0, "RUB"), "synthetic-1", null, []);
+    }
+}

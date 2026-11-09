@@ -1,0 +1,351 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+using Npgsql;
+
+using WayCargo.BuildingBlocks.Application;
+using WayCargo.BuildingBlocks.Infrastructure;
+using WayCargo.Cargo.Contracts.V1;
+using WayCargo.Documents.Contracts.V1;
+using WayCargo.Fleet.Contracts.V1;
+using WayCargo.Identity.Contracts.V1;
+using WayCargo.Matching.Contracts.V1;
+using WayCargo.Packing.Contracts.V1;
+using WayCargo.Routing.Contracts.V1;
+using WayCargo.Trips.Application;
+using WayCargo.Trips.Contracts.V1;
+using WayCargo.Trips.Domain;
+using WayCargo.Trips.Infrastructure;
+using WayCargo.Trips.Presentation;
+
+namespace WayCargo.Trips.Tests;
+
+public sealed class TripsPostgresFactAttribute : FactAttribute
+{
+    public TripsPostgresFactAttribute()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYCARGO_TRIPS_TEST_POSTGRES")))
+        {
+            Skip = "Set WAYCARGO_TRIPS_TEST_POSTGRES to a dedicated PostGIS database.";
+        }
+    }
+}
+
+public sealed class PostgresTripsTests
+{
+    private const string Trips = "/api/v1/trips";
+
+    [TripsPostgresFact]
+    public async Task HttpLifecycleChecksAccessReplaysPersistsPlanAndProtectsVehicle()
+    {
+        await using var app = await StartAsync();
+        var ports = app.Services.GetRequiredService<TestPorts>();
+        var id = ports.Driver;
+        using var client = new HttpClient { BaseAddress = new(app.Urls.Single()) };
+        using var api = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json"));
+        var createOperation = api.RootElement.GetProperty("paths").GetProperty(Trips).GetProperty("post");
+        Assert.Contains(createOperation.GetProperty("parameters").EnumerateArray(),
+            parameter => parameter.GetProperty("name").GetString() == "Idempotency-Key");
+        Assert.Equal("string", api.RootElement.GetProperty("components").GetProperty("schemas")
+            .GetProperty("Trip").GetProperty("properties").GetProperty("version").GetProperty("type").GetString());
+        var spec = TripTests.Spec(ports.Vehicle);
+        using var creation = await SendAsync(client, HttpMethod.Post, Trips, id, spec, "create");
+        var first = await ReadAsync(creation, HttpStatusCode.Created);
+        var path = creation.Headers.Location!.ToString();
+        Assert.Equal("\"1\"", creation.Headers.ETag?.Tag);
+        using var replay = await SendAsync(client, HttpMethod.Post, Trips, id, spec, "create");
+        Assert.Equal(first.Id, (await ReadAsync(replay, HttpStatusCode.Created)).Id);
+        using var mismatched = await SendAsync(client, HttpMethod.Post, Trips, id,
+            spec with { LatestEnd = spec.LatestEnd.AddMinutes(1) }, "create");
+        Assert.Equal(HttpStatusCode.Conflict, mismatched.StatusCode);
+        await StatusAsync(client, HttpMethod.Get, path, null, HttpStatusCode.Unauthorized);
+        await StatusAsync(client, HttpMethod.Get, path, ports.Shipper, HttpStatusCode.Forbidden);
+        await StatusAsync(client, HttpMethod.Get, path, ports.Other, HttpStatusCode.NotFound);
+        await StatusAsync(client, HttpMethod.Post, path + "/plan", id, (HttpStatusCode)428, "plan");
+        await StatusAsync(client, HttpMethod.Post, path + "/plan", id, HttpStatusCode.PreconditionFailed, "plan", 2);
+
+        ports.Eligible = false;
+        await StatusAsync(client, HttpMethod.Post, path + "/plan", id, HttpStatusCode.Forbidden, "plan", 1);
+        ports.Eligible = true;
+        using var plannedResponse = await SendAsync(client, HttpMethod.Post, path + "/plan", id, key: "plan", version: 1);
+        var planned = await ReadAsync(plannedResponse, HttpStatusCode.OK);
+        Assert.Equal(TripState.Planned, planned.State);
+        Assert.Equal(1, planned.Plan!.Version);
+        Assert.Equal(16m, Assert.Single(planned.Plan.Capacity).RemainingM3);
+
+        await using var geometry = app.Services.GetRequiredService<NpgsqlDataSource>().CreateCommand("""
+            SELECT ST_SRID(geometry), ST_X(ST_StartPoint(ST_GeometryN(geometry,1))) FROM trips.route_plans
+            WHERE trip_id=$1 AND version=1
+            """);
+        geometry.Parameters.Add(new NpgsqlParameter { Value = planned.Id });
+        await using (var row = await geometry.ExecuteReaderAsync())
+        {
+            Assert.True(await row.ReadAsync());
+            Assert.Equal(4326, row.GetInt32(0));
+            Assert.Equal(37, row.GetDouble(1));
+        }
+
+        using var overlapCreation = await SendAsync(client, HttpMethod.Post, Trips, id, spec, "overlap");
+        var overlapping = await ReadAsync(overlapCreation, HttpStatusCode.Created);
+        await StatusAsync(client, HttpMethod.Post, $"{Trips}/{overlapping.Id}/plan", id, HttpStatusCode.Conflict, "overlap-plan", 1);
+        using var adjacentCreation = await SendAsync(client, HttpMethod.Post, Trips, id,
+            TripTests.Spec(ports.Vehicle, spec.LatestEnd), "adjacent");
+        var adjacent = await ReadAsync(adjacentCreation, HttpStatusCode.Created);
+        await StatusAsync(client, HttpMethod.Post, $"{Trips}/{adjacent.Id}/plan", id, HttpStatusCode.OK, "adjacent-plan", 1);
+        await StatusAsync(client, HttpMethod.Post, path + "/activate", id, HttpStatusCode.OK, "activate", 2);
+        ports.Now = adjacent.Input.Departure.AddMinutes(1);
+        await StatusAsync(client, HttpMethod.Post, $"{Trips}/{adjacent.Id}/activate", id, HttpStatusCode.Conflict, "second-active", 2);
+        await StatusAsync(client, HttpMethod.Post, path + "/finish", id, HttpStatusCode.Conflict, "finish", 3);
+        foreach (var (stop, index) in planned.Plan.Stops.Select((stop, index) => (stop, index)))
+        {
+            await StatusAsync(client, HttpMethod.Post, $"{path}/stops/{stop.Stop.Id}/complete", id,
+                HttpStatusCode.OK, $"stop-{index}", 3 + index);
+        }
+        await StatusAsync(client, HttpMethod.Post, path + "/finish", id, HttpStatusCode.OK, "finish", 5);
+
+        using var list = await SendAsync(client, HttpMethod.Get, Trips + "/mine?limit=1", id);
+        var page = (await list.Content.ReadFromJsonAsync<TripPage>(WireJson.Options))!;
+        Assert.Single(page.Items);
+        Assert.NotNull(page.NextCursor);
+        using var next = await SendAsync(client, HttpMethod.Get, $"{Trips}/mine?limit=1&cursor={page.NextCursor}", id);
+        Assert.NotEqual(page.Items[0].Id, Assert.Single((await next.Content.ReadFromJsonAsync<TripPage>(WireJson.Options))!.Items).Id);
+    }
+
+    [TripsPostgresFact]
+    public async Task EditAndReplanKeepStableStopsAndVersionedHistory()
+    {
+        await using var app = await StartAsync();
+        var ports = app.Services.GetRequiredService<TestPorts>();
+        using var client = new HttpClient { BaseAddress = new(app.Urls.Single()) };
+        var spec = TripTests.Spec(ports.Vehicle);
+        using var creation = await SendAsync(client, HttpMethod.Post, Trips, ports.Driver, spec, "create");
+        var draft = await ReadAsync(creation, HttpStatusCode.Created);
+        var path = creation.Headers.Location!.ToString();
+        using var planning = await SendAsync(client, HttpMethod.Post, path + "/plan", ports.Driver, key: "plan", version: 1);
+        var planned = await ReadAsync(planning, HttpStatusCode.OK);
+        var waypoint = new StopInput(null, StopKind.Waypoint,
+            TripTests.VisitAt(55.5, 37.5, spec.Departure, spec.LatestEnd, 60));
+        using var edit = await SendAsync(client, HttpMethod.Patch, path, ports.Driver,
+            planned.Input with { Stops = planned.Input.Stops.Insert(1, waypoint) }, version: 2);
+        var revised = await ReadAsync(edit, HttpStatusCode.OK);
+        Assert.Equal(2, revised.Plan!.Version);
+        Assert.Equal(planned.Input.Stops[0].Id, revised.Input.Stops[0].Id);
+        Assert.Equal(planned.Input.Stops[^1].Id, revised.Input.Stops[^1].Id);
+        var startId = revised.Plan.Stops[0].Stop.Id;
+        await StatusAsync(client, HttpMethod.Post, path + "/activate", ports.Driver, HttpStatusCode.OK, "activate", 3);
+        await StatusAsync(client, HttpMethod.Post, $"{path}/stops/{startId}/complete", ports.Driver,
+            HttpStatusCode.OK, "start", 4);
+        ports.Now = ports.Now.AddMinutes(2);
+        var operationalBase = new OperationalBase(new(55.2, 37.2), ports.Now);
+        using var replan = await SendAsync(client, HttpMethod.Post, path + "/replan", ports.Driver,
+            new ReplanTrip(operationalBase), "replan", 5);
+        var active = await ReadAsync(replan, HttpStatusCode.OK);
+        Assert.Equal(4, active.Plan!.Version);
+        Assert.Equal(operationalBase, active.Base);
+        Assert.Equal(StopState.Completed, active.Plan.Stops[0].Stop.State);
+        Assert.Equal(operationalBase.Location, active.Plan.Route.Lines[0][0]);
+        Assert.Equal(operationalBase.At.AddMinutes(20), active.Plan.Stops[1].Arrival);
+    }
+
+    [TripsPostgresFact]
+    public async Task ParallelPlanWritesCannotReserveTheSameVehicle()
+    {
+        await using var app = await StartAsync();
+        var ports = app.Services.GetRequiredService<TestPorts>();
+        using var client = new HttpClient { BaseAddress = new(app.Urls.Single()) };
+        var spec = TripTests.Spec(ports.Vehicle);
+        using var a = await SendAsync(client, HttpMethod.Post, Trips, ports.Driver, spec, "parallel-a");
+        using var b = await SendAsync(client, HttpMethod.Post, Trips, ports.Driver, spec, "parallel-b");
+        var first = await ReadAsync(a, HttpStatusCode.Created);
+        var second = await ReadAsync(b, HttpStatusCode.Created);
+        var responses = await Task.WhenAll(
+            SendAsync(client, HttpMethod.Post, $"{Trips}/{first.Id}/plan", ports.Driver, key: "first-plan", version: 1),
+            SendAsync(client, HttpMethod.Post, $"{Trips}/{second.Id}/plan", ports.Driver, key: "second-plan", version: 1));
+        using var firstResponse = responses[0];
+        using var secondResponse = responses[1];
+        Assert.Equal(new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }, responses.Select(response => response.StatusCode).Order());
+    }
+
+    [TripsPostgresFact]
+    public async Task OrderPortRequiresTransactionAndUpdatesActualPlacementsOnce()
+    {
+        await using var app = await StartAsync();
+        var ports = app.Services.GetRequiredService<TestPorts>();
+        await using var serviceScope = app.Services.CreateAsyncScope();
+        var services = serviceScope.ServiceProvider;
+        var store = services.GetRequiredService<ITripStore>();
+        var reader = services.GetRequiredService<ITripSnapshotReader>();
+        var assignment = services.GetRequiredService<ITripPlanPort>();
+        var lifecycle = services.GetRequiredService<ITripOrderLifecyclePort>();
+        var replanner = services.GetRequiredService<ITripReplanner>();
+        var scope = services.GetRequiredService<ITripsCommandScope>();
+        var planner = services.GetRequiredService<TripPlanner>();
+        var now = TripTests.Start;
+        var spec = TripTests.Spec(ports.Vehicle) with { FrozenHorizonSeconds = 0 };
+        var draft = Trip.Create(ports.Driver, spec);
+        var original = TripTests.Stops(draft);
+        var route = await planner.BuildAsync(draft, ports.Spec, original, default);
+        await scope.ExecuteAsync(async ct => { await store.SaveAsync(draft, null, ct); return draft; }, default);
+        var started = draft.WithPlan(route with { Capacity = TripPlanner.Capacity(route, ports.Spec, []) }, 1)
+            .Activate(now, 1).Complete(original[0].Id, null, null, now);
+        await scope.ExecuteAsync(async ct => { await store.SaveAsync(started, 1, ct); return started; }, default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reader.GetAsync(started.Id, ReadMode.ForUpdate, default));
+
+        Guid cargoId = Guid.NewGuid(), orderId = Guid.NewGuid(), pieceId = Guid.NewGuid();
+        var pickup = new Stop(Guid.NewGuid(), StopKind.Pickup, StopState.Pending, cargoId, null,
+            TripTests.VisitAt(55.2, 37.2, now, spec.LatestEnd, 60), null);
+        var delivery = new Stop(Guid.NewGuid(), StopKind.Delivery, StopState.Pending, cargoId, null,
+            TripTests.VisitAt(55.5, 37.5, now, spec.LatestEnd, 60), null);
+        var cargo = new CargoSnapshot(cargoId, 5, ports.Shipper, CargoState.Published, pickup.Visit, delivery.Visit,
+            [new(pieceId, "Cuboid", new(1000, 1000, 1000), 25, 1, [Orientation.XYZ], false, null, true, null, [], [], true)],
+            25, 1, new(2000, "RUB"), spec.LatestEnd);
+        var proposal = await planner.BuildAsync(started, ports.Spec,
+            [started.Plan!.Stops[0].Stop, pickup, delivery, original[1]], default);
+        proposal = proposal with { Capacity = TripPlanner.Capacity(proposal, ports.Spec, [new(orderId, cargo)]) };
+        var placement = new Placement(pieceId, 0, 0, 0, Orientation.XYZ);
+        var packing = new PackingPlan("synthetic", "input",
+            [new(new(pickup.Id, cargoId, pieceId, LoadOperation.Pickup), placement),
+             new(new(delivery.Id, cargoId, pieceId, LoadOperation.Delivery), placement)]);
+        var hash = WireJson.Sha256(PlanHashInput.Create(new(cargo.Version, started.Version, ports.Spec.Version,
+            proposal.Route.ProviderRevision, packing.AlgorithmVersion), proposal, packing, [pickup.Id, delivery.Id]));
+        var change = new TripChange(started.Id, started.Version, orderId, cargoId, ports.Spec.Version, proposal, packing, hash);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => scope.ExecuteAsync(async ct =>
+        {
+            await assignment.ApplyAssignmentAsync(change, cargo, ct);
+            throw new InvalidOperationException("Rollback after Trips.");
+        }, default));
+        Assert.False(await reader.HasCommitmentsAsync(ports.Vehicle, default));
+        await scope.ExecuteAsync(async ct => { await assignment.ApplyAssignmentAsync(change, cargo, ct); return started; }, default);
+        Assert.True(await reader.HasCommitmentsAsync(ports.Vehicle, default));
+        var committed = (await reader.GetAsync(started.Id, ReadMode.Snapshot, default))!;
+        Assert.Equal(orderId, committed.CurrentRoute.Stops[1].Stop.OrderId);
+        var remaining = await replanner.WithoutOrderAsync(committed, ports.Spec, orderId, default);
+        Assert.Equal(2, remaining.Route.Stops.Length);
+        var removal = change with { ExpectedVersion = committed.Version, NextRoute = remaining.Route,
+            NextPacking = remaining.Packing, PlanHash = remaining.PlanHash };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => scope.ExecuteAsync(async ct =>
+        {
+            await assignment.RemoveAssignmentAsync(removal, ct);
+            Assert.False(await reader.HasCommitmentsAsync(ports.Vehicle, ct));
+            throw new InvalidOperationException("Rollback after removal.");
+        }, default));
+
+        Task<Trip> Complete(long version, Stop stop) => scope.ExecuteAsync(async ct =>
+        {
+            await lifecycle.CompleteStopAsync(started.Id, version, orderId, stop.Id, stop.Kind, now.AddMinutes(50), ct);
+            return started;
+        }, default);
+        await Assert.ThrowsAsync<ContractFailure>(() => Complete(committed.Version, delivery));
+        await Complete(committed.Version, pickup);
+        var loaded = (await reader.GetAsync(started.Id, ReadMode.Snapshot, default))!;
+        Assert.Equal(placement, Assert.Single(loaded.Onboard));
+        await Assert.ThrowsAsync<ContractFailure>(() => replanner.WithoutOrderAsync(loaded, ports.Spec, orderId, default));
+        await Assert.ThrowsAsync<ContractFailure>(() => Complete(loaded.Version, pickup));
+        await Complete(loaded.Version, delivery);
+        Assert.Empty((await reader.GetAsync(started.Id, ReadMode.Snapshot, default))!.Onboard);
+    }
+
+    private static async Task<WebApplication> StartAsync()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TripsTestAuth>("test", _ => { });
+        builder.Services.AddAuthorization();
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.ConfigureHttpJsonOptions(options => WireJson.Configure(options.SerializerOptions));
+        builder.Services.AddOpenApi(options => options.DescribeTrips("test"));
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(
+            Environment.GetEnvironmentVariable("WAYCARGO_TRIPS_TEST_POSTGRES")!));
+        builder.Services.AddSingleton<TestPorts>();
+        builder.Services.AddSingleton<IActorReader>(s => s.GetRequiredService<TestPorts>());
+        builder.Services.AddSingleton<IVehicleReadService>(s => s.GetRequiredService<TestPorts>());
+        builder.Services.AddSingleton<IDocumentReader>(s => s.GetRequiredService<TestPorts>());
+        builder.Services.AddSingleton<IRoutingProvider>(s => s.GetRequiredService<TestPorts>());
+        builder.Services.AddSingleton<ILoadFeasibilityStrategy, EmptyPacking>();
+        builder.Services.AddSingleton<ILoadPlanVerifier, EmptyPacking>();
+        builder.Services.AddScoped<ICurrentActor, HttpActor>();
+        builder.Services.AddScoped<TestScope>();
+        builder.Services.AddScoped<ITripsPostgresScope>(s => s.GetRequiredService<TestScope>());
+        builder.Services.AddScoped<ITripsCommandScope>(s => s.GetRequiredService<TestScope>());
+        builder.Services.AddTrips();
+
+        var app = builder.Build();
+        var data = app.Services.GetRequiredService<NpgsqlDataSource>();
+        await using var setup = data.CreateCommand("""
+            CREATE EXTENSION IF NOT EXISTS postgis;
+            CREATE EXTENSION IF NOT EXISTS btree_gist;
+            CREATE SCHEMA IF NOT EXISTS trips_test;
+            CREATE TABLE IF NOT EXISTS trips_test.requests (
+              actor uuid, operation text, key text, hash text, response jsonb, PRIMARY KEY(actor,operation,key));
+            CREATE TABLE IF NOT EXISTS trips_test.events (
+              id uuid, version bigint, type text, PRIMARY KEY(id,version));
+            """);
+        await setup.ExecuteNonQueryAsync();
+        using var database = app.Services.GetRequiredService<IDbContextFactory<TripsDbContext>>().CreateDbContext();
+        await database.Database.MigrateAsync();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapOpenApi();
+        app.MapTrips();
+        await app.StartAsync();
+        return app;
+    }
+
+    private static async Task StatusAsync(HttpClient client, HttpMethod method, string path, Guid? actor,
+        HttpStatusCode status, string? key = null, long? version = null)
+    {
+        using var response = await SendAsync(client, method, path, actor, key: key, version: version);
+        Assert.Equal(status, response.StatusCode);
+    }
+
+    private static async Task<Trip> ReadAsync(HttpResponseMessage response, HttpStatusCode status)
+    {
+        Assert.True(response.StatusCode == status, $"{response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+        return (await response.Content.ReadFromJsonAsync<Trip>(WireJson.Options))!;
+    }
+
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string path,
+        Guid? actor, object? body = null, string? key = null, long? version = null)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (body is not null) request.Content = JsonContent.Create(body, options: WireJson.Options);
+        if (key is not null) request.Headers.Add("Idempotency-Key", key);
+        if (version is not null) request.Headers.Add("If-Match", $"\"{version}\"");
+        if (actor is not null) request.Headers.Add("X-Test-Actor", actor.ToString());
+        return await client.SendAsync(request);
+    }
+
+    private sealed class HttpActor(IHttpContextAccessor context) : ICurrentActor
+    {
+        public Guid? UserId => Guid.TryParse(context.HttpContext?.User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
+            ? id : null;
+    }
+
+    private sealed class TripsTestAuth(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger,
+        UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            if (!Guid.TryParse(Request.Headers["X-Test-Actor"], out var id))
+            {
+                return Task.FromResult(AuthenticateResult.NoResult());
+            }
+
+            var identity = new ClaimsIdentity([new(ClaimTypes.NameIdentifier, id.ToString())], Scheme.Name);
+            return Task.FromResult(AuthenticateResult.Success(new(new ClaimsPrincipal(identity), Scheme.Name)));
+        }
+    }
+}
