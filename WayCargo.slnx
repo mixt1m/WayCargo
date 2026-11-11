@@ -8,6 +8,7 @@
   </Folder>
   <Folder Name="/src/Host/">
     <Project Path="src/Host/WayCargo.Api/WayCargo.Api.csproj" />
+    <Project Path="src/Host/WayCargo.Worker/WayCargo.Worker.csproj" />
   </Folder>
   <Folder Name="/src/Modules/">
     <Project Path="src/Modules/Administration/WayCargo.Administration.Contracts/WayCargo.Administration.Contracts.csproj" />
@@ -18,6 +19,8 @@
     <Project Path="src/Modules/Fleet/WayCargo.Fleet.Contracts/WayCargo.Fleet.Contracts.csproj" />
     <Project Path="src/Modules/Fleet/WayCargo.Fleet.Domain/WayCargo.Fleet.Domain.csproj" />
     <Project Path="src/Modules/Identity/WayCargo.Identity.Contracts/WayCargo.Identity.Contracts.csproj" />
+    <Project Path="src/Modules/Matching/WayCargo.Matching.Adapters/WayCargo.Matching.Adapters.csproj" />
+    <Project Path="src/Modules/Matching/WayCargo.Matching.Application/WayCargo.Matching.Application.csproj" />
     <Project Path="src/Modules/Matching/WayCargo.Matching.Contracts/WayCargo.Matching.Contracts.csproj" />
     <Project Path="src/Modules/Orders/WayCargo.Orders.Contracts/WayCargo.Orders.Contracts.csproj" />
     <Project Path="src/Modules/Packing/WayCargo.Packing.Application/WayCargo.Packing.Application.csproj" />
@@ -33,6 +36,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/WayCargo.Fleet.Tests/WayCargo.Fleet.Tests.csproj" />
     <Project Path="tests/WayCargo.Foundation.Tests/WayCargo.Foundation.Tests.csproj" />
+    <Project Path="tests/WayCargo.Matching.Tests/WayCargo.Matching.Tests.csproj" />
     <Project Path="tests/WayCargo.Packing.Tests/WayCargo.Packing.Tests.csproj" />
     <Project Path="tests/WayCargo.Routing.Tests/WayCargo.Routing.Tests.csproj" />
     <Project Path="tests/WayCargo.Trips.Tests/WayCargo.Trips.Tests.csproj" />

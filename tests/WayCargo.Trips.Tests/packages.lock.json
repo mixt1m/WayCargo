@@ -266,6 +266,14 @@
           "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
         }
       },
+      "waycargo.matching.application": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Documents.Contracts": "[1.0.0, )",
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Matching.Contracts": "[1.0.0, )"
+        }
+      },
       "waycargo.matching.contracts": {
         "type": "Project",
         "dependencies": {
@@ -275,6 +283,13 @@
           "WayCargo.Packing.Contracts": "[1.0.0, )",
           "WayCargo.Routing.Contracts": "[1.0.0, )",
           "WayCargo.Trips.Contracts": "[1.0.0, )"
+        }
+      },
+      "waycargo.packing.application": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.BuildingBlocks.Infrastructure": "[1.0.0, )",
+          "WayCargo.Packing.Contracts": "[1.0.0, )"
         }
       },
       "waycargo.packing.contracts": {

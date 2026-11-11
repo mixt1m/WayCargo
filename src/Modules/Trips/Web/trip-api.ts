@@ -1,4 +1,5 @@
 import type { Point } from "../../Routing/Web/routing-api";
+import { createMatchingApi } from "../../Matching/Web/matching-api";
 
 export type TripState = "Draft" | "Planned" | "Active" | "Completed" | "Cancelled";
 export type StopKind = "Start" | "Waypoint" | "Break" | "End" | "Pickup" | "Delivery";
@@ -72,6 +73,7 @@ export function createTripApi(request: (path: string, init?: RequestInit) => Pro
   }
 
   return {
+    matching: createMatchingApi(request),
     list: (cursor?: string) => send<{ items: TripListItem[]; nextCursor: string | null }>(
       cursor ? `${base}/mine?cursor=${encodeURIComponent(cursor)}` : `${base}/mine`),
     get: (id: string) => send<Trip>(tripPath(id)),

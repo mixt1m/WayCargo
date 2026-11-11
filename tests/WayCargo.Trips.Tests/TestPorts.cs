@@ -97,7 +97,8 @@ internal sealed class TestPorts : IActorReader, IVehicleReadService, IDocumentRe
     public bool Eligible { get; set; } = true;
     public DateTimeOffset Now { get; set; } = TripTests.Start.AddHours(1);
     public VehicleSpecSnapshot Spec => new(Vehicle, 1, Driver, true, "Box",
-        new(4000, 2000, 2000), null, 1000, 3500, null, null, [], null, []);
+        new(4000, 2000, 2000), new(0,0,2000,2000), 1000, 3500, new(6000,2400,3200), 1000,
+        [new(0,500,2000),new(4000,500,2000)], null, []);
 
     Task<ActorSnapshot?> IActorReader.GetAsync(Guid id, ReadMode mode, CancellationToken ct) =>
         Task.FromResult<ActorSnapshot?>(new(id, 1, true, true, id == Shipper ? [BusinessRole.Shipper] : [BusinessRole.Driver]));
@@ -115,7 +116,8 @@ internal sealed class TestPorts : IActorReader, IVehicleReadService, IDocumentRe
         Task.FromResult(TripTests.Route(request.Stops));
 
     public Task<ImmutableArray<Cell>> MatrixAsync(MatrixRequest request, CancellationToken ct) =>
-        throw new NotSupportedException();
+        Task.FromResult(request.Sources.SelectMany((_,i) => request.Targets.Select((_,j) =>
+            new Cell(i,j,new(1000,1200)))).ToImmutableArray());
 }
 
 internal sealed class EmptyPacking : ILoadFeasibilityStrategy, ILoadPlanVerifier

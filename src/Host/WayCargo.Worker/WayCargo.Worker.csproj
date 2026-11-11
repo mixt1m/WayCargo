@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../Modules/Matching/WayCargo.Matching.Adapters/WayCargo.Matching.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Fleet/WayCargo.Fleet.Adapters/WayCargo.Fleet.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Trips/WayCargo.Trips.Adapters/WayCargo.Trips.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Routing/WayCargo.Routing.Adapters/WayCargo.Routing.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Packing/WayCargo.Packing.Application/WayCargo.Packing.Application.csproj" />
+  </ItemGroup>
+</Project>

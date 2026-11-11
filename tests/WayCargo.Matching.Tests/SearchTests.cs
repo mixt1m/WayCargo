@@ -1,0 +1,212 @@
+using System.Collections.Immutable;
+using System.Diagnostics;
+using System.Globalization;
+
+using WayCargo.BuildingBlocks.Application;
+using WayCargo.BuildingBlocks.Domain;
+using WayCargo.BuildingBlocks.Infrastructure;
+using WayCargo.Cargo.Contracts.V1;
+using WayCargo.Fleet.Contracts.V1;
+using WayCargo.Matching.Application;
+using WayCargo.Matching.Contracts.V1;
+using WayCargo.Packing.Application;
+using WayCargo.Packing.Contracts.V1;
+using WayCargo.Routing.Contracts.V1;
+using WayCargo.Trips.Contracts.V1;
+
+using Xunit.Abstractions;
+
+namespace WayCargo.Matching.Tests;
+
+public sealed class SearchTests(ITestOutputHelper output)
+{
+    internal static readonly DateTimeOffset Start = new(2031, 1, 1, 8, 0, 0, TimeSpan.Zero);
+    internal static Guid Id(int n) => new(n, 0, 0, new byte[8]);
+    internal static VehicleSpecSnapshot Vehicle => new(Id(1), 1, Id(2), true, "Box",
+        new(4000, 1000, 3000), new(0, 0, 1000, 3000), 100, 1100, null, 1000,
+        [new(0, 500, 5000), new(4000, 500, 5000)], null, []);
+    private static Visit Visit(int x, int service) => new(new(new(55, 37 + x / 100d), "private", "UTC"),
+        new(Start, Start.AddHours(8)), service);
+    internal static CargoSnapshot Cargo(int n = 10) => new(Id(n), 1, Id(3), CargoState.Published, Visit(1, 60),
+        Visit(2, 60), [new(Id(100 + n), "Cuboid", new(1000, 1000, 1000), 100, 1, [Orientation.XYZ], false, null, true, null, [], [], true)],
+        100, 1, new(18000, "RUB"), Start.AddDays(1));
+    internal static TripSnapshot Trip()
+    {
+        Stop start = new(Id(4), StopKind.Start, StopState.Pending, null, null, Visit(0, 0), null);
+        Stop end = new(Id(5), StopKind.End, StopState.Pending, null, null, Visit(4, 0), null);
+        var route = Map.Result([start.Visit.Place.Location, end.Visit.Place.Location]);
+        return new(Id(6), 1, Vehicle.DriverId, Vehicle.Id, TripState.Planned, start.Visit.Place.Location, Start, Start.AddHours(8),
+            [], 50000, 7200, 0, new(12, 60, 8, 180, 90), new(1, [new(start,Start,Start),
+                new(end,Start.AddSeconds(400),Start.AddSeconds(400))], route, [new(start.Id, end.Id, 100, 12)]), null, [], []);
+    }
+
+    internal sealed class Hash : IMatchingFingerprint { public string Sha256<T>(T value) => WireJson.Sha256(value); }
+    internal sealed class Map : IRoutingProvider
+    {
+        internal int Matrices, Routes;
+        internal bool Late, Unavailable, ChargeFirstPickup;
+        internal static Leg Edge(Point a, Point b)
+        {
+            long length = (long)Math.Round(Math.Abs(a.Longitude - b.Longitude) * 100000);
+            return new(length, length / (a.Longitude <= b.Longitude ? 10 : 5));
+        }
+        internal static RouteResult Result(ImmutableArray<Point> points)
+        {
+            var legs = points.Zip(points.Skip(1), Edge).ToImmutableArray();
+            return new([.. points.Zip(points.Skip(1), (a, b) => ImmutableArray.Create(a, b))], legs,
+                new(legs.Sum(l => l.DistanceMeters), legs.Sum(l => l.DrivingSeconds)), Territory.DomesticConfirmed,
+                false, false, null, "synthetic-v1", null, []);
+        }
+        public Task<RouteResult> RouteAsync(RouteRequest request, CancellationToken ct)
+        {
+            Routes++;
+            var result = Result(request.Stops);
+            if (ChargeFirstPickup && request.Stops[1] == Cargo().Pickup.Place.Location)
+                result = result with { HasToll = true, KnownTollCost = new(8000, "RUB") };
+            if (Late) result = result with { Legs = [.. result.Legs.Select(l => new Leg(l.DistanceMeters, 40000))] };
+            return Task.FromResult(result);
+        }
+        public Task<ImmutableArray<Cell>> MatrixAsync(MatrixRequest request, CancellationToken ct)
+        {
+            Matrices++;
+            if (Unavailable) throw new ContractFailure(ErrorCodes.ProviderUnavailable);
+            return Task.FromResult(request.Sources.SelectMany((p, i) =>
+                request.Targets.Select((q, j) => new Cell(i, j, Edge(p, q)))).ToImmutableArray());
+        }
+    }
+
+    internal static InsertionSearch Search(Map map, int expansions = 100000) =>
+        new(map, new ExtremePointsStrategy(), new LoadPlanVerifier(), new Hash(), TimeProvider.System, new(8, expansions));
+    private static Task<RecommendationSnapshot> Compute(InsertionSearch search, CargoSnapshot? cargo = null,
+        TripSnapshot? trip = null, CancellationToken ct = default) =>
+        search.ComputeAsync(Id(20), Id(21), Id(22), Id(23), cargo ?? Cargo(), trip ?? Trip(), Vehicle, ct);
+
+    [Fact]
+    public async Task RevalidationKeepsStopIdsAndRebuildsTermsAfterTtl()
+    {
+        var search = Search(new());
+        var first = await Compute(search);
+        Assert.Equal([StopKind.Start, StopKind.Pickup, StopKind.Delivery, StopKind.End],
+            first.ProposedRoute.Stops.Select(s => s.Stop.Kind));
+        Assert.Equal(0, first.ProposedRoute.Capacity[1].RemainingKg);
+        var expired = first with { ValidUntil = DateTimeOffset.UnixEpoch };
+        var same = await search.RecalculateAsync(expired, Cargo(), Trip(), Vehicle, default);
+        Assert.Equal(first.PlanHash, same.PlanHash);
+        Assert.Equal(first.Terms.TermsHash, same.Terms.TermsHash);
+        var changed = await search.RecalculateAsync(expired, Cargo() with { Version = 2, OfferPrice = new(123, "RUB") },
+            Trip(), Vehicle, default);
+        Assert.NotEqual(first.Terms.TermsHash, changed.Terms.TermsHash);
+        Assert.NotEqual(first.PlanHash, changed.PlanHash);
+    }
+
+    [Fact]
+    public async Task ActiveLoadedTripCanAddAfterDelivery()
+    {
+        var search = Search(new());
+        var first = await Compute(search);
+        var stops = first.ProposedRoute.Stops.Select((s, i) => i < 2 ?
+            s with { Stop = s.Stop with { State = StopState.Completed, ActualAt = s.Departure } } : s).ToImmutableArray();
+        var trip = Trip() with
+        {
+            Version = 4,
+            State = TripState.Active,
+            StartForCalculation = stops[1].Departure,
+            OriginForCalculation = stops[1].Stop.Visit.Place.Location,
+            CurrentRoute = first.ProposedRoute with { Stops = stops },
+            Commitments = [Cargo()],
+            Onboard = [first.Packing.Steps[0].Placement],
+            CurrentPacking = first.Packing
+        };
+        var second = await search.ComputeAsync(Id(30), Id(31), Id(32), Id(33), Cargo(11), trip, Vehicle, default);
+        Assert.Equal(stops.Take(2), second.ProposedRoute.Stops.Take(2));
+        Assert.Equal([Id(10), Id(11), Id(11)], second.Packing.Steps.Select(s => s.Move.CargoId));
+        Assert.Equal(first.Packing.Steps[0].Placement, second.Packing.Steps[0].Placement);
+    }
+
+    [Fact]
+    public async Task CheapAndExactFiltersAndInterruptions()
+    {
+        var map = new Map();
+        async Task Fails(string code, Task<RecommendationSnapshot> task) =>
+            Assert.Equal(code, (await Assert.ThrowsAsync<ContractFailure>(() => task)).Code);
+        await Fails(ErrorCodes.ProvenInfeasible, Compute(Search(map), Cargo() with { TotalMassKg = 101 }));
+        Assert.Equal(0, map.Matrices);
+        await Fails(ErrorCodes.NotFoundWithinBudget, Compute(Search(map, 0)));
+        Assert.Equal(0, map.Routes);
+        map.Late = true;
+        await Fails(ErrorCodes.NoRoute, Compute(Search(map)));
+        Assert.Equal(1, map.Routes);
+        map.Unavailable = true;
+        await Fails(ErrorCodes.ProviderUnavailable, Compute(Search(map)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Compute(Search(map), ct: new(true)));
+    }
+
+    [Fact]
+    public void CostsAreIncrementalAndUnknownIsPreserved()
+    {
+        var route = Trip().CurrentRoute.Route;
+        var next = route with
+        {
+            Total = new(route.Total.DistanceMeters + 100000, route.Total.DrivingSeconds + 3600),
+            HasToll = true,
+            KnownTollCost = new(1000, "RUB")
+        };
+        var costs = new CostProfile(10, 100, 10, 1000, 500);
+        var complete = TripEconomics.Calculate(Cargo().OfferPrice, costs, route, next, 7200);
+        Assert.Equal(4500, complete.KnownExtraCosts.Amount);
+        Assert.Equal(13500, complete.ExtraProfit!.Amount);
+        var partial = TripEconomics.Calculate(Cargo().OfferPrice, costs with { RubPerLiter = null }, route,
+            next with { KnownTollCost = null }, 7200);
+        Assert.Equal(2500, partial.KnownExtraCosts.Amount);
+        Assert.Null(partial.ExtraProfit);
+        Assert.Equal<string>(["Fuel", "Toll"], partial.MissingCosts);
+    }
+
+    [Fact]
+    public async Task ExactTollChangesWinningInsertionAndTtlComesFromSettings()
+    {
+        var map = new Map { ChargeFirstPickup = true };
+        var trip = Trip();
+        var middle = new Stop(Id(70), StopKind.Waypoint, StopState.Pending, null, null, Visit(3, 0), null);
+        var stops = trip.CurrentRoute.Stops.Insert(1, new(middle, Start.AddSeconds(300), Start.AddSeconds(300)));
+        trip = trip with
+        {
+            CurrentRoute = trip.CurrentRoute with
+            {
+                Stops = stops,
+                Capacity = [new(stops[0].Stop.Id, middle.Id, 100, 12), new(middle.Id, stops[2].Stop.Id, 100, 12)],
+                Route = Map.Result(
+            [.. stops.Select(s => s.Stop.Visit.Place.Location)])
+            }
+        };
+        var search = new InsertionSearch(map, new ExtremePointsStrategy(), new LoadPlanVerifier(),
+            new Hash(), new FixedClock(), new(RecommendationTtlSeconds: 77));
+        var exact = await Compute(search, trip: trip);
+        Assert.True(map.Routes >= 2);
+        Assert.Equal(middle.Id, exact.ProposedRoute.Stops[1].Stop.Id);
+        Assert.Equal(Start.AddSeconds(77), exact.ValidUntil);
+    }
+
+    private sealed class FixedClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => Start;
+    }
+
+    [Fact]
+    public async Task MeasureBoundedSearch()
+    {
+        var map = new Map();
+        var search = Search(map);
+        for (int i = 0; i < 10; i++) await Compute(search);
+        double[] samples = new double[100];
+        for (int i = 0; i < samples.Length; i++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            await Compute(search);
+            samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+        Array.Sort(samples);
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"samples=100 warmup=10 p50={samples[49]:F3}ms p95={samples[94]:F3}ms p99={samples[98]:F3}ms matrix={map.Matrices} routing={map.Routes}"));
+    }
+}

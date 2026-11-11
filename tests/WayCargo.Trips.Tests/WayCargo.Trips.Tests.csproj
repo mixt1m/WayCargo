@@ -10,5 +10,7 @@
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Modules/Trips/WayCargo.Trips.Adapters/WayCargo.Trips.Adapters.csproj" />
+    <ProjectReference Include="../../src/Modules/Matching/WayCargo.Matching.Application/WayCargo.Matching.Application.csproj" />
+    <ProjectReference Include="../../src/Modules/Packing/WayCargo.Packing.Application/WayCargo.Packing.Application.csproj" />
   </ItemGroup>
 </Project>

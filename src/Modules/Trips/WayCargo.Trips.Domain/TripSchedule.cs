@@ -32,9 +32,9 @@ public static class TripSchedule
             for (int i = 0; i < stops.Length; i++)
             {
                 var stop = stops[i];
-                var arrival = i == 0 ? start : SlotEnd(departure, route.Legs[i - 1].DrivingSeconds, unavailable);
+                var arrival = i == 0 ? start : TravelTime.SlotEnd(departure, route.Legs[i - 1].DrivingSeconds, unavailable);
                 var service = arrival > stop.Visit.Window.Start ? arrival : stop.Visit.Window.Start;
-                departure = SlotEnd(service, stop.Visit.ServiceSeconds, stop.Kind == StopKind.Break ? [] : unavailable);
+                departure = TravelTime.SlotEnd(service, stop.Visit.ServiceSeconds, stop.Kind == StopKind.Break ? [] : unavailable);
                 if (departure > stop.Visit.Window.End || departure > latestEnd)
                 {
                     throw new ContractFailure(ErrorCodes.NoRoute);
@@ -53,25 +53,4 @@ public static class TripSchedule
 
     public static decimal BodyVolume(VehicleSpecSnapshot vehicle) => vehicle.Interior is { } size
         ? (decimal)size.LengthMm * size.WidthMm * size.HeightMm / 1_000_000_000m : 0;
-
-    private static DateTimeOffset SlotEnd(DateTimeOffset start, long seconds, ImmutableArray<Window> unavailable)
-    {
-        var duration = TimeSpan.FromSeconds(seconds);
-        var end = start + duration;
-        if (seconds == 0)
-        {
-            return end;
-        }
-
-        foreach (var window in unavailable)
-        {
-            if (start < window.End && end > window.Start)
-            {
-                start = window.End;
-                end = start + duration;
-            }
-        }
-
-        return end;
-    }
 }

@@ -43,7 +43,7 @@ public sealed class TripsPostgresFactAttribute : FactAttribute
     }
 }
 
-public sealed class PostgresTripsTests
+public sealed partial class PostgresTripsTests
 {
     private const string Trips = "/api/v1/trips";
 

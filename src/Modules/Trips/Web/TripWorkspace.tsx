@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { FleetApi, Vehicle } from "../../Fleet/Web/fleet-api";
 import { AddressPicker } from "../../Routing/Web/AddressPicker";
+import { MatchingPanel } from "../../Matching/Web/MatchingPanel";
 import { RoutingMap } from "../../Routing/Web/RoutingMap";
 import type { Point, RoutingApi } from "../../Routing/Web/routing-api";
 import { TripProblem } from "./trip-api";
@@ -140,6 +141,10 @@ export function TripWorkspace({ api, fleet, routing, tileKey, center }: Props) {
         </button>
       </div>}
       {plan && <>
+        {(selected.state === "Active" || selected.state === "Planned") &&
+          <MatchingPanel key={selected.id + selected.version} tripId={selected.id} api={api.matching} tileKey={tileKey}
+            center={selected.input.stops[0].visit.place.location} baseline={{ type: "MultiLineString",
+              coordinates: plan.route.lines.map(line => line.map(p => [p.longitude,p.latitude])) }} />}
         <p>План {plan.version} · {(Number(plan.route.total.distanceMeters) / 1000).toLocaleString("ru-RU")} км ·
           {" "}{minutes(plan.route.total.drivingSeconds).toLocaleString("ru-RU")} мин в пути</p>
         <RoutingMap tileKey={tileKey} center={selected.input.stops[0].visit.place.location}
