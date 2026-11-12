@@ -172,6 +172,12 @@
           "WayCargo.Trips.Contracts": "[1.0.0, )"
         }
       },
+      "waycargo.orders.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
+        }
+      },
       "waycargo.packing.application": {
         "type": "Project",
         "dependencies": {
@@ -201,6 +207,24 @@
         "type": "Project",
         "dependencies": {
           "WayCargo.BuildingBlocks.Domain": "[1.0.0, )"
+        }
+      },
+      "waycargo.tracking.adapters": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.AspNetCore.OpenApi": "[10.0.12, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "WayCargo.BuildingBlocks.Infrastructure": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
+          "WayCargo.Tracking.Application": "[1.0.0, )"
+        }
+      },
+      "waycargo.tracking.application": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Contracts": "[1.0.0, )",
+          "WayCargo.Trips.Contracts": "[1.0.0, )"
         }
       },
       "waycargo.trips.adapters": {

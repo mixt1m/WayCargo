@@ -28,6 +28,8 @@
     <Project Path="src/Modules/Reviews/WayCargo.Reviews.Contracts/WayCargo.Reviews.Contracts.csproj" />
     <Project Path="src/Modules/Routing/WayCargo.Routing.Adapters/WayCargo.Routing.Adapters.csproj" />
     <Project Path="src/Modules/Routing/WayCargo.Routing.Contracts/WayCargo.Routing.Contracts.csproj" />
+    <Project Path="src/Modules/Tracking/WayCargo.Tracking.Adapters/WayCargo.Tracking.Adapters.csproj" />
+    <Project Path="src/Modules/Tracking/WayCargo.Tracking.Application/WayCargo.Tracking.Application.csproj" />
     <Project Path="src/Modules/Trips/WayCargo.Trips.Adapters/WayCargo.Trips.Adapters.csproj" />
     <Project Path="src/Modules/Trips/WayCargo.Trips.Application/WayCargo.Trips.Application.csproj" />
     <Project Path="src/Modules/Trips/WayCargo.Trips.Contracts/WayCargo.Trips.Contracts.csproj" />
@@ -39,6 +41,7 @@
     <Project Path="tests/WayCargo.Matching.Tests/WayCargo.Matching.Tests.csproj" />
     <Project Path="tests/WayCargo.Packing.Tests/WayCargo.Packing.Tests.csproj" />
     <Project Path="tests/WayCargo.Routing.Tests/WayCargo.Routing.Tests.csproj" />
+    <Project Path="tests/WayCargo.Tracking.Tests/WayCargo.Tracking.Tests.csproj" />
     <Project Path="tests/WayCargo.Trips.Tests/WayCargo.Trips.Tests.csproj" />
   </Folder>
 </Solution>

@@ -10,4 +10,7 @@
     <ProjectReference Include="../../Modules/Routing/WayCargo.Routing.Adapters/WayCargo.Routing.Adapters.csproj" />
     <ProjectReference Include="../../Modules/Packing/WayCargo.Packing.Application/WayCargo.Packing.Application.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Modules\Tracking\WayCargo.Tracking.Adapters\WayCargo.Tracking.Adapters.csproj" />
+  </ItemGroup>
 </Project>
