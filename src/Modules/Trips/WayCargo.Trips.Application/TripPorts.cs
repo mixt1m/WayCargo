@@ -15,8 +15,15 @@ public sealed class TripPorts(ITripStore store, IVehicleReadService vehicles, Tr
     ITripFingerprint fingerprint)
     : ITripSnapshotReader, ITripPlanPort, ITripOrderLifecyclePort
 {
-    public async Task<TripSnapshot?> GetAsync(Guid tripId, ReadMode mode, CancellationToken ct) =>
-        (await store.GetAsync(tripId, mode, ct))?.Snapshot();
+    public async Task<TripSnapshot?> GetAsync(Guid tripId, ReadMode mode, CancellationToken ct)
+    {
+        var trip = await store.GetAsync(tripId, mode, ct);
+        if (trip is null) return null;
+        var vehicle = await vehicles.GetAsync(trip.VehicleId, ReadMode.Snapshot, ct);
+        if (vehicle is null || vehicle.Version != trip.VehicleVersion)
+            throw new ContractFailure(ErrorCodes.StaleVersion, trip.VehicleId);
+        return trip.Snapshot();
+    }
 
     public Task<bool> HasCommitmentsAsync(Guid vehicleId, CancellationToken ct) =>
         store.HasCommitmentsAsync(vehicleId, ct);
@@ -92,9 +99,13 @@ public sealed class TripPorts(ITripStore store, IVehicleReadService vehicles, Tr
             proposal.Stops[^1].Stop.Kind == StopKind.End &&
             proposal.Route.Legs.Length == proposal.Stops.Length - 1 &&
             proposal.Route.Lines.Length == proposal.Route.Legs.Length &&
-            proposal.Stops.All(item => item.Arrival <= item.Departure && item.Departure <= trip.Input.LatestEnd &&
+            proposal.Stops.Where(item => item.Stop.State == StopState.Completed)
+                .SequenceEqual(old.Stops.Where(item => item.Stop.State == StopState.Completed)) &&
+            proposal.Stops.All(item => item.Stop.State == StopState.Completed ||
+                item.Arrival <= item.Departure && item.Departure <= trip.Input.LatestEnd &&
                 item.Departure <= item.Stop.Visit.Window.End) &&
-            proposal.Stops.Zip(proposal.Stops.Skip(1)).All(pair => pair.First.Departure <= pair.Second.Arrival) &&
+            proposal.Stops.Zip(proposal.Stops.Skip(1)).All(pair => (pair.First.Stop.ActualAt ?? pair.First.Departure) <=
+                (pair.Second.Stop.ActualAt ?? pair.Second.Arrival)) &&
             proposal.Capacity.SequenceEqual(TripPlanner.Capacity(proposal, vehicle, commitments)));
 
         var ids = inserted.Select(item => item.Stop.Id).ToImmutableArray();

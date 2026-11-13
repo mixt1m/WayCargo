@@ -76,7 +76,7 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
         var current = trip.CurrentRoute;
         var completed = current.Stops.TakeWhile(s => s.Stop.State == StopState.Completed).Count();
         var remaining = current.Stops.Skip(completed).Select(s => s.Stop).ToImmutableArray();
-        if (remaining.IsEmpty || current.Stops.Length > 48) throw new ContractFailure(ErrorCodes.NoRoute);
+        if (remaining.IsEmpty) throw new ContractFailure(ErrorCodes.NoRoute);
         bool active = trip.State == TripState.Active && (completed > 0 ||
             trip.OriginForCalculation != remaining[0].Visit.Place.Location);
         if (active)
@@ -85,7 +85,7 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
                 new(trip.StartForCalculation, trip.LatestEnd), 0);
             remaining = remaining.Insert(0, new(Guid.Empty, StopKind.Start, StopState.Pending, null, null, origin, null));
         }
-        if (remaining.Length + 2 > limits.MaxRoutingStops)
+        if (current.Stops.Length > 48 || remaining.Length + 2 > limits.MaxRoutingStops)
             throw new ContractFailure(ErrorCodes.NotFoundWithinBudget);
         int frozen = current.Stops.TakeWhile(s => s.Stop.State != StopState.Pending ||
             s.Arrival <= trip.StartForCalculation.AddSeconds(trip.FrozenHorizonSeconds)).Count();
@@ -116,7 +116,8 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             estimates[(remaining[i - 1].Id, remaining[i].Id)] = baseRoute.Legs[i - 1];
 
         var candidates = new List<(long Duration, long Meters, int Pickup, int Delivery)>();
-        bool capacityExcluded = false;
+        bool physicalOnly = true;
+        bool estimatedNoRoute = false;
         for (int i = first; i < remaining.Length; i++)
         {
             for (int j = i + 1; j <= remaining.Length; j++)
@@ -126,24 +127,27 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
                 var existing = current.Capacity[completed + j - 2 - (active ? 1 : 0)];
                 if (cargo.TotalMassKg > existing.RemainingKg || cargo.TotalVolumeM3 > existing.RemainingM3)
                 {
-                    capacityExcluded = true;
                     break;
                 }
+                physicalOnly = false;
                 var stops = remaining.Insert(i, pickup).Insert(j, delivery);
                 var arcs = stops.Zip(stops.Skip(1), (a, b) => estimates[(a.Id, b.Id)]).ToArray();
-                if (arcs.Any(leg => leg is null)) continue;
+                if (arcs.Any(leg => leg is null)) { estimatedNoRoute = true; continue; }
                 var legs = arcs.Select(leg => leg!).ToImmutableArray();
                 var timed = Schedule(stops, legs, trip);
                 if (!timed.IsEmpty)
                     candidates.Add(((long)(timed[^1].Departure - baseline[^1].Departure).TotalSeconds,
                         legs.Sum(l => l.DistanceMeters), i, j));
+                else estimatedNoRoute = true;
             }
         }
 
         candidates.Sort();
         var catalog = trip.Commitments.Add(cargo).ToDictionary(c => c.Id);
-        string failure = candidates.Count == 0 && capacityExcluded ? ErrorCodes.ProvenInfeasible : ErrorCodes.NoRoute;
+        string failure = physicalOnly ? ErrorCodes.ProvenInfeasible : ErrorCodes.NoRoute;
         bool uncertain = false;
+        bool manual = false;
+        bool nonPhysical = estimatedNoRoute;
         RecommendationSnapshot? best = null;
         foreach (var candidate in candidates.Take(limits.FinalVariants))
         {
@@ -163,27 +167,29 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             if (result.Status != PackingStatus.Feasible || result.Plan is not { } packing)
             {
                 failure = result.Status == PackingStatus.Feasible ? ErrorCodes.NeedsManualReview : result.Status.ToString();
+                manual |= result.Status is PackingStatus.NeedsManualReview or PackingStatus.Feasible;
                 uncertain |= result.Status == PackingStatus.NotFoundWithinBudget;
                 continue;
             }
             if (!verifier.Verify(input, packing, ct).Passed) throw new ContractFailure(ErrorCodes.NeedsManualReview);
             RouteResult route;
             try { route = await routing.RouteAsync(Request(stops), ct); }
-            catch (ContractFailure e) when (e.Code == ErrorCodes.NoRoute) { failure = e.Code; continue; }
+            catch (ContractFailure e) when (e.Code == ErrorCodes.NoRoute) { nonPhysical = true; failure = e.Code; continue; }
             var timed = Schedule(stops, route.Legs, trip);
-            if (timed.IsEmpty || route.Territory == Territory.ForeignDetected) { failure = ErrorCodes.NoRoute; continue; }
+            if (timed.IsEmpty || route.Territory == Territory.ForeignDetected) { nonPhysical = true; failure = ErrorCodes.NoRoute; continue; }
             var distance = route.Total.DistanceMeters - baseRoute.Total.DistanceMeters;
             var driving = route.Total.DrivingSeconds - baseRoute.Total.DrivingSeconds;
             var duration = (long)(timed[^1].Departure - baseline[^1].Departure).TotalSeconds;
-            if (distance > trip.MaxExtraMeters || duration > trip.MaxExtraSeconds) { failure = ErrorCodes.NoRoute; continue; }
+            if (distance > trip.MaxExtraMeters || duration > trip.MaxExtraSeconds) { nonPhysical = true; failure = ErrorCodes.NoRoute; continue; }
 
             var full = current.Stops.Take(completed).Concat(timed.Skip(active ? 1 : 0)).ToImmutableArray();
             if (!full.Take(frozen).SequenceEqual(current.Stops.Take(frozen)) ||
-                full.Zip(full.Skip(1)).Any(pair => pair.First.Departure > pair.Second.Arrival))
-            { failure = ErrorCodes.NoRoute; continue; }
+                full.Zip(full.Skip(1)).Any(pair => (pair.First.Stop.ActualAt ?? pair.First.Departure) >
+                    (pair.Second.Stop.ActualAt ?? pair.Second.Arrival)))
+            { nonPhysical = true; failure = ErrorCodes.NoRoute; continue; }
             var plan = new RoutePlanSnapshot(checked(current.Version + 1), full,
                 active ? JoinHistory(current, completed, route) : route, capacity);
-            if (plan.Route.Territory == Territory.ForeignDetected) { failure = ErrorCodes.NoRoute; continue; }
+            if (plan.Route.Territory == Territory.ForeignDetected) { nonPhysical = true; failure = ErrorCodes.NoRoute; continue; }
             var inputs = new Inputs(cargo.Version, trip.Version, vehicle.Version, route.ProviderRevision, packing.AlgorithmVersion);
             ImmutableArray<Guid> ids = [pickupId, deliveryId];
             var warnings = plan.Route.Warnings.AsEnumerable();
@@ -208,7 +214,9 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
                 };
         }
         if (best is not null) return best;
-        throw new ContractFailure(candidates.Count > limits.FinalVariants || uncertain ? ErrorCodes.NotFoundWithinBudget : failure);
+        throw new ContractFailure(manual ? ErrorCodes.NeedsManualReview :
+            candidates.Count > limits.FinalVariants || uncertain ? ErrorCodes.NotFoundWithinBudget :
+            nonPhysical ? ErrorCodes.NoRoute : failure);
 
         RouteRequest Request(ImmutableArray<Stop> items) => new([.. items.Select(s => s.Visit.Place.Location)], profile);
     }

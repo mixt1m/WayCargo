@@ -193,6 +193,62 @@ public sealed class SearchTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void ExtremeEconomicsFailsExplicitlyAndLongDifferencesDoNotWrap()
+    {
+        var route = Trip().CurrentRoute.Route;
+        var huge = route with { Total = new(long.MaxValue, long.MaxValue) };
+        var failure = Assert.Throws<ContractFailure>(() => TripEconomics.Calculate(Cargo().OfferPrice,
+            new(999_999_999_999_999.99m, 999_999_999_999_999.99m, 0, 0, 0), route, huge, long.MinValue));
+        Assert.Equal(ErrorCodes.InvalidInput, failure.Code);
+        var zero = TripEconomics.Calculate(Cargo().OfferPrice, new(0, 0, 0, 0, 0), route, huge, long.MinValue);
+        Assert.Equal(0, zero.KnownExtraCosts.Amount);
+        Assert.Equal(Cargo().OfferPrice, zero.ExtraProfit);
+        var baseline = route with { Total = new(0, 0) };
+        var timeOnly = baseline with { Total = new(0, long.MaxValue) };
+        var waiting = TripEconomics.Calculate(new(0, "RUB"), new(0, 0, 0, 0, .01m),
+            baseline, timeOnly, long.MinValue);
+        Assert.Equal(decimal.Round(((decimal)long.MinValue - long.MaxValue) * .01m / 3600, 2),
+            waiting.KnownExtraCosts.Amount);
+        var freeFuel = TripEconomics.Calculate(new(0, "RUB"), new(999_999_999_999_999.99m, 0, 0, 0, 0),
+            baseline, huge, 0);
+        Assert.Equal(0, freeFuel.KnownExtraCosts.Amount);
+        var toll = huge with { HasToll = true, KnownTollCost = new(decimal.MaxValue, "RUB") };
+        Assert.Equal(ErrorCodes.InvalidInput, Assert.Throws<ContractFailure>(() =>
+            TripEconomics.Calculate(Cargo().OfferPrice, new(0, 0, 0, 0, 0), route, toll, 0)).Code);
+    }
+
+    [Fact]
+    public async Task ManualReviewIsNotOverwrittenByLaterPhysicalFailure()
+    {
+        var trip = Trip();
+        var middle = new Stop(Id(70), StopKind.Waypoint, StopState.Pending, null, null, Visit(3, 0), null);
+        var stops = trip.CurrentRoute.Stops.Insert(1, new(middle, Start.AddSeconds(300), Start.AddSeconds(300)));
+        trip = trip with { CurrentRoute = trip.CurrentRoute with { Stops = stops,
+            Capacity = [new(stops[0].Stop.Id, middle.Id, 100, 12), new(middle.Id, stops[2].Stop.Id, 100, 12)],
+            Route = Map.Result([.. stops.Select(s => s.Stop.Visit.Place.Location)]) } };
+        var search = new InsertionSearch(new Map(), new MixedSolver(), new LoadPlanVerifier(),
+            new Hash(), new FixedClock(), new());
+        Assert.Equal(ErrorCodes.NeedsManualReview,
+            (await Assert.ThrowsAsync<ContractFailure>(() => Compute(search, trip: trip))).Code);
+    }
+
+    [Fact]
+    public async Task VariantLimitDoesNotClaimPhysicalImpossibility()
+    {
+        var search = new InsertionSearch(new Map(), new ExtremePointsStrategy(), new LoadPlanVerifier(),
+            new Hash(), new FixedClock(), new(FinalVariants: 0));
+        Assert.Equal(ErrorCodes.NotFoundWithinBudget,
+            (await Assert.ThrowsAsync<ContractFailure>(() => Compute(search))).Code);
+    }
+
+    private sealed class MixedSolver : ILoadFeasibilityStrategy
+    {
+        private int calls;
+        public PackingResult Solve(PackingInput input, int maxExpansions, CancellationToken ct) =>
+            new(++calls == 1 ? PackingStatus.NeedsManualReview : PackingStatus.ProvenInfeasible, null, []);
+    }
+
+    [Fact]
     public async Task MeasureBoundedSearch()
     {
         var map = new Map();

@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 
+using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Domain;
 using WayCargo.Matching.Contracts.V1;
 using WayCargo.Routing.Contracts.V1;
@@ -12,17 +13,34 @@ public static class TripEconomics
     public static Economics Calculate(Money price, CostProfile costs, RouteResult baseline, RouteResult next,
         long totalSecondsDelta)
     {
-        decimal km = (next.Total.DistanceMeters - baseline.Total.DistanceMeters) / 1000m;
-        long driving = next.Total.DrivingSeconds - baseline.Total.DrivingSeconds;
+        try { return CalculateCore(price, costs, baseline, next, totalSecondsDelta); }
+        catch (OverflowException) { throw new ContractFailure(ErrorCodes.InvalidInput); }
+    }
+
+    private static Economics CalculateCore(Money price, CostProfile costs, RouteResult baseline, RouteResult next,
+        long totalSecondsDelta)
+    {
+        if (price.Currency != "RUB" || new[] { costs.LitersPer100Km, costs.RubPerLiter,
+            costs.OperatingRubPerKm, costs.DrivingRubPerHour, costs.ServiceWaitRubPerHour }
+            .Any(value => value is < 0 or > 999_999_999_999_999.99m ||
+                value.HasValue && decimal.Round(value.Value, 2) != value))
+            throw new ContractFailure(ErrorCodes.InvalidInput);
+        decimal km = ((decimal)next.Total.DistanceMeters - baseline.Total.DistanceMeters) / 1000m;
+        decimal driving = (decimal)next.Total.DrivingSeconds - baseline.Total.DrivingSeconds;
         decimal known = 0;
         var missing = ImmutableArray.CreateBuilder<string>();
-        Add(km * costs.LitersPer100Km * costs.RubPerLiter / 100, "Fuel");
+        Add(costs.LitersPer100Km is null || costs.RubPerLiter is null ? null :
+            km == 0 || costs.LitersPer100Km == 0 || costs.RubPerLiter == 0 ? 0 :
+            km / 100 * costs.LitersPer100Km * costs.RubPerLiter, "Fuel");
         Add(km * costs.OperatingRubPerKm, "Operating");
         Add(driving * costs.DrivingRubPerHour / 3600, "Driving");
         Add((totalSecondsDelta - driving) * costs.ServiceWaitRubPerHour / 3600, "ServiceWait");
         Add(Toll(next) - Toll(baseline), "Toll");
         known = decimal.Round(known, 2, MidpointRounding.ToEven);
-        return new(new(known, "RUB"), missing.Count == 0 ? new(price.Amount - known, "RUB") : null,
+        decimal? profit = missing.Count == 0 ? price.Amount - known : null;
+        if (Math.Abs(known) >= 10_000_000_000_000_000m || profit is <= -10_000_000_000_000_000m or >= 10_000_000_000_000_000m)
+            throw new ContractFailure(ErrorCodes.InvalidInput);
+        return new(new(known, "RUB"), profit.HasValue ? new(profit.Value, "RUB") : null,
             missing.ToImmutable());
 
         void Add(decimal? amount, string name)

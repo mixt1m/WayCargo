@@ -44,6 +44,21 @@ public sealed class MatchingPostgresFactAttribute : FactAttribute
 
 public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    private sealed class DetourMap(CargoSnapshot cargo) : IRoutingProvider
+    {
+        public int Calls { get; private set; }
+        public Task<RouteResult> RouteAsync(RouteRequest request, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(SearchTests.Map.Result(request.Stops) with
+            {
+                Lines = [[request.Stops[0], cargo.Pickup.Place.Location, cargo.Delivery.Place.Location, request.Stops[^1]]]
+            });
+        }
+        public Task<ImmutableArray<Cell>> MatrixAsync(MatrixRequest request, CancellationToken ct) =>
+            throw new InvalidOperationException();
+    }
+
     [MatchingPostgresFact]
     public async Task ProjectionCommandsLeaseResultsAndCancellationUseIndependentConnections()
     {
@@ -56,7 +71,7 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
             await setup.ExecuteNonQueryAsync();
         var access = new MatchingAccess(ports, ports, ports, ports);
         var jobs = new MatchingJobs(db, access, ports);
-        var index = new CandidateProjection(db, ports);
+        var index = new CandidateProjection(db, ports, new SearchTests.Map());
         var map = new BlockingMap();
         var search = new InsertionSearch(map, new ExtremePointsStrategy(), new LoadPlanVerifier(),
             new SearchTests.Hash(), TimeProvider.System, new());
@@ -71,6 +86,22 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         await Project(ports.Cargos[SearchTests.Id(14)], 1, CargoState.Published);
         var keys = await index.PageAsync(ports.Trip, SearchTests.Vehicle, null, 10, 25000, default);
         Assert.Equal([SearchTests.Id(10), SearchTests.Id(11)], keys.Select(k => k.Id));
+
+        var detourCargo = ports.Cargos[SearchTests.Id(10)];
+        var detourMap = new DetourMap(detourCargo);
+        var activeIndex = new CandidateProjection(db, ports, detourMap);
+        var activeTrip = ports.Trip with { State = TripState.Active, Version = 2,
+            OriginForCalculation = new(54, 36),
+            CurrentRoute = ports.Trip.CurrentRoute with { Stops = ports.Trip.CurrentRoute.Stops.SetItem(0,
+                ports.Trip.CurrentRoute.Stops[0] with { Stop = ports.Trip.CurrentRoute.Stops[0].Stop with
+                    { State = StopState.Completed, ActualAt = SearchTests.Start } }) } };
+        // Both candidate endpoints lie on the road detour, away from the straight chord to the old line.
+        var detourKeys = await activeIndex.PageAsync(activeTrip, SearchTests.Vehicle, null, 10, 10, default);
+        Assert.Contains(detourKeys, k => k.Id == detourCargo.Id);
+        await activeIndex.PageAsync(activeTrip, SearchTests.Vehicle, null, 10, 10, default);
+        Assert.Equal(1, detourMap.Calls);
+        await activeIndex.PageAsync(activeTrip with { Version = 3 }, SearchTests.Vehicle, null, 10, 10, default);
+        Assert.Equal(2, detourMap.Calls);
 
         var commandKey = Guid.NewGuid().ToString();
         Task<JobView> Start() => jobs.CommandAsync(driver, ports.Trip.Id, "start", commandKey, "", _ => null, default);

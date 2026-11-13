@@ -14,6 +14,16 @@ public sealed class TripTests
     internal static readonly DateTimeOffset Start = new(2026, 12, 9, 10, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public void CostProfileAcceptsZeroUnknownAndBoundaryButRejectsInvalidRates()
+    {
+        var input = Spec(Guid.NewGuid());
+        Assert.NotNull(Trip.Create(Guid.NewGuid(), input with { Costs = new(null, 0, 999_999_999_999_999.99m, 0, null) }));
+        foreach (var rate in new[] { -.01m, .001m, 1_000_000_000_000_000m })
+            Assert.Equal(ErrorCodes.InvalidInput, Assert.Throws<ContractFailure>(() =>
+                Trip.Create(Guid.NewGuid(), input with { Costs = new(rate, 0, 0, 0, 0) })).Code);
+    }
+
+    [Fact]
     public void ScheduleHonorsServiceWindowWaitingAndUnavailableIntervals()
     {
         var input = Spec(Guid.NewGuid()) with

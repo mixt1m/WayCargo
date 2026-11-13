@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 using Npgsql;
@@ -5,14 +6,17 @@ using Npgsql;
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Fleet.Contracts.V1;
+using WayCargo.Routing.Contracts.V1;
 using WayCargo.Trips.Contracts.V1;
 
 namespace WayCargo.Matching.Infrastructure;
 
 public sealed record CandidateKey(Guid Id, DateTimeOffset WindowEnd, long Version = 0);
 
-public sealed class CandidateProjection(NpgsqlDataSource db, ICargoReadService cargo)
+public sealed class CandidateProjection(NpgsqlDataSource db, ICargoReadService cargo, IRoutingProvider routing)
 {
+    private (Guid Trip, long TripVersion, long VehicleVersion, RouteResult Route)? activeCorridor;
+
     public async Task ApplyAsync(IntegrationEvent<CargoChanged> message, NpgsqlTransaction inboxTransaction, CancellationToken ct)
     {
         if (message.AggregateId != message.Payload.CargoId || message.SchemaVersion != 1 || message.AggregateVersion < 1)
@@ -57,13 +61,23 @@ public sealed class CandidateProjection(NpgsqlDataSource db, ICargoReadService c
         var completed = trip.CurrentRoute.Stops.TakeWhile(s => s.Stop.State == StopState.Completed).Count();
         var lines = trip.CurrentRoute.Route.Lines.Skip(Math.Max(0, completed - 1)).ToArray();
         if (lines.Length == 0) return [];
-        var coordinates = lines.Select(line => line.Select(p => new[] { p.Longitude, p.Latitude }).ToArray()).ToArray();
-        if (trip.State == TripState.Active)
+        if (trip.State == TripState.Active && (completed > 0 ||
+            trip.OriginForCalculation != trip.CurrentRoute.Stops[0].Stop.Visit.Place.Location))
         {
-            double[] origin = [trip.OriginForCalculation.Longitude, trip.OriginForCalculation.Latitude];
-            // Before Start is completed the approach and the entire first scheduled leg remain.
-            coordinates[0] = [origin, .. coordinates[0].Skip(completed == 0 ? 0 : 1)];
+            var remaining = trip.CurrentRoute.Stops.Skip(completed).Select(s => s.Stop.Visit.Place.Location).ToArray();
+            if (remaining.Length == 0) return [];
+            if (remaining.Length + 1 > 50) throw new ContractFailure(ErrorCodes.NotFoundWithinBudget);
+            // Routing owns caching, provider quotas and request limits. A chord cannot represent a road detour.
+            if (activeCorridor is not { } cached || cached.Trip != trip.Id ||
+                cached.TripVersion != trip.Version || cached.VehicleVersion != vehicle.Version)
+            {
+                var route = await routing.RouteAsync(new([trip.OriginForCalculation, .. remaining],
+                    new(vehicle.Exterior, vehicle.MaxGrossKg, vehicle.Version.ToString(CultureInfo.InvariantCulture))), ct);
+                activeCorridor = (trip.Id, trip.Version, vehicle.Version, route);
+            }
+            lines = activeCorridor.Value.Route.Lines.ToArray();
         }
+        var coordinates = lines.Select(line => line.Select(p => new[] { p.Longitude, p.Latitude }).ToArray()).ToArray();
         var geojson = JsonSerializer.Serialize(new { type = "MultiLineString", coordinates });
         await using var cmd = db.CreateCommand("""
             SELECT cargo_id,pickup_end,version FROM matching.cargo_candidates

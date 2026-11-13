@@ -43,6 +43,15 @@ public sealed class TripsPostgresFactAttribute : FactAttribute
     }
 }
 
+public sealed class TripsPostgresTheoryAttribute : TheoryAttribute
+{
+    public TripsPostgresTheoryAttribute()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYCARGO_TRIPS_TEST_POSTGRES")))
+            Skip = "Set WAYCARGO_TRIPS_TEST_POSTGRES to a dedicated PostGIS database.";
+    }
+}
+
 public sealed partial class PostgresTripsTests
 {
     private const string Trips = "/api/v1/trips";

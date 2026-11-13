@@ -96,7 +96,8 @@ internal sealed class TestPorts : IActorReader, IVehicleReadService, IDocumentRe
     public Guid Vehicle { get; } = Guid.NewGuid();
     public bool Eligible { get; set; } = true;
     public DateTimeOffset Now { get; set; } = TripTests.Start.AddHours(1);
-    public VehicleSpecSnapshot Spec => new(Vehicle, 1, Driver, true, "Box",
+    public long VehicleVersion { get; set; } = 1;
+    public VehicleSpecSnapshot Spec => new(Vehicle, VehicleVersion, Driver, true, "Box",
         new(4000, 2000, 2000), new(0,0,2000,2000), 1000, 3500, new(6000,2400,3200), 1000,
         [new(0,500,2000),new(4000,500,2000)], null, []);
 

@@ -34,6 +34,10 @@ public sealed class MatchingAccess(IActorReader actors, ITripSnapshotReader trip
         if (await vehicles.GetAsync(trip.VehicleId, ReadMode.Snapshot, ct) is not { Active: true } vehicle ||
             vehicle.Id != trip.VehicleId || vehicle.DriverId != driver || trip.State is not (TripState.Active or TripState.Planned))
             throw new ContractFailure(ErrorCodes.StateConflict);
+        // The Trips reader validates its bound vehicle version. Re-read after Fleet so a
+        // concurrent replan/revision cannot combine two independently valid snapshots.
+        if (await trips.GetAsync(tripId, ReadMode.Snapshot, ct) is not { } checkedTrip || checkedTrip.Version != trip.Version)
+            throw new ContractFailure(ErrorCodes.StaleVersion);
         await RequireEligibilityAsync(driver, vehicle.Id, ct);
         return (trip, vehicle);
     }

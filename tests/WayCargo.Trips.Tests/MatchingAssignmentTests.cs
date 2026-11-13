@@ -14,8 +14,11 @@ namespace WayCargo.Trips.Tests;
 
 public sealed partial class PostgresTripsTests
 {
-    [TripsPostgresFact]
-    public async Task MatchingProposalPassesTripsAssignmentBeforeAndAfterLoading()
+    [TripsPostgresTheory]
+    [InlineData(-1220)]
+    [InlineData(0)]
+    [InlineData(120)]
+    public async Task MatchingProposalPassesTripsAssignmentBeforeAndAfterLoading(int pickupOffsetSeconds)
     {
         await using var app = await StartAsync();
         await using var scope = app.Services.CreateAsyncScope();
@@ -42,7 +45,7 @@ public sealed partial class PostgresTripsTests
         {
             var current = (await store.GetAsync(planned.Id, ReadMode.ForUpdate, ct))!;
             var next = current.Activate(spec.Departure, 1).Complete(route.Stops[0].Stop.Id, null, null, spec.Departure)
-                .Complete(pickup.Id, firstOrder, StopKind.Pickup, first.ProposedRoute.Stops[1].Departure);
+                .Complete(pickup.Id, firstOrder, StopKind.Pickup, first.ProposedRoute.Stops[1].Departure.AddSeconds(pickupOffsetSeconds));
             await store.SaveAsync(next, current.Version, ct);
             return next;
         }, default);
@@ -57,6 +60,11 @@ public sealed partial class PostgresTripsTests
         Assert.Equal(active.Onboard.ToArray(), persisted.Onboard.ToArray());
         Assert.Equal(second.PlanHash, WireJson.Sha256(PlanHashInput.Create(second.Inputs, persisted.CurrentRoute,
             persisted.CurrentPacking!, [.. persisted.CurrentRoute.Stops.Where(s => s.Stop.CargoId == nextCargo.Id).Select(s => s.Stop.Id)])));
+
+        ports.VehicleVersion = 2;
+        Assert.Equal(ErrorCodes.StaleVersion, (await Assert.ThrowsAsync<ContractFailure>(
+            () => reader.GetAsync(planned.Id, ReadMode.Snapshot, default))).Code);
+        ports.VehicleVersion = 1;
 
         async Task<RecommendationSnapshot> Assign(CargoSnapshot cargo, Guid order)
         {
