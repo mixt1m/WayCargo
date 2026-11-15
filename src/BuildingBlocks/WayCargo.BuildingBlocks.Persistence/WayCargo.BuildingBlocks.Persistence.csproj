@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Shared PostgreSQL transaction, idempotency results, Outbox and Inbox (TZ §3-§5). -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <ProjectReference Include="../WayCargo.BuildingBlocks.Infrastructure/WayCargo.BuildingBlocks.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

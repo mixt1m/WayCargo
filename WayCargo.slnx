@@ -4,10 +4,12 @@
     <Project Path="src/BuildingBlocks/WayCargo.BuildingBlocks.Application/WayCargo.BuildingBlocks.Application.csproj" />
     <Project Path="src/BuildingBlocks/WayCargo.BuildingBlocks.Domain/WayCargo.BuildingBlocks.Domain.csproj" />
     <Project Path="src/BuildingBlocks/WayCargo.BuildingBlocks.Infrastructure/WayCargo.BuildingBlocks.Infrastructure.csproj" />
+    <Project Path="src/BuildingBlocks/WayCargo.BuildingBlocks.Persistence/WayCargo.BuildingBlocks.Persistence.csproj" />
     <Project Path="src/BuildingBlocks/WayCargo.BuildingBlocks.Presentation/WayCargo.BuildingBlocks.Presentation.csproj" />
   </Folder>
   <Folder Name="/src/Host/">
     <Project Path="src/Host/WayCargo.Api/WayCargo.Api.csproj" />
+    <Project Path="src/Host/WayCargo.Hosting/WayCargo.Hosting.csproj" />
     <Project Path="src/Host/WayCargo.Worker/WayCargo.Worker.csproj" />
   </Folder>
   <Folder Name="/src/Modules/">
@@ -40,6 +42,7 @@
     <Project Path="tests/WayCargo.Foundation.Tests/WayCargo.Foundation.Tests.csproj" />
     <Project Path="tests/WayCargo.Matching.Tests/WayCargo.Matching.Tests.csproj" />
     <Project Path="tests/WayCargo.Packing.Tests/WayCargo.Packing.Tests.csproj" />
+    <Project Path="tests/WayCargo.Platform.Tests/WayCargo.Platform.Tests.csproj" />
     <Project Path="tests/WayCargo.Routing.Tests/WayCargo.Routing.Tests.csproj" />
     <Project Path="tests/WayCargo.Tracking.Tests/WayCargo.Tracking.Tests.csproj" />
     <Project Path="tests/WayCargo.Trips.Tests/WayCargo.Trips.Tests.csproj" />

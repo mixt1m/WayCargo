@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Shared host composition for WayCargo.Api, WayCargo.Worker and the Migrator. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="RabbitMQ.Client" />
+    <ProjectReference Include="../../BuildingBlocks/WayCargo.BuildingBlocks.Persistence/WayCargo.BuildingBlocks.Persistence.csproj" />
+  </ItemGroup>
+</Project>

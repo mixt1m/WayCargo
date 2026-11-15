@@ -1,0 +1,309 @@
+using System.Globalization;
+using System.Text;
+
+using Microsoft.Extensions.Logging;
+
+using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
+
+using WayCargo.BuildingBlocks.Application;
+
+using WayCargo.BuildingBlocks.Persistence.Messaging;
+
+namespace WayCargo.Hosting.Messaging;
+
+public sealed class RabbitMqOptions
+{
+    public string Uri { get; set; } = "amqp://guest:guest@localhost:5672/";
+    public string Exchange { get; set; } = IntegrationEvent<IIntegrationEventPayload>.Exchange;
+    public string ClientName { get; set; } = "waycargo";
+    public ushort Prefetch { get; set; } = 16;
+    // Deliveries of one message, including the first, before it moves to the consumer's DLQ.
+    public int MaxDeliveries { get; set; } = 5;
+    public TimeSpan RetryDelay { get; set; } = TimeSpan.FromSeconds(10);
+
+    public void Validate()
+    {
+        if (!System.Uri.TryCreate(Uri, UriKind.Absolute, out var uri) || uri.Scheme is not ("amqp" or "amqps") ||
+            string.IsNullOrWhiteSpace(Exchange) || Prefetch == 0 || MaxDeliveries < 1 ||
+            RetryDelay <= TimeSpan.Zero || RetryDelay > TimeSpan.FromDays(1))
+        {
+            throw new InvalidOperationException("RabbitMQ options are out of range.");
+        }
+    }
+}
+
+// Shares one connection per process. Channels are created per publisher or consumer.
+public sealed class RabbitMqConnection(RabbitMqOptions options) : IAsyncDisposable
+{
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private IConnection? _connection;
+
+    public RabbitMqOptions Options => options;
+
+    public async Task<IConnection> GetAsync(CancellationToken ct)
+    {
+        if (_connection is { IsOpen: true } open)
+        {
+            return open;
+        }
+
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (_connection is { IsOpen: true } current)
+            {
+                return current;
+            }
+
+            options.Validate();
+            if (_connection is not null)
+            {
+                await _connection.DisposeAsync();
+            }
+
+            var factory = new ConnectionFactory
+            {
+                Uri = new Uri(options.Uri),
+                ClientProvidedName = options.ClientName,
+                AutomaticRecoveryEnabled = true
+            };
+            _connection = await factory.CreateConnectionAsync(ct);
+            return _connection;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task DeclareExchangeAsync(IChannel channel, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(channel);
+        await channel.ExchangeDeclareAsync(options.Exchange, ExchangeType.Topic, durable: true, autoDelete: false,
+            arguments: null, passive: false, noWait: false, cancellationToken: ct);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_connection is not null)
+        {
+            await _connection.DisposeAsync();
+        }
+
+        _gate.Dispose();
+    }
+}
+
+// Publishes with publisher confirms and mandatory routing: a nack or an unroutable
+// message throws, so the outbox keeps the message for a later attempt.
+public sealed class RabbitMqPublisher(RabbitMqConnection connection) : IMessagePublisher, IAsyncDisposable
+{
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private IChannel? _channel;
+
+    public async Task PublishAsync(OutboxMessage message, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var channel = await ChannelAsync(ct);
+            var properties = new BasicProperties
+            {
+                MessageId = message.MessageId.ToString("D"),
+                CorrelationId = message.CorrelationId?.ToString("D"),
+                Type = message.RoutingKey,
+                ContentType = "application/json",
+                DeliveryMode = DeliveryModes.Persistent
+            };
+            await channel.BasicPublishAsync(connection.Options.Exchange, message.RoutingKey, mandatory: true,
+                properties, Encoding.UTF8.GetBytes(message.Body), ct);
+        }
+        catch
+        {
+            await ResetAsync();
+            throw;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<IChannel> ChannelAsync(CancellationToken ct)
+    {
+        if (_channel is { IsOpen: true } open)
+        {
+            return open;
+        }
+
+        await ResetAsync();
+        var rabbit = await connection.GetAsync(ct);
+        var channel = await rabbit.CreateChannelAsync(new CreateChannelOptions(
+            publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), ct);
+        await connection.DeclareExchangeAsync(channel, ct);
+        _channel = channel;
+        return channel;
+    }
+
+    private async Task ResetAsync()
+    {
+        if (_channel is { } channel)
+        {
+            _channel = null;
+            await channel.DisposeAsync();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await ResetAsync();
+        _gate.Dispose();
+    }
+}
+
+public sealed record ReceivedMessage(string RoutingKey, string? MessageId, byte[] Body, int Delivery);
+
+// One durable queue per consumer group. Name is stable and unique across the platform.
+public sealed record ConsumerSubscription(string Name, IReadOnlyList<string> Bindings, ushort MaxConcurrency,
+    Func<ReceivedMessage, CancellationToken, Task> Handle)
+{
+    public string Queue => "waycargo." + Name;
+    public string RetryQueue => Queue + ".retry";
+    public string DeadLetterQueue => Queue + ".dlq";
+}
+
+// Acknowledges after the handler returns. A failed delivery is parked in the retry
+// queue for RetryDelay and then redelivered; after MaxDeliveries it goes to the DLQ.
+public sealed partial class RabbitMqConsumer(RabbitMqConnection connection, ILogger<RabbitMqConsumer> logger)
+{
+    public const string DeliveryHeader = "x-waycargo-delivery";
+
+    public async Task RunAsync(ConsumerSubscription subscription, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(subscription);
+        if (subscription.MaxConcurrency == 0 || subscription.Bindings.Count == 0 ||
+            !OutboxRoutingName(subscription.Name))
+        {
+            throw new ArgumentException("The subscription needs a name, bindings and concurrency.", nameof(subscription));
+        }
+
+        var options = connection.Options;
+        var rabbit = await connection.GetAsync(ct);
+        await using var channel = await rabbit.CreateChannelAsync(new CreateChannelOptions(
+            publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true,
+            consumerDispatchConcurrency: subscription.MaxConcurrency), ct);
+        await DeclareAsync(channel, subscription, ct);
+        await channel.BasicQosAsync(0, Math.Max(options.Prefetch, subscription.MaxConcurrency), false, ct);
+
+        var consumer = new AsyncEventingBasicConsumer(channel);
+        consumer.ReceivedAsync += (_, delivery) => HandleAsync(channel, subscription, delivery, ct);
+        string tag = await channel.BasicConsumeAsync(subscription.Queue, autoAck: false, consumer, ct);
+        try
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            if (channel.IsOpen)
+            {
+                await channel.BasicCancelAsync(tag, noWait: false, CancellationToken.None);
+            }
+        }
+    }
+
+    private async Task DeclareAsync(IChannel channel, ConsumerSubscription subscription, CancellationToken ct)
+    {
+        var options = connection.Options;
+        await connection.DeclareExchangeAsync(channel, ct);
+        await channel.QueueDeclareAsync(subscription.Queue, durable: true, exclusive: false, autoDelete: false,
+            arguments: null, cancellationToken: ct);
+        await channel.QueueDeclareAsync(subscription.RetryQueue, durable: true, exclusive: false, autoDelete: false,
+            arguments: new Dictionary<string, object?>
+            {
+                ["x-dead-letter-exchange"] = string.Empty,
+                ["x-dead-letter-routing-key"] = subscription.Queue,
+                ["x-message-ttl"] = (long)options.RetryDelay.TotalMilliseconds
+            }, cancellationToken: ct);
+        await channel.QueueDeclareAsync(subscription.DeadLetterQueue, durable: true, exclusive: false,
+            autoDelete: false, arguments: null, cancellationToken: ct);
+        foreach (string binding in subscription.Bindings)
+        {
+            await channel.QueueBindAsync(subscription.Queue, options.Exchange, binding, arguments: null,
+                cancellationToken: ct);
+        }
+    }
+
+    private async Task HandleAsync(IChannel channel, ConsumerSubscription subscription, BasicDeliverEventArgs delivery,
+        CancellationToken ct)
+    {
+        int attempt = ReadDelivery(delivery.BasicProperties.Headers) + 1;
+        var message = new ReceivedMessage(delivery.BasicProperties.Type ?? delivery.RoutingKey,
+            delivery.BasicProperties.MessageId, delivery.Body.ToArray(), attempt);
+        try
+        {
+            await subscription.Handle(message, ct);
+            await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, CancellationToken.None);
+            return;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true, CancellationToken.None);
+            return;
+        }
+        catch (Exception exception)
+        {
+            LogHandlerFailed(logger, subscription.Name, message.MessageId, attempt, exception.GetType().Name);
+        }
+
+        string target = attempt >= connection.Options.MaxDeliveries ? subscription.DeadLetterQueue : subscription.RetryQueue;
+        try
+        {
+            var properties = new BasicProperties(delivery.BasicProperties)
+            {
+                Headers = new Dictionary<string, object?>(delivery.BasicProperties.Headers ?? new Dictionary<string, object?>())
+                {
+                    [DeliveryHeader] = attempt
+                },
+                Type = message.RoutingKey,
+                DeliveryMode = DeliveryModes.Persistent
+            };
+            await channel.BasicPublishAsync(string.Empty, target, mandatory: true, properties, message.Body,
+                CancellationToken.None);
+            await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            LogParkFailed(logger, subscription.Name, message.MessageId, exception.GetType().Name);
+            await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true, CancellationToken.None);
+        }
+    }
+
+    private static int ReadDelivery(IDictionary<string, object?>? headers)
+    {
+        if (headers is null || !headers.TryGetValue(DeliveryHeader, out object? value))
+        {
+            return 0;
+        }
+
+        return value switch
+        {
+            int number => number,
+            long number => (int)Math.Clamp(number, 0, int.MaxValue),
+            byte[] text when int.TryParse(Encoding.UTF8.GetString(text), NumberStyles.None,
+                CultureInfo.InvariantCulture, out int parsed) => parsed,
+            _ => 0
+        };
+    }
+
+    private static bool OutboxRoutingName(string name) => name is { Length: > 0 and <= 100 } &&
+        name.All(character => character is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '.');
+
+    [LoggerMessage(LogLevel.Warning, "Consumer {Consumer} failed message {MessageId} on delivery {Delivery}: {Error}.")]
+    private static partial void LogHandlerFailed(ILogger logger, string consumer, string? messageId, int delivery,
+        string error);
+
+    [LoggerMessage(LogLevel.Error, "Consumer {Consumer} could not park message {MessageId}: {Error}. It is requeued.")]
+    private static partial void LogParkFailed(ILogger logger, string consumer, string? messageId, string error);
+}

@@ -1,0 +1,123 @@
+using System.Collections.Concurrent;
+using System.Text;
+
+using Microsoft.Extensions.Logging.Abstractions;
+
+using RabbitMQ.Client.Exceptions;
+
+using WayCargo.BuildingBlocks.Persistence.Messaging;
+using WayCargo.Hosting.Messaging;
+
+namespace WayCargo.Platform.Tests;
+
+public sealed class RabbitMqFactAttribute : FactAttribute
+{
+    public const string Variable = "WAYCARGO_TEST_RABBITMQ";
+
+    public RabbitMqFactAttribute()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(Variable)))
+        {
+            Skip = $"Set {Variable} to an amqp:// URI of a disposable RabbitMQ broker.";
+        }
+    }
+}
+
+public sealed class RabbitMqTests
+{
+    [RabbitMqFact]
+    public async Task UnroutableMessageFailsSoTheOutboxKeepsIt()
+    {
+        await using var connection = Connect();
+        await using var publisher = new RabbitMqPublisher(connection);
+
+        await Assert.ThrowsAnyAsync<RabbitMQClientException>(() => publisher.PublishAsync(
+            Message("nobody.listens.v1"), CancellationToken.None));
+    }
+
+    [RabbitMqFact]
+    public async Task ConsumerAcknowledgesAfterHandlingAndParksFailuresInTheDeadLetterQueue()
+    {
+        await using var connection = Connect();
+        await using var publisher = new RabbitMqPublisher(connection);
+        var consumer = new RabbitMqConsumer(connection, NullLogger<RabbitMqConsumer>.Instance);
+        string name = "tests-" + Guid.NewGuid().ToString("N");
+        ConcurrentQueue<ReceivedMessage> received = new();
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var poison = Message("sample.poison.v1");
+        var good = Message("sample.changed.v1");
+
+        using var stop = new CancellationTokenSource();
+        var run = consumer.RunAsync(new(name, ["sample.*.v1"], 1, (message, _) =>
+        {
+            received.Enqueue(message);
+            if (message.MessageId == poison.MessageId.ToString("D"))
+            {
+                if (message.Delivery == 2)
+                {
+                    done.TrySetResult();
+                }
+
+                throw new InvalidOperationException("Synthetic handler failure.");
+            }
+
+            return Task.CompletedTask;
+        }), stop.Token);
+
+        await WaitForQueueAsync(connection, "waycargo." + name);
+        await publisher.PublishAsync(good, CancellationToken.None);
+        await publisher.PublishAsync(poison, CancellationToken.None);
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await Task.Delay(300);
+        await stop.CancelAsync();
+        await run;
+
+        Assert.Single(received, message => message.MessageId == good.MessageId.ToString("D"));
+        Assert.Equal([1, 2], received.Where(message => message.MessageId == poison.MessageId.ToString("D"))
+            .Select(message => message.Delivery));
+        Assert.Equal(good.Body, Encoding.UTF8.GetString(received.First().Body));
+
+        var rabbit = await connection.GetAsync(CancellationToken.None);
+        await using var channel = await rabbit.CreateChannelAsync();
+        Assert.Equal(1u, await channel.MessageCountAsync("waycargo." + name + ".dlq"));
+        Assert.Equal(0u, await channel.MessageCountAsync("waycargo." + name));
+        foreach (string queue in new[] { "", ".retry", ".dlq" })
+        {
+            await channel.QueueDeleteAsync("waycargo." + name + queue, ifUnused: false, ifEmpty: false);
+        }
+    }
+
+    private static RabbitMqConnection Connect() => new(new RabbitMqOptions
+    {
+        Uri = Environment.GetEnvironmentVariable(RabbitMqFactAttribute.Variable)!,
+        Exchange = "waycargo.tests.v1",
+        MaxDeliveries = 2,
+        RetryDelay = TimeSpan.FromMilliseconds(200)
+    });
+
+    private static async Task WaitForQueueAsync(RabbitMqConnection connection, string queue)
+    {
+        var rabbit = await connection.GetAsync(CancellationToken.None);
+        for (int attempt = 0; attempt < 100; attempt++)
+        {
+            await using var channel = await rabbit.CreateChannelAsync();
+            try
+            {
+                await channel.QueueDeclarePassiveAsync(queue);
+                return;
+            }
+            catch (OperationInterruptedException)
+            {
+                await Task.Delay(100);
+            }
+        }
+
+        throw new TimeoutException("The consumer queue was not declared.");
+    }
+
+    private static OutboxMessage Message(string routingKey)
+    {
+        var id = Guid.CreateVersion7();
+        return new(id, routingKey, null, null, id, $$"""{"eventId":"{{id}}"}""");
+    }
+}
