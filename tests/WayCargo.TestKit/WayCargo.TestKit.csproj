@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Shared helpers for A module integration tests: throwaway PostgreSQL databases. -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit" />
+    <ProjectReference Include="../../src/BuildingBlocks/WayCargo.BuildingBlocks.Persistence/WayCargo.BuildingBlocks.Persistence.csproj" />
+  </ItemGroup>
+</Project>

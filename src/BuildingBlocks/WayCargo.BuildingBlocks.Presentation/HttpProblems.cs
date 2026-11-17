@@ -13,8 +13,10 @@ public static class HttpProblems
         int status = error.Code switch
         {
             ErrorCodes.BadRequest => StatusCodes.Status400BadRequest,
-            ErrorCodes.Unauthorized => StatusCodes.Status401Unauthorized,
-            ErrorCodes.Forbidden => StatusCodes.Status403Forbidden,
+            ErrorCodes.Unauthorized or ErrorCodes.InvalidCredentials or ErrorCodes.MfaRequired
+                => StatusCodes.Status401Unauthorized,
+            ErrorCodes.Forbidden or ErrorCodes.EmailNotConfirmed or ErrorCodes.AccountSuspended
+                => StatusCodes.Status403Forbidden,
             ErrorCodes.NotFound => StatusCodes.Status404NotFound,
             ErrorCodes.StaleVersion or ErrorCodes.StateConflict or ErrorCodes.TermsChanged or ErrorCodes.Expired or
                 ErrorCodes.ProvenInfeasible or ErrorCodes.NotFoundWithinBudget or ErrorCodes.NeedsManualReview

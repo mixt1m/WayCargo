@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <!-- IdentityUser comes from Microsoft.Extensions.Identity.Stores in the shared framework. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../WayCargo.Identity.Contracts/WayCargo.Identity.Contracts.csproj" />
+  </ItemGroup>
+</Project>

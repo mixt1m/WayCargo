@@ -36,6 +36,10 @@ public sealed class BuildingBlocksTests
     }
 
     [Theory]
+    [InlineData(ErrorCodes.InvalidCredentials, 401)]
+    [InlineData(ErrorCodes.MfaRequired, 401)]
+    [InlineData(ErrorCodes.EmailNotConfirmed, 403)]
+    [InlineData(ErrorCodes.AccountSuspended, 403)]
     [InlineData(ErrorCodes.Forbidden, 403)]
     [InlineData(ErrorCodes.NotFound, 404)]
     [InlineData(ErrorCodes.StaleVersion, 409)]

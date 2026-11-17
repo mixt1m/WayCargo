@@ -30,4 +30,8 @@ public static class ErrorCodes
     public const string ProvenInfeasible = nameof(ProvenInfeasible);
     public const string NotFoundWithinBudget = nameof(NotFoundWithinBudget);
     public const string NeedsManualReview = nameof(NeedsManualReview);
+    public const string InvalidCredentials = nameof(InvalidCredentials);
+    public const string MfaRequired = nameof(MfaRequired);
+    public const string EmailNotConfirmed = nameof(EmailNotConfirmed);
+    public const string AccountSuspended = nameof(AccountSuspended);
 }

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../WayCargo.TestKit/WayCargo.TestKit.csproj" />
+    <ProjectReference Include="../../src/Modules/Identity/WayCargo.Identity.Adapters/WayCargo.Identity.Adapters.csproj" />
+  </ItemGroup>
+</Project>
