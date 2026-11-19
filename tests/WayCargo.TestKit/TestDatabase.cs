@@ -22,7 +22,7 @@ public sealed class PostgresFactAttribute : FactAttribute
 }
 
 // A throwaway database per test class with the platform schema migrated.
-// Modules add their own migrations through MigrateAsync.
+// Modules add their own migrations through MigrateAsync. Like the Migrator, it installs PostGIS first.
 public sealed class TestDatabase : IAsyncLifetime
 {
     private readonly string _name = "waycargo_test_" + Guid.NewGuid().ToString("N");
@@ -48,6 +48,11 @@ public sealed class TestDatabase : IAsyncLifetime
 
         ConnectionString = new NpgsqlConnectionStringBuilder(_server) { Database = _name }.ConnectionString;
         DataSource = NpgsqlDataSource.Create(ConnectionString);
+        await using (var postgis = DataSource.CreateCommand("CREATE EXTENSION IF NOT EXISTS postgis"))
+        {
+            await postgis.ExecuteNonQueryAsync();
+        }
+
         await MigrateAsync(options => new PlatformDbContext(Configure<PlatformDbContext>(options, PlatformDbContext.Configure)));
     }
 
