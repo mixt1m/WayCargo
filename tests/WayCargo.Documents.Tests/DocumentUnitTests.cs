@@ -49,7 +49,7 @@ public sealed class S3FactAttribute : FactAttribute
     {
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(Variable)))
         {
-            Skip = $"Set {Variable} to an S3 URL with credentials, e.g. http://user:secret@localhost:59000.";
+            Skip = $"Set {Variable} to an S3 URL with credentials, e.g. http://user:secret@localhost:55333.";
         }
     }
 }
