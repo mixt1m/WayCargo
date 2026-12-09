@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="AWSSDK.S3" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <ProjectReference Include="../WayCargo.Documents.Application/WayCargo.Documents.Application.csproj" />
+    <ProjectReference Include="../../../BuildingBlocks/WayCargo.BuildingBlocks.Persistence/WayCargo.BuildingBlocks.Persistence.csproj" />
+    <ProjectReference Include="../../../BuildingBlocks/WayCargo.BuildingBlocks.Presentation/WayCargo.BuildingBlocks.Presentation.csproj" />
+    <InternalsVisibleTo Include="WayCargo.Documents.Tests" />
+  </ItemGroup>
+</Project>

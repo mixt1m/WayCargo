@@ -418,6 +418,7 @@
         "type": "Project",
         "dependencies": {
           "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
           "xunit": "[2.9.3, )"
         }
       },

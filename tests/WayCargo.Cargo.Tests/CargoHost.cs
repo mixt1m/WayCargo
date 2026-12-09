@@ -1,29 +1,22 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
-using System.Security.Claims;
 using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
 
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 using Npgsql;
 
-using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Domain;
 using WayCargo.BuildingBlocks.Infrastructure;
 using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Cargo.Domain;
 using WayCargo.Cargo.Infrastructure;
 using WayCargo.Cargo.Presentation;
-using WayCargo.Identity.Contracts.V1;
 using WayCargo.Orders.Contracts.V1;
 using WayCargo.TestKit;
 
@@ -46,38 +39,6 @@ public sealed class CargoDatabase : IAsyncLifetime
     public Task DisposeAsync() => Database.DisposeAsync();
 }
 
-// Identity stand-ins: the header names the authenticated user, the dictionary holds authoritative state.
-internal sealed class Actors : IActorReader
-{
-    public ConcurrentDictionary<Guid, ActorSnapshot> Users { get; } = new();
-
-    public Guid Add(params BusinessRole[] roles)
-    {
-        var id = Guid.CreateVersion7();
-        Users[id] = new(id, 1, true, true, [.. roles]);
-        return id;
-    }
-
-    public Task<ActorSnapshot?> GetAsync(Guid userId, ReadMode mode, CancellationToken ct) =>
-        Task.FromResult(Users.GetValueOrDefault(userId));
-}
-
-internal sealed class HeaderActor(IHttpContextAccessor http) : ICurrentActor
-{
-    public Guid? UserId => Guid.TryParse(http.HttpContext?.User.FindFirstValue("sub"), out var id) ? id : null;
-}
-
-internal sealed class TestAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger,
-    UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
-{
-    public const string Name = "Test";
-
-    protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
-        Task.FromResult(Request.Headers.TryGetValue("X-Test-User", out var user)
-            ? AuthenticateResult.Success(new(new(new ClaimsIdentity([new Claim("sub", user.ToString())], Name)),
-                Name))
-            : AuthenticateResult.NoResult());
-}
 
 internal sealed record Invalidation(Guid CargoId, long Version, string Reason);
 
@@ -94,7 +55,7 @@ internal sealed class Invalidations : IApplicationInvalidationPort
 
 internal sealed class CargoHost : IAsyncDisposable
 {
-    private CargoHost(WebApplication app, Actors actors, Invalidations invalidations)
+    private CargoHost(WebApplication app, TestActors actors, Invalidations invalidations)
     {
         App = app;
         Actors = actors;
@@ -103,7 +64,7 @@ internal sealed class CargoHost : IAsyncDisposable
     }
 
     public WebApplication App { get; }
-    public Actors Actors { get; }
+    public TestActors Actors { get; }
     public Invalidations Invalidations { get; }
     public HttpClient Client { get; }
 
@@ -112,17 +73,12 @@ internal sealed class CargoHost : IAsyncDisposable
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
-        var actors = new Actors();
+        var actors = new TestActors();
         var invalidations = new Invalidations();
         builder.Services.AddSingleton<NpgsqlDataSource>(_ => NpgsqlDataSource.Create(database.ConnectionString));
         builder.Services.ConfigureHttpJsonOptions(options => WireJson.Configure(options.SerializerOptions));
-        builder.Services.AddHttpContextAccessor();
-        builder.Services.AddSingleton<IActorReader>(actors);
-        builder.Services.AddScoped<ICurrentActor, HeaderActor>();
+        builder.Services.AddTestIdentity(actors);
         builder.Services.AddSingleton<IApplicationInvalidationPort>(invalidations);
-        builder.Services.AddAuthentication(TestAuthentication.Name)
-            .AddScheme<AuthenticationSchemeOptions, TestAuthentication>(TestAuthentication.Name, null);
-        builder.Services.AddAuthorization();
         builder.Services.AddCargoModule(builder.Configuration);
         var app = builder.Build();
         app.UseAuthentication();
@@ -144,7 +100,7 @@ internal sealed class CargoHost : IAsyncDisposable
 
         if (user is { } id)
         {
-            request.Headers.Add("X-Test-User", id.ToString());
+            request.Headers.Add(TestAuthentication.Header, id.ToString());
         }
 
         if (key is not null)

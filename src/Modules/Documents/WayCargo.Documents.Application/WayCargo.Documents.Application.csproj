@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../WayCargo.Documents.Domain/WayCargo.Documents.Domain.csproj" />
+    <ProjectReference Include="../../Identity/WayCargo.Identity.Contracts/WayCargo.Identity.Contracts.csproj" />
+    <ProjectReference Include="../../Fleet/WayCargo.Fleet.Contracts/WayCargo.Fleet.Contracts.csproj" />
+    <ProjectReference Include="../../Orders/WayCargo.Orders.Contracts/WayCargo.Orders.Contracts.csproj" />
+  </ItemGroup>
+</Project>

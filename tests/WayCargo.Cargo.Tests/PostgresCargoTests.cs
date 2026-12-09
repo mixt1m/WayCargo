@@ -88,7 +88,7 @@ public sealed class PostgresCargoTests(CargoDatabase fixture) : IClassFixture<Ca
             """{"title":"x","price":{"amount":18000,"currency":"RUB"}}""", "k6");
         Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
 
-        host.Actors.Users[shipper] = host.Actors.Users[shipper] with { Enabled = false };
+        host.Actors.Suspend(shipper);
         using var suspended = await host.SendAsync(HttpMethod.Post, "/api/v1/cargo", shipper, Forms.Boxes(), "k7");
         await Json.ProblemAsync(suspended, HttpStatusCode.Forbidden, ErrorCodes.AccountSuspended);
     }

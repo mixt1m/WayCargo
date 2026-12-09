@@ -47,43 +47,54 @@ public sealed class RabbitMqTests
         var poison = Message("sample.poison.v1");
         var good = Message("sample.changed.v1");
 
-        using var stop = new CancellationTokenSource();
-        var run = consumer.RunAsync(new(name, ["sample.*.v1"], 1, (message, _) =>
-        {
-            received.Enqueue(message);
-            if (message.MessageId == poison.MessageId.ToString("D"))
-            {
-                if (message.Delivery == 2)
-                {
-                    done.TrySetResult();
-                }
-
-                throw new InvalidOperationException("Synthetic handler failure.");
-            }
-
-            return Task.CompletedTask;
-        }), stop.Token);
-
-        await WaitForQueueAsync(connection, "waycargo." + name);
-        await publisher.PublishAsync(good, CancellationToken.None);
-        await publisher.PublishAsync(poison, CancellationToken.None);
-        await done.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        await Task.Delay(300);
-        await stop.CancelAsync();
-        await run;
-
-        Assert.Single(received, message => message.MessageId == good.MessageId.ToString("D"));
-        Assert.Equal([1, 2], received.Where(message => message.MessageId == poison.MessageId.ToString("D"))
-            .Select(message => message.Delivery));
-        Assert.Equal(good.Body, Encoding.UTF8.GetString(received.First().Body));
-
+        // The consumer binds its queue only after declaring the retry and dead-letter queues, so the test binds it
+        // first: a message published in between would otherwise miss the queue.
+        string queue = "waycargo." + name;
         var rabbit = await connection.GetAsync(CancellationToken.None);
         await using var channel = await rabbit.CreateChannelAsync();
-        Assert.Equal(1u, await channel.MessageCountAsync("waycargo." + name + ".dlq"));
-        Assert.Equal(0u, await channel.MessageCountAsync("waycargo." + name));
-        foreach (string queue in new[] { "", ".retry", ".dlq" })
+        await connection.DeclareExchangeAsync(channel, CancellationToken.None);
+        await channel.QueueDeclareAsync(queue, durable: true, exclusive: false, autoDelete: false, arguments: null);
+        await channel.QueueBindAsync(queue, "waycargo.tests.v1", "sample.*.v1");
+        try
         {
-            await channel.QueueDeleteAsync("waycargo." + name + queue, ifUnused: false, ifEmpty: false);
+            using var stop = new CancellationTokenSource();
+            var run = consumer.RunAsync(new(name, ["sample.*.v1"], 1, (message, _) =>
+            {
+                received.Enqueue(message);
+                if (message.MessageId == poison.MessageId.ToString("D"))
+                {
+                    if (message.Delivery == 2)
+                    {
+                        done.TrySetResult();
+                    }
+
+                    throw new InvalidOperationException("Synthetic handler failure.");
+                }
+
+                return Task.CompletedTask;
+            }), stop.Token);
+
+            await WaitForQueueAsync(connection, queue + ".dlq");
+            await publisher.PublishAsync(good, CancellationToken.None);
+            await publisher.PublishAsync(poison, CancellationToken.None);
+            await done.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await Task.Delay(300);
+            await stop.CancelAsync();
+            await run;
+
+            Assert.Single(received, message => message.MessageId == good.MessageId.ToString("D"));
+            Assert.Equal([1, 2], received.Where(message => message.MessageId == poison.MessageId.ToString("D"))
+                .Select(message => message.Delivery));
+            Assert.Equal(good.Body, Encoding.UTF8.GetString(received.First().Body));
+            Assert.Equal(1u, await channel.MessageCountAsync(queue + ".dlq"));
+            Assert.Equal(0u, await channel.MessageCountAsync(queue));
+        }
+        finally
+        {
+            foreach (string suffix in new[] { "", ".retry", ".dlq" })
+            {
+                await channel.QueueDeleteAsync(queue + suffix, ifUnused: false, ifEmpty: false);
+            }
         }
     }
 

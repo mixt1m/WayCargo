@@ -1,10 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Shared helpers for A module integration tests: throwaway PostgreSQL databases. -->
+  <!-- Shared helpers for A module integration tests: throwaway PostgreSQL databases and Identity stand-ins. -->
   <PropertyGroup>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="xunit" />
     <ProjectReference Include="../../src/BuildingBlocks/WayCargo.BuildingBlocks.Persistence/WayCargo.BuildingBlocks.Persistence.csproj" />
+    <ProjectReference Include="../../src/Modules/Identity/WayCargo.Identity.Contracts/WayCargo.Identity.Contracts.csproj" />
   </ItemGroup>
 </Project>
