@@ -43,25 +43,22 @@ public sealed class RabbitMqConnection(RabbitMqOptions options) : IAsyncDisposab
 
     public async Task<IConnection> GetAsync(CancellationToken ct)
     {
-        if (_connection is { IsOpen: true } open)
+        // The client owns recovery of both the connection and the registered consumers.
+        // Creating a channel during recovery can fail; disposing this connection loses its subscriptions.
+        if (_connection is { } existing)
         {
-            return open;
+            return existing;
         }
 
         await _gate.WaitAsync(ct);
         try
         {
-            if (_connection is { IsOpen: true } current)
+            if (_connection is { } current)
             {
                 return current;
             }
 
             options.Validate();
-            if (_connection is not null)
-            {
-                await _connection.DisposeAsync();
-            }
-
             var factory = new ConnectionFactory
             {
                 Uri = new Uri(options.Uri),

@@ -29,6 +29,7 @@ public static class OrdersRegistration
         services.TryAddScoped<OrderAccess>();
         services.TryAddScoped<OrderLifecycle>();
         services.TryAddScoped<IOrderReadService>(provider => provider.GetRequiredService<OrderAccess>());
+        services.TryAddScoped<IOrderHistoryProjectionSource, PostgresOrderHistorySource>();
         services.TryAddScoped<ITrackingAccessPolicy>(provider => provider.GetRequiredService<OrderAccess>());
         services.TryAddScoped<IOrderDisputePort>(provider => provider.GetRequiredService<OrderLifecycle>());
         services.TryAddScoped<OrdersEvents>();

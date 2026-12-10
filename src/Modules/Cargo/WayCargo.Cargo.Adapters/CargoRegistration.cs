@@ -31,6 +31,7 @@ public static class CargoRegistration
         services.TryAddScoped<CargoQueries>();
         services.TryAddScoped<CargoExpiry>();
         services.TryAddScoped<ICargoReadService, CargoReadService>();
+        services.TryAddScoped<ICargoCardProjectionSource, PostgresCargoCardSource>();
         services.TryAddScoped<ICargoAssignmentPort, CargoAssignment>();
         return services;
     }

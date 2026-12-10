@@ -2,7 +2,11 @@
   <!-- Shared host composition for WayCargo.Api, WayCargo.Worker and the Migrator. -->
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="MongoDB.Driver" />
     <PackageReference Include="RabbitMQ.Client" />
     <ProjectReference Include="../../BuildingBlocks/WayCargo.BuildingBlocks.Persistence/WayCargo.BuildingBlocks.Persistence.csproj" />
+    <ProjectReference Include="../../Modules/Administration/WayCargo.Administration.Contracts/WayCargo.Administration.Contracts.csproj" />
+    <ProjectReference Include="../../Modules/Cargo/WayCargo.Cargo.Contracts/WayCargo.Cargo.Contracts.csproj" />
+    <ProjectReference Include="../../Modules/Orders/WayCargo.Orders.Contracts/WayCargo.Orders.Contracts.csproj" />
   </ItemGroup>
 </Project>
