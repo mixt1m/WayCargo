@@ -23,6 +23,7 @@ public sealed class PortContractTests
             ICurrentActor: Guid? UserId { get; }
             IActorReader: Task<ActorSnapshot?> GetAsync(Guid userId, ReadMode mode, CancellationToken ct);
             ICargoReadService: Task<CargoSnapshot?> GetAsync(Guid cargoId, ReadMode mode, CancellationToken ct); Task<ImmutableArray<CargoSnapshot>> GetPublishedAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct);
+            ICargoCardProjectionSource: Task<CargoCardRevision?> FindAsync(Guid id, CancellationToken ct); Task<IReadOnlyList<CargoCardRevision>> ScanAsync(Guid? after, int limit, CancellationToken ct);
             ICargoAssignmentPort: Task AssignAsync(Guid cargoId, long expectedVersion, Guid orderId, CancellationToken ct); Task CancelAssignmentAsync(Guid cargoId, long expectedVersion, Guid orderId, CancellationToken ct); Task CompleteAsync(Guid cargoId, long expectedVersion, Guid orderId, CancellationToken ct);
             IVehicleReadService: Task<VehicleSpecSnapshot?> GetAsync(Guid vehicleId, ReadMode mode, CancellationToken ct);
             IGeocoder: Task<ImmutableArray<GeocodeCandidate>> SearchAsync(string text, int limit, CancellationToken ct); Task<GeocodeCandidate?> ReverseAsync(Point point, CancellationToken ct);
@@ -37,6 +38,7 @@ public sealed class PortContractTests
             IRecommendationRevalidator: Task<RecommendationSnapshot> RecalculateAsync(RecommendationSnapshot submitted, CargoSnapshot cargo, TripSnapshot trip, VehicleSpecSnapshot vehicle, CancellationToken ct);
             ITripReplanner: Task<RemainingPlan> WithoutOrderAsync(TripSnapshot trip, VehicleSpecSnapshot vehicle, Guid orderId, CancellationToken ct);
             IOrderReadService: Task<OrderAccessSnapshot?> GetAsync(Guid orderId, ReadMode mode, CancellationToken ct);
+            IOrderHistoryProjectionSource: Task<Int64?> GetCurrentVersionAsync(Guid orderId, CancellationToken ct); Task<IReadOnlyList<OrderHistoryRevision>> ReadAsync(Guid orderId, long after, long through, int limit, CancellationToken ct); Task<IReadOnlyList<OrderHistoryRevision>> ScanAsync(OrderHistoryPosition? after, int limit, CancellationToken ct);
             ITrackingAccessPolicy: Task<Window?> GetVisibleWindowAsync(Guid orderId, Guid viewerId, CancellationToken ct);
             IApplicationInvalidationPort: Task InvalidateForCargoAsync(Guid cargoId, long newCargoVersion, string reason, CancellationToken ct);
             IOrderDisputePort: Task SetOpenDisputeAsync(Guid orderId, long expectedVersion, bool isOpen, CancellationToken ct);
