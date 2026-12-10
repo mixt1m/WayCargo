@@ -245,6 +245,12 @@ public interface IDocumentReader {
     Task<DocumentEligibility?> GetEligibilityAsync(Guid driverId, Guid vehicleId, ReadMode mode,
         CancellationToken ct);
 }
+
+public sealed record AdministrativeAction(Guid ActorId, string Operation, Guid ResourceId,
+    string Reason, Guid CorrelationId, DateTimeOffset OccurredAt);
+public interface IAdministrativeAuditWriter {
+    Task AppendAsync(AdministrativeAction action, CancellationToken ct);
+}
 ~~~
 
 | Порт | Потребитель, доступ и транзакция | Пример и обязательный тест |
@@ -254,6 +260,7 @@ public interface IDocumentReader {
 | IApplicationInvalidationPort (Orders) | Cargo при правке, отмене, истечении публикации, в транзакции изменения груза под его блокировкой | Цена v7→v8 — затронутые Pending со старой версией закрываются в порядке UUID, причины/история/Outbox записаны; повтор или запоздалый вызов не закрывает отклик на v8 |
 | IOrderDisputePort (Orders) | Administration при открытии и решении обращения в общей транзакции; авторство сверять через OrderAccessSnapshot | Один открытый спор на заказ (условный unique в Administration); изменение флага под заблокированным Order с проверкой версии. Открытие одновременно с автозакрытием даёт одно допустимое состояние; решение сохраняет аудит и снимает блокировку закрытия |
 | IDocumentReader (Documents) | Fleet/Trips/Matching/Orders проверяют допуск; Orders и Administration проверяют привязку доказательства. Только серверный сценарий, файл через этот порт не читается | Удостоверение + актуальный документ именно этой машины Approved → пара ID/версий; отсутствие, замена или отказ → null. Чужое доказательство или purpose → отказ. Конкурентная замена сериализуется с выбором по одному субъекту |
+| IAdministrativeAuditWriter (Administration) | Identity, Documents, Reviews и Administration записывают аудит после проверки полномочий в общей PostgreSQL-транзакции команды. Момент действия в UTC, correlationId общий с Outbox | Отклонение документа записывает `document.rejected` с ID администратора, ID документа и причиной. Повтор с тем же ключом возвращает сохранённый результат. Ошибка записи или откат команды сохраняет прежнее состояние ресурса |
 
 SubjectId равен driverId для DriverLicense, vehicleId для VehicleDocument, orderId для доказательств. Владелец машины проверяется по Fleet, владелец удостоверения по Identity, участник по Orders. Для каждого проверяемого субъекта существует одна текущая ссылка на документ (unique purpose/subjectId). Загрузка замены, ручное решение и GetEligibilityAsync(ForUpdate) блокируют те же строки субъекта в стабильном порядке; замена повышает версию, прежний файл для очередной проверки не подходит. Отсутствие хотя бы одной строки всегда даёт отказ. Внешние проекции статуса служат только для отображения. Для доказательств состояние Available сразу после валидной записи; ручное подтверждение относится к DriverLicense и VehicleDocument. Личное удостоверение и документ машины не становятся доступны отправителю при назначении.
 

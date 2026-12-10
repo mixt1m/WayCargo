@@ -41,6 +41,7 @@ public sealed class PortContractTests
             IApplicationInvalidationPort: Task InvalidateForCargoAsync(Guid cargoId, long newCargoVersion, string reason, CancellationToken ct);
             IOrderDisputePort: Task SetOpenDisputeAsync(Guid orderId, long expectedVersion, bool isOpen, CancellationToken ct);
             IDocumentReader: Task<DocumentSnapshot?> GetAsync(Guid documentId, ReadMode mode, CancellationToken ct); Task<DocumentEligibility?> GetEligibilityAsync(Guid driverId, Guid vehicleId, ReadMode mode, CancellationToken ct);
+            IAdministrativeAuditWriter: Task AppendAsync(AdministrativeAction action, CancellationToken ct);
             """;
         string[] expected = catalog.Split('\n').Select(static line => line.Trim()).ToArray();
 
@@ -57,7 +58,7 @@ public sealed class PortContractTests
             typeof(ITripReplanner)];
         Type[] interfaces = owners.SelectMany(static owner => owner.Assembly.GetExportedTypes())
             .Where(static type => type.IsInterface).ToArray();
-        Assert.Equal(21, interfaces.Length);
+        Assert.Equal(expected.Length, interfaces.Length);
         Assert.All(interfaces, static type => Assert.EndsWith(".Contracts.V1", type.Namespace));
 
         var nullability = new NullabilityInfoContext();
