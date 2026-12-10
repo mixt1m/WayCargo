@@ -191,7 +191,7 @@ public sealed partial class RabbitMqConsumer(RabbitMqConnection connection, ILog
         await using var channel = await rabbit.CreateChannelAsync(new CreateChannelOptions(
             publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true,
             consumerDispatchConcurrency: subscription.MaxConcurrency), ct);
-        await DeclareAsync(channel, subscription, ct);
+        await DeclareAsync(channel, subscription.Name, subscription.Bindings, ct);
         await channel.BasicQosAsync(0, Math.Max(options.Prefetch, subscription.MaxConcurrency), false, ct);
 
         var consumer = new AsyncEventingBasicConsumer(channel);
@@ -210,24 +210,37 @@ public sealed partial class RabbitMqConsumer(RabbitMqConnection connection, ILog
         }
     }
 
-    private async Task DeclareAsync(IChannel channel, ConsumerSubscription subscription, CancellationToken ct)
+    public async Task DeclareAsync(string name, IReadOnlyList<string> bindings, CancellationToken ct)
+    {
+        if (!OutboxRoutingName(name) || bindings.Count == 0)
+        {
+            throw new ArgumentException("The subscription needs a name and bindings.");
+        }
+
+        var rabbit = await connection.GetAsync(ct);
+        await using var channel = await rabbit.CreateChannelAsync(cancellationToken: ct);
+        await DeclareAsync(channel, name, bindings, ct);
+    }
+
+    private async Task DeclareAsync(IChannel channel, string name, IReadOnlyList<string> bindings, CancellationToken ct)
     {
         var options = connection.Options;
         await connection.DeclareExchangeAsync(channel, ct);
-        await channel.QueueDeclareAsync(subscription.Queue, durable: true, exclusive: false, autoDelete: false,
+        string queue = "waycargo." + name;
+        await channel.QueueDeclareAsync(queue, durable: true, exclusive: false, autoDelete: false,
             arguments: null, cancellationToken: ct);
-        await channel.QueueDeclareAsync(subscription.RetryQueue, durable: true, exclusive: false, autoDelete: false,
+        await channel.QueueDeclareAsync(queue + ".retry", durable: true, exclusive: false, autoDelete: false,
             arguments: new Dictionary<string, object?>
             {
                 ["x-dead-letter-exchange"] = string.Empty,
-                ["x-dead-letter-routing-key"] = subscription.Queue,
+                ["x-dead-letter-routing-key"] = queue,
                 ["x-message-ttl"] = (long)options.RetryDelay.TotalMilliseconds
             }, cancellationToken: ct);
-        await channel.QueueDeclareAsync(subscription.DeadLetterQueue, durable: true, exclusive: false,
+        await channel.QueueDeclareAsync(queue + ".dlq", durable: true, exclusive: false,
             autoDelete: false, arguments: null, cancellationToken: ct);
-        foreach (string binding in subscription.Bindings)
+        foreach (string binding in bindings)
         {
-            await channel.QueueBindAsync(subscription.Queue, options.Exchange, binding, arguments: null,
+            await channel.QueueBindAsync(queue, options.Exchange, binding, arguments: null,
                 cancellationToken: ct);
         }
     }

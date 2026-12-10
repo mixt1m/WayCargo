@@ -128,7 +128,7 @@ internal sealed class DocumentsHost : IAsyncDisposable
     public Vehicles Vehicles { get; }
     public Orders Orders { get; }
 
-    public static async Task<DocumentsHost> StartAsync(TestDatabase database)
+    public static async Task<DocumentsHost> StartAsync(TestDatabase database, IDocumentObjectStore? store = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -140,7 +140,11 @@ internal sealed class DocumentsHost : IAsyncDisposable
         builder.Services.AddSingleton<NpgsqlDataSource>(_ => NpgsqlDataSource.Create(database.ConnectionString));
         builder.Services.ConfigureHttpJsonOptions(options => WireJson.Configure(options.SerializerOptions));
         builder.Services.AddTestIdentity(actors);
-        builder.Services.AddSingleton<IDocumentObjectStore>(objects);
+        builder.Services.AddSingleton(store ?? objects);
+        if (store is not null)
+        {
+            builder.Configuration["Documents:DownloadUrlLifetime"] = "00:00:08";
+        }
         builder.Services.AddSingleton<IVehicleReadService>(vehicles);
         builder.Services.AddSingleton<IOrderReadService>(orders);
         builder.Services.AddDocumentsModule(builder.Configuration);

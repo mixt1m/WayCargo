@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.Documents.Application;
 using WayCargo.Documents.Contracts.V1;
+using WayCargo.Documents.Infrastructure;
 using WayCargo.Identity.Contracts.V1;
 using WayCargo.TestKit;
 
@@ -266,6 +267,49 @@ public sealed class PostgresDocumentsTests(DocumentsDatabase fixture) : IClassFi
             using var response = await host.SendAsync(HttpMethod.Get,
                 $"/api/v1/documents/{document.GetProperty("id").GetGuid()}/download-url", user);
             return response.StatusCode;
+        }
+    }
+
+    [S3Fact(requiresPostgres: true)]
+    public async Task DownloadAuthorizationAndExpiryWithRealObjectStorage()
+    {
+        var options = S3FactAttribute.ReadOptions();
+        using var store = new S3DocumentObjectStore(options);
+        await store.EnsureBucketAsync(CancellationToken.None);
+        await using var host = await DocumentsHost.StartAsync(Database, store);
+        var owner = host.Actors.Add(BusinessRole.Driver);
+        var admin = host.Actors.Add(BusinessRole.Administrator);
+        var stranger = host.Actors.Add(BusinessRole.Driver);
+        var document = await host.UploadedAsync(owner, "DriverLicense", owner);
+        string path = $"/api/v1/documents/{document.GetProperty("id").GetGuid()}/download-url";
+
+        using var denied = await host.SendAsync(HttpMethod.Get, path, stranger);
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+
+        using var ownerReply = await host.SendAsync(HttpMethod.Get, path, owner);
+        var ownerLink = await DocumentsHost.ReadAsync(ownerReply, HttpStatusCode.OK);
+        var ownerUrl = new Uri(ownerLink.GetProperty("url").GetString()!);
+        using var adminReply = await host.SendAsync(HttpMethod.Get, path, admin);
+        var adminLink = await DocumentsHost.ReadAsync(adminReply, HttpStatusCode.OK);
+        var adminUrl = new Uri(adminLink.GetProperty("url").GetString()!);
+
+        using var http = new HttpClient();
+        try
+        {
+            Assert.Equal(DocumentsHost.Pdf, await http.GetByteArrayAsync(ownerUrl));
+            Assert.Equal(DocumentsHost.Pdf, await http.GetByteArrayAsync(adminUrl));
+            using var unsigned = await http.GetAsync(new UriBuilder(ownerUrl) { Query = "" }.Uri);
+            Assert.Equal(HttpStatusCode.Forbidden, unsigned.StatusCode);
+
+            var wait = ownerLink.GetProperty("expiresAt").GetDateTimeOffset() - DateTimeOffset.UtcNow;
+            await Task.Delay((wait > TimeSpan.Zero ? wait : TimeSpan.Zero) + TimeSpan.FromSeconds(2));
+            using var expired = await http.GetAsync(ownerUrl);
+            Assert.Equal(HttpStatusCode.Forbidden, expired.StatusCode);
+        }
+        finally
+        {
+            string key = Uri.UnescapeDataString(ownerUrl.AbsolutePath[(options.Bucket.Length + 2)..]);
+            await store.DeleteAsync(key, CancellationToken.None);
         }
     }
 

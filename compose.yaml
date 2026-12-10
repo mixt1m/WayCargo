@@ -1,0 +1,213 @@
+x-service: &service
+  init: true
+  stop_grace_period: 30s
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+x-health: &health
+  interval: 5s
+  timeout: 4s
+  retries: 20
+  start_period: 10s
+
+x-host-build: &host-build
+  context: .
+  dockerfile: docker/Host.Dockerfile
+
+x-runtime: &runtime
+  ConnectionStrings__Postgres: "${POSTGRES_CONNECTION_STRING:-Host=postgres;Database=waycargo;Username=waycargo;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}}"
+
+x-messaging: &messaging
+  Mongo__ConnectionString: "mongodb://waycargo:${MONGO_PASSWORD:?set MONGO_PASSWORD}@mongo:27017/?authSource=admin"
+  Mongo__Database: "${MONGO_DATABASE:-waycargo_read}"
+  RabbitMq__Uri: "amqp://waycargo:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672/"
+
+x-documents: &documents
+  Documents__S3__ServiceUrl: http://s3:9000
+  Documents__S3__PublicServiceUrl: "${S3_PUBLIC_URL:-http://localhost:9000}"
+  Documents__S3__Bucket: "${S3_BUCKET:-waycargo-documents}"
+  Documents__S3__AccessKey: "${S3_ACCESS_KEY:?set S3_ACCESS_KEY}"
+  Documents__S3__SecretKey: "${S3_SECRET_KEY:?set S3_SECRET_KEY}"
+
+x-routing: &routing
+  ConnectionStrings__Redis: "redis:6379,password=${REDIS_PASSWORD:?set REDIS_PASSWORD}"
+  Geoapify__ApiKey: "${GEOAPIFY_API_KEY:-}"
+  Geoapify__RequestsPerSecond: "${GEOAPIFY_REQUESTS_PER_SECOND:-0}"
+  Geoapify__DailyCreditBudget: "${GEOAPIFY_DAILY_CREDIT_BUDGET:-0}"
+
+services:
+  postgres:
+    <<: *service
+    image: postgis/postgis:17-3.5
+    environment:
+      POSTGRES_DB: waycargo
+      POSTGRES_USER: waycargo
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}"
+    volumes: [postgres:/var/lib/postgresql/data]
+    networks: [data]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "waycargo", "-d", "waycargo"]
+
+  mongo:
+    <<: *service
+    image: mongo:8.0
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: waycargo
+      MONGO_INITDB_ROOT_PASSWORD: "${MONGO_PASSWORD:?set MONGO_PASSWORD}"
+    volumes: [mongo:/data/db]
+    networks: [data]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "mongosh --quiet --host 127.0.0.1 -u waycargo -p \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)'"]
+
+  redis:
+    <<: *service
+    image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?set REDIS_PASSWORD}"
+    command: ["sh", "-ec", "exec docker-entrypoint.sh redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    volumes: [redis:/data]
+    networks: [data]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -qx PONG"]
+
+  rabbitmq:
+    <<: *service
+    image: rabbitmq:4-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: waycargo
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}"
+    volumes: [rabbitmq:/var/lib/rabbitmq]
+    networks: [data]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_listener 5672"]
+
+  s3:
+    <<: *service
+    image: chrislusf/seaweedfs:4.40
+    command: ["mini", "-dir=/data", "-s3.port=9000", "-admin.ui=false", "-webdav=false", "-s3.port.iceberg=0"]
+    environment:
+      AWS_ACCESS_KEY_ID: "${S3_ACCESS_KEY:?set S3_ACCESS_KEY}"
+      AWS_SECRET_ACCESS_KEY: "${S3_SECRET_KEY:?set S3_SECRET_KEY}"
+    volumes: [s3:/data]
+    ports: ["127.0.0.1:${WAYCARGO_S3_PORT:-9000}:9000"]
+    networks: [data, ingress]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/healthz"]
+
+  migrator:
+    <<: *service
+    image: waycargo-migrator:local
+    build:
+      <<: *host-build
+      args: {HOST_PROJECT: WayCargo.Migrator}
+    entrypoint: ["dotnet", "WayCargo.Migrator.dll"]
+    environment:
+      <<: [*runtime, *messaging, *documents]
+    depends_on:
+      postgres: {condition: service_healthy}
+      mongo: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+      s3: {condition: service_healthy}
+    networks: [data]
+
+  api:
+    <<: *service
+    image: waycargo-api:local
+    build:
+      <<: *host-build
+      args: {HOST_PROJECT: WayCargo.Api}
+    entrypoint: ["dotnet", "WayCargo.Api.dll"]
+    environment:
+      <<: [*runtime, *messaging, *documents, *routing]
+      ASPNETCORE_HTTP_PORTS: 8080
+      WayCargo__RedirectToHttps: "false"
+      Identity__Jwt__SigningKey: "${JWT_SIGNING_KEY:-}"
+    depends_on:
+      migrator: {condition: service_completed_successfully}
+    ports: ["127.0.0.1:${WAYCARGO_API_PORT:-8080}:8080"]
+    networks: [data, edge]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/health/ready"]
+
+  worker:
+    <<: *service
+    image: waycargo-worker:local
+    build:
+      <<: *host-build
+      args: {HOST_PROJECT: WayCargo.Worker}
+    entrypoint: ["dotnet", "WayCargo.Worker.dll"]
+    environment:
+      <<: [*runtime, *messaging, *routing]
+      ASPNETCORE_HTTP_PORTS: 8080
+    depends_on:
+      migrator: {condition: service_completed_successfully}
+    networks: [data, edge]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/health/ready"]
+
+  frontend:
+    <<: *service
+    profiles: [frontend]
+    image: "${WAYCARGO_FRONTEND_IMAGE:-waycargo-frontend:ab01}"
+    depends_on:
+      api: {condition: service_healthy}
+    ports: ["127.0.0.1:${WAYCARGO_FRONTEND_PORT:-3000}:3000"]
+    networks: [edge]
+
+  prometheus:
+    <<: *service
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus",
+              "--storage.tsdb.retention.time=7d", "--storage.tsdb.retention.size=512MB"]
+    volumes:
+      - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    networks: [data]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/ready"]
+
+  grafana:
+    <<: *service
+    image: grafana/grafana:12.3.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./docker/grafana-datasource.yml:/etc/grafana/provisioning/datasources/waycargo.yml:ro
+    ports: ["127.0.0.1:${WAYCARGO_GRAFANA_PORT:-3001}:3000"]
+    depends_on:
+      prometheus: {condition: service_healthy}
+    networks: [data, ingress]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+
+networks:
+  data: {internal: true}
+  edge: {}
+  ingress: {}
+
+volumes:
+  postgres:
+  mongo:
+  redis:
+  rabbitmq:
+  s3:
+  prometheus:
+  grafana:

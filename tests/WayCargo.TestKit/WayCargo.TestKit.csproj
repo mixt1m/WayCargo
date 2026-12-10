@@ -2,6 +2,7 @@
   <!-- Shared helpers for A module integration tests: throwaway PostgreSQL databases and Identity stand-ins. -->
   <PropertyGroup>
     <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

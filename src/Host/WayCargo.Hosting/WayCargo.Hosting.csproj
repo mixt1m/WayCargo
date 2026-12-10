@@ -3,7 +3,10 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="MongoDB.Driver" />
+    <PackageReference Include="prometheus-net.AspNetCore" />
     <PackageReference Include="RabbitMQ.Client" />
+    <PackageReference Include="Serilog.Extensions.Hosting" />
+    <PackageReference Include="Serilog.Sinks.Console" />
     <ProjectReference Include="../../BuildingBlocks/WayCargo.BuildingBlocks.Persistence/WayCargo.BuildingBlocks.Persistence.csproj" />
     <ProjectReference Include="../../Modules/Administration/WayCargo.Administration.Contracts/WayCargo.Administration.Contracts.csproj" />
     <ProjectReference Include="../../Modules/Cargo/WayCargo.Cargo.Contracts/WayCargo.Cargo.Contracts.csproj" />

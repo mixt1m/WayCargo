@@ -197,6 +197,20 @@ public sealed class A03ProjectionTests(A03Database fixture) : IClassFixture<A03D
             await models.EnsureIndexesAsync(ct);
             await SeedCargoAsync(first, ends, ct);
             var message = CargoEvent(first, 1, CargoState.Published, CargoEventTypes.Published);
+            await consumer.DeclareAsync(ProjectionDelivery.Consumer, ProjectionDelivery.Bindings, ct);
+            await using (var scope = services.CreateAsyncScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<PostgresUnitOfWork>().ExecuteAsync(async token =>
+                {
+                    await scope.ServiceProvider.GetRequiredService<PostgresOutbox>().AppendAsync(message, token);
+                    return true;
+                }, ct);
+            }
+            var dispatcher = new OutboxDispatcher(services.GetRequiredService<PostgresOutboxStore>(), publisher, new(),
+                TimeProvider.System, NullLogger<OutboxDispatcher>.Instance);
+            Assert.True(await dispatcher.DispatchOnceAsync(ct) > 0);
+            await WaitForQueueAsync(connection, Queue, queue => queue.ConsumerCount == 0 && queue.MessageCount == 1, ct);
+
             faultRun = consumer.RunAsync(new(ProjectionDelivery.Consumer, ProjectionDelivery.Bindings, 1,
                 async (received, token) =>
                 {
@@ -211,17 +225,6 @@ public sealed class A03ProjectionTests(A03Database fixture) : IClassFixture<A03D
                     retried.TrySetResult();
                 }), faultStop.Token);
             await WaitForQueueAsync(connection, Queue, queue => queue.ConsumerCount == 1, ct);
-            await using (var scope = services.CreateAsyncScope())
-            {
-                await scope.ServiceProvider.GetRequiredService<PostgresUnitOfWork>().ExecuteAsync(async token =>
-                {
-                    await scope.ServiceProvider.GetRequiredService<PostgresOutbox>().AppendAsync(message, token);
-                    return true;
-                }, ct);
-            }
-            var dispatcher = new OutboxDispatcher(services.GetRequiredService<PostgresOutboxStore>(), publisher, new(),
-                TimeProvider.System, NullLogger<OutboxDispatcher>.Instance);
-            Assert.True(await dispatcher.DispatchOnceAsync(ct) > 0);
             await injected.Task.WaitAsync(ct);
             await retried.Task.WaitAsync(ct);
             Assert.Equal(first, Assert.Single(await models.ListCargoAsync(null, 10, ct)).Id);

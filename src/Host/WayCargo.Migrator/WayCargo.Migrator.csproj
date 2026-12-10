@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../WayCargo.Hosting/WayCargo.Hosting.csproj" />
+    <ProjectReference Include="../../Modules/Administration/WayCargo.Administration.Adapters/WayCargo.Administration.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Cargo/WayCargo.Cargo.Adapters/WayCargo.Cargo.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Documents/WayCargo.Documents.Adapters/WayCargo.Documents.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Fleet/WayCargo.Fleet.Adapters/WayCargo.Fleet.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Identity/WayCargo.Identity.Adapters/WayCargo.Identity.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Matching/WayCargo.Matching.Adapters/WayCargo.Matching.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Notifications/WayCargo.Notifications.Adapters/WayCargo.Notifications.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Orders/WayCargo.Orders.Adapters/WayCargo.Orders.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Reviews/WayCargo.Reviews.Adapters/WayCargo.Reviews.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Tracking/WayCargo.Tracking.Adapters/WayCargo.Tracking.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Trips/WayCargo.Trips.Adapters/WayCargo.Trips.Adapters.csproj" />
+  </ItemGroup>
+</Project>

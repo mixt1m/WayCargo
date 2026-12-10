@@ -1,0 +1,96 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging;
+
+using Npgsql;
+
+using Prometheus;
+
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
+using Serilog.Formatting.Json;
+
+using WayCargo.Hosting.Projections;
+
+namespace WayCargo.Hosting.Diagnostics;
+
+public static class HostDiagnostics
+{
+    private const string Ready = "ready";
+
+    public static void AddWayCargoDiagnostics(this WebApplicationBuilder builder)
+    {
+        if (builder.Configuration.GetConnectionString("Postgres") is { Length: > 0 } postgres)
+        {
+            builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres));
+        }
+
+        builder.Logging.ClearProviders();
+        builder.Services.AddSerilog((_, config) => config
+            .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
+            .MinimumLevel.Override("System.Net.Http.HttpClient", LogEventLevel.Warning)
+            .Enrich.FromLogContext()
+            .Enrich.With<RemoveRequestPath>()
+            .WriteTo.Console(new JsonFormatter(renderMessage: true)));
+
+        Metrics.ConfigureMeterAdapter(options => options.InstrumentFilterPredicate = instrument =>
+            instrument.Meter.Name is ProjectionDelivery.MeterName or "System.Runtime" ||
+            (instrument.Meter.Name == "Microsoft.AspNetCore.Hosting" &&
+                instrument.Name == "http.server.request.duration"));
+
+        builder.Services.AddHealthChecks()
+            .AddCheck<PostgresReadiness>("postgres", tags: [Ready], timeout: TimeSpan.FromSeconds(3));
+    }
+
+    public static void MapWayCargoDiagnostics(this WebApplication app)
+    {
+        app.Use(async (context, next) =>
+        {
+            // ASP.NET Core generates the identifier locally. Do not copy arbitrary header values into logs.
+            string correlationId = context.TraceIdentifier;
+            context.Response.Headers["X-Correlation-ID"] = correlationId;
+            using var scope = app.Logger.BeginScope(new Dictionary<string, object> { ["CorrelationId"] = correlationId });
+            await next(context);
+        });
+        app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
+        app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains(Ready) })
+            .AllowAnonymous();
+        app.MapMetrics().AllowAnonymous();
+    }
+
+    private sealed class PostgresReadiness(IServiceProvider services) : IHealthCheck
+    {
+        public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct)
+        {
+            var database = services.GetService<NpgsqlDataSource>();
+            if (database is null)
+            {
+                return HealthCheckResult.Unhealthy();
+            }
+
+            try
+            {
+                await using var check = database.CreateCommand(
+                    "SELECT EXISTS (SELECT 1 FROM platform.__ef_migrations)");
+                return await check.ExecuteScalarAsync(ct) is true
+                    ? HealthCheckResult.Healthy()
+                    : HealthCheckResult.Unhealthy();
+            }
+            catch (NpgsqlException)
+            {
+                return HealthCheckResult.Unhealthy();
+            }
+        }
+    }
+
+    private sealed class RemoveRequestPath : ILogEventEnricher
+    {
+        public void Enrich(LogEvent logEvent, ILogEventPropertyFactory propertyFactory) =>
+            logEvent.RemovePropertyIfPresent("RequestPath");
+    }
+}

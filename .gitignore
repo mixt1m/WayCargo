@@ -24,6 +24,11 @@ bld/
 [Ll]ogs/
 
 .env
+.env.*
+!.env.example
+/tests/WayCargo.Tracking.Web.Tests/dist/
+/tests/WayCargo.Tracking.Web.Tests/node_modules/
+/tests/WayCargo.Tracking.Web.Tests/test-results/
 
 # .NET Core
 project.lock.json

@@ -10,6 +10,7 @@
   <Folder Name="/src/Host/">
     <Project Path="src/Host/WayCargo.Api/WayCargo.Api.csproj" />
     <Project Path="src/Host/WayCargo.Hosting/WayCargo.Hosting.csproj" />
+    <Project Path="src/Host/WayCargo.Migrator/WayCargo.Migrator.csproj" />
     <Project Path="src/Host/WayCargo.Worker/WayCargo.Worker.csproj" />
   </Folder>
   <Folder Name="/src/Modules/">

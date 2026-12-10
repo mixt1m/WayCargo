@@ -29,7 +29,7 @@ public static class OrdersRegistration
         services.TryAddScoped<OrderAccess>();
         services.TryAddScoped<OrderLifecycle>();
         services.TryAddScoped<IOrderReadService>(provider => provider.GetRequiredService<OrderAccess>());
-        services.TryAddScoped<IOrderHistoryProjectionSource, PostgresOrderHistorySource>();
+        services.AddOrdersProjectionSource();
         services.TryAddScoped<ITrackingAccessPolicy>(provider => provider.GetRequiredService<OrderAccess>());
         services.TryAddScoped<IOrderDisputePort>(provider => provider.GetRequiredService<OrderLifecycle>());
         services.TryAddScoped<OrdersEvents>();
@@ -37,6 +37,12 @@ public static class OrdersRegistration
         services.TryAddScoped<ApplicationQueries>();
         services.TryAddScoped<ApplicationMaintenance>();
         services.TryAddScoped<IApplicationInvalidationPort>(provider => provider.GetRequiredService<ApplicationMaintenance>());
+        return services;
+    }
+
+    public static IServiceCollection AddOrdersProjectionSource(this IServiceCollection services)
+    {
+        services.TryAddScoped<IOrderHistoryProjectionSource, PostgresOrderHistorySource>();
         return services;
     }
 

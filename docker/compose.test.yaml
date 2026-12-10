@@ -1,0 +1,16 @@
+# Only for dedicated test project names. Test processes run on the Docker host.
+services:
+  postgres:
+    ports: ["127.0.0.1:55480:5432"]
+    networks: [data, test]
+  mongo:
+    ports: ["127.0.0.1:55481:27017"]
+    networks: [data, test]
+  redis:
+    ports: ["127.0.0.1:55482:6379"]
+    networks: [data, test]
+  rabbitmq:
+    ports: ["127.0.0.1:55483:5672"]
+    networks: [data, test]
+networks:
+  test: {}

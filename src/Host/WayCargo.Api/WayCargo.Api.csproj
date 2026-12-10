@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <ProjectReference Include="../WayCargo.Hosting/WayCargo.Hosting.csproj" />
     <ProjectReference Include="../../BuildingBlocks/WayCargo.BuildingBlocks.Infrastructure/WayCargo.BuildingBlocks.Infrastructure.csproj" />
     <ProjectReference Include="../../Modules/Trips/WayCargo.Trips.Adapters/WayCargo.Trips.Adapters.csproj" />
   </ItemGroup>

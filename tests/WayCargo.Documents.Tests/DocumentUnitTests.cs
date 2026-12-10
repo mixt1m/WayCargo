@@ -45,12 +45,30 @@ public sealed class S3FactAttribute : FactAttribute
 {
     public const string Variable = "WAYCARGO_TEST_S3";
 
-    public S3FactAttribute()
+    public S3FactAttribute(bool requiresPostgres = false)
     {
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(Variable)))
         {
             Skip = $"Set {Variable} to an S3 URL with credentials, e.g. http://user:secret@localhost:55333.";
         }
+        else if (requiresPostgres && string.IsNullOrEmpty(Environment.GetEnvironmentVariable(
+            TestKit.PostgresFactAttribute.Variable)))
+        {
+            Skip = $"Set {TestKit.PostgresFactAttribute.Variable} for the Documents HTTP test.";
+        }
+    }
+
+    internal static S3Options ReadOptions()
+    {
+        var server = new Uri(Environment.GetEnvironmentVariable(Variable)!);
+        var credentials = Uri.UnescapeDataString(server.UserInfo).Split(':', 2);
+        return new S3Options
+        {
+            ServiceUrl = new UriBuilder(server) { UserName = "", Password = "" }.Uri.AbsoluteUri.TrimEnd('/'),
+            Bucket = $"waycargo-test-{Guid.NewGuid():N}"[..40],
+            AccessKey = credentials[0],
+            SecretKey = credentials[1]
+        };
     }
 }
 
@@ -60,15 +78,7 @@ public sealed class S3ObjectStoreTests
     [S3Fact]
     public async Task SignedLinksExpireAndTheBucketStaysPrivate()
     {
-        var server = new Uri(Environment.GetEnvironmentVariable(S3FactAttribute.Variable)!);
-        var credentials = Uri.UnescapeDataString(server.UserInfo).Split(':', 2);
-        var options = new S3Options
-        {
-            ServiceUrl = server.GetLeftPart(UriPartial.Authority).Replace(server.UserInfo + "@", "", StringComparison.Ordinal),
-            Bucket = $"waycargo-test-{Guid.NewGuid():N}"[..40],
-            AccessKey = credentials[0],
-            SecretKey = credentials[1]
-        };
+        var options = S3FactAttribute.ReadOptions();
         using var store = new S3DocumentObjectStore(options);
         await store.EnsureBucketAsync(CancellationToken.None);
         await store.EnsureBucketAsync(CancellationToken.None);

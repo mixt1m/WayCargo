@@ -1,0 +1,13 @@
+**
+!global.json
+!Directory.Build.props
+!Directory.Packages.props
+!src/
+!src/**/
+!src/**/*.cs
+!src/**/*.csproj
+!src/**/Directory.Packages.props
+!src/**/packages.lock.json
+!src/Host/WayCargo.Api/appsettings.json
+**/bin/
+**/obj/

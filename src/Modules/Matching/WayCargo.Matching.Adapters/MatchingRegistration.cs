@@ -28,8 +28,8 @@ public static class MatchingRegistration
             limits.MatrixCells is < 1 or > 1000 || limits.PackingExpansions is < 1 or > 1000000 ||
             limits.RecommendationTtlSeconds is < 1 or > 86400 || limits.MaxRoutingStops is < 2 or > 50)
             throw new ArgumentOutOfRangeException(nameof(budget));
-        services.AddDbContextFactory<MatchingDbContext>((sp, options) => options.UseNpgsql(
-            sp.GetRequiredService<NpgsqlDataSource>(), p => p.MigrationsHistoryTable("__ef_migrations", "matching")));
+        services.AddDbContextFactory<MatchingDbContext>((sp, options) =>
+            ConfigureDatabase(options, sp.GetRequiredService<NpgsqlDataSource>()));
         services.TryAddSingleton(TimeProvider.System);
         return services.AddSingleton(budget).AddSingleton(limits).AddScoped<CandidateProjection>()
             .AddSingleton<IMatchingFingerprint, MatchingFingerprint>().AddScoped<InsertionSearch>()
@@ -38,6 +38,9 @@ public static class MatchingRegistration
             .AddScoped<IRecommendationReader>(sp => sp.GetRequiredService<MatchingJobs>())
             .AddScoped<ComputeHandler>();
     }
+
+    public static void ConfigureDatabase(DbContextOptionsBuilder options, NpgsqlDataSource dataSource) =>
+        options.UseNpgsql(dataSource, provider => provider.MigrationsHistoryTable("__ef_migrations", "matching"));
 
     public static IServiceCollection AddMatchingWorker(this IServiceCollection services) =>
         services.AddHostedService<MatchingWorker>();
