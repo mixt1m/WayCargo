@@ -1,0 +1,113 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+using WayCargo.BuildingBlocks.Infrastructure;
+using WayCargo.Identity.Contracts.V1;
+using WayCargo.Orders.Application;
+using WayCargo.Orders.Presentation;
+using WayCargo.TestKit;
+
+namespace WayCargo.Orders.Tests;
+
+public sealed class ApplicationHttpTests(OrdersDatabase fixture) : IClassFixture<OrdersDatabase>
+{
+    [PostgresFact]
+    public async Task HttpEnforcesAuthorizationPreconditionsIdempotencyAndPrivateViews()
+    {
+        await using var scenario = await Scenario.CreateAsync(fixture);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        scenario.Register(builder.Services, new OrdersSettings());
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddScoped<ICurrentActor, HeaderActor>();
+        builder.Services.AddAuthentication(TestAuthentication.Name)
+            .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, TestAuthentication>(TestAuthentication.Name, null);
+        builder.Services.AddAuthorization();
+        builder.Services.ConfigureHttpJsonOptions(options => WireJson.Configure(options.SerializerOptions));
+        builder.Services.AddOpenApi(options => options.DescribeOrders("Bearer"));
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapTransportApplications();
+        app.MapOrders();
+        app.MapOpenApi();
+        await app.StartAsync();
+        using var client = new HttpClient { BaseAddress = new(app.Urls.Single()) };
+        const string root = "/api/v1/transport-applications";
+        var recommendation = scenario.First;
+        async Task<HttpResponseMessage> Send(HttpMethod method, string path, Guid? actor,
+            object? body = null, string? key = null, string? version = null)
+        {
+            using var request = new HttpRequestMessage(method, path);
+            if (actor is { } id) request.Headers.Add(TestAuthentication.Header, id.ToString());
+            if (body is not null) request.Content = new StringContent(JsonSerializer.Serialize(body, WireJson.Options), Encoding.UTF8, "application/json");
+            if (key is not null) request.Headers.Add("Idempotency-Key", key);
+            if (version is not null) request.Headers.Add("If-Match", version);
+            return await client.SendAsync(request);
+        }
+        using var anonymous = await Send(HttpMethod.Get, root + "/mine", null);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using var missingKey = await Send(HttpMethod.Post, root, recommendation.Terms.DriverId, new { recommendationId = recommendation.Id });
+        Assert.Equal(HttpStatusCode.BadRequest, missingKey.StatusCode);
+        using var created = await Send(HttpMethod.Post, root, recommendation.Terms.DriverId, new { recommendationId = recommendation.Id }, "submit");
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.Equal("\"1\"", created.Headers.ETag!.Tag);
+        var bodyText = await created.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("Synthetic location", bodyText);
+        Assert.DoesNotContain("eligibility", bodyText);
+        var idValue = JsonDocument.Parse(bodyText).RootElement.GetProperty("id").GetGuid();
+        var path = root + "/" + idValue;
+        using var foreign = await Send(HttpMethod.Get, path, scenario.Second.Terms.DriverId);
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        using var missingVersion = await Send(HttpMethod.Post, path + "/approve", scenario.Shipper, key: "approve");
+        Assert.Equal((HttpStatusCode)428, missingVersion.StatusCode);
+        using var wrongVersion = await Send(HttpMethod.Post, path + "/approve", scenario.Shipper, key: "approve", version: "\"2\"");
+        Assert.Equal(HttpStatusCode.PreconditionFailed, wrongVersion.StatusCode);
+        using var approved = await Send(HttpMethod.Post, path + "/approve", scenario.Shipper, key: "approve", version: "\"1\"");
+        Assert.Equal(HttpStatusCode.Created, approved.StatusCode);
+        var order = await approved.Content.ReadAsStringAsync();
+        var location = approved.Headers.Location!.ToString();
+        using var detail = await Send(HttpMethod.Get, location, scenario.Shipper);
+        Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+        Assert.Equal("\"1\"", detail.Headers.ETag!.Tag);
+        using var foreignOrder = await Send(HttpMethod.Get, location, scenario.Second.Terms.DriverId);
+        Assert.Equal(HttpStatusCode.NotFound, foreignOrder.StatusCode);
+        using var history = await Send(HttpMethod.Get, location + "/history?limit=1", recommendation.Terms.DriverId);
+        Assert.Equal(HttpStatusCode.OK, history.StatusCode);
+        using var mine = await Send(HttpMethod.Get, "/api/v1/orders/mine?limit=1", scenario.Shipper);
+        Assert.Equal(HttpStatusCode.OK, mine.StatusCode);
+        using var missingOrderVersion = await Send(HttpMethod.Post, location + "/cancel", scenario.Shipper,
+            new { reason = "Changed plans" }, "cancel");
+        Assert.Equal((HttpStatusCode)428, missingOrderVersion.StatusCode);
+        using var cancelled = await Send(HttpMethod.Post, location + "/cancel", scenario.Shipper,
+            new { reason = "Changed plans" }, "cancel", "\"1\"");
+        Assert.Equal(HttpStatusCode.OK, cancelled.StatusCode);
+        Assert.Equal("\"2\"", cancelled.Headers.ETag!.Tag);
+        using var firstPage = await Send(HttpMethod.Get, location + "/history?limit=1", scenario.Shipper);
+        using var firstPageJson = JsonDocument.Parse(await firstPage.Content.ReadAsStringAsync());
+        var next = firstPageJson.RootElement.GetProperty("nextCursor").GetString();
+        Assert.NotNull(next);
+        using var secondPage = await Send(HttpMethod.Get, location + "/history?limit=1&cursor=" + next, scenario.Shipper);
+        using var secondPageJson = JsonDocument.Parse(await secondPage.Content.ReadAsStringAsync());
+        Assert.Equal("Cancelled", secondPageJson.RootElement.GetProperty("items")[0].GetProperty("state").GetString());
+        using var replay = await Send(HttpMethod.Post, path + "/approve", scenario.Shipper, key: "approve", version: "\"1\"");
+        Assert.Equal(order, await replay.Content.ReadAsStringAsync());
+        using var changedPayload = await Send(HttpMethod.Post, path + "/approve", scenario.Shipper, key: "approve", version: "\"2\"");
+        Assert.Equal(HttpStatusCode.Conflict, changedPayload.StatusCode);
+        using var incoming = await Send(HttpMethod.Get, $"/api/v1/cargo/{scenario.Cargo.Id}/transport-applications?limit=1", scenario.Shipper);
+        Assert.Equal(HttpStatusCode.OK, incoming.StatusCode);
+        using var invalidCursor = await Send(HttpMethod.Get, root + "/mine?cursor=invalid", recommendation.Terms.DriverId);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidCursor.StatusCode);
+        var spec = await client.GetStringAsync("/openapi/v1.json");
+        Assert.Contains("Idempotency-Key", spec);
+        Assert.Contains("If-Match", spec);
+        Assert.Contains("/api/v1/orders/{id}/cancel", spec);
+    }
+}

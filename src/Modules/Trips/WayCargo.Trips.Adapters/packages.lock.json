@@ -131,7 +131,6 @@
       "waycargo.trips.application": {
         "type": "Project",
         "dependencies": {
-          "WayCargo.BuildingBlocks.Infrastructure": "[1.0.0, )",
           "WayCargo.Documents.Contracts": "[1.0.0, )",
           "WayCargo.Identity.Contracts": "[1.0.0, )",
           "WayCargo.Matching.Contracts": "[1.0.0, )",

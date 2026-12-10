@@ -46,6 +46,11 @@
     <Project Path="src/Modules/Trips/WayCargo.Trips.Contracts/WayCargo.Trips.Contracts.csproj" />
     <Project Path="src/Modules/Trips/WayCargo.Trips.Domain/WayCargo.Trips.Domain.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Orders/">
+    <Project Path="src/Modules/Orders/WayCargo.Orders.Adapters/WayCargo.Orders.Adapters.csproj" />
+    <Project Path="src/Modules/Orders/WayCargo.Orders.Application/WayCargo.Orders.Application.csproj" />
+    <Project Path="src/Modules/Orders/WayCargo.Orders.Domain/WayCargo.Orders.Domain.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/WayCargo.Cargo.Tests/WayCargo.Cargo.Tests.csproj" />
     <Project Path="tests/WayCargo.Documents.Tests/WayCargo.Documents.Tests.csproj" />
@@ -53,6 +58,7 @@
     <Project Path="tests/WayCargo.Foundation.Tests/WayCargo.Foundation.Tests.csproj" />
     <Project Path="tests/WayCargo.Identity.Tests/WayCargo.Identity.Tests.csproj" />
     <Project Path="tests/WayCargo.Matching.Tests/WayCargo.Matching.Tests.csproj" />
+    <Project Path="tests/WayCargo.Orders.Tests/WayCargo.Orders.Tests.csproj" />
     <Project Path="tests/WayCargo.Packing.Tests/WayCargo.Packing.Tests.csproj" />
     <Project Path="tests/WayCargo.Platform.Tests/WayCargo.Platform.Tests.csproj" />
     <Project Path="tests/WayCargo.Routing.Tests/WayCargo.Routing.Tests.csproj" />

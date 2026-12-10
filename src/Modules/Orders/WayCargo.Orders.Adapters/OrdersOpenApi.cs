@@ -1,0 +1,48 @@
+using Microsoft.AspNetCore.OpenApi;
+using Microsoft.OpenApi;
+
+namespace WayCargo.Orders.Presentation;
+
+public static class OrdersOpenApi
+{
+    public static void DescribeOrders(this OpenApiOptions options, string bearerScheme)
+    {
+        options.AddSchemaTransformer((schema, context, _) =>
+        {
+            if (context.JsonPropertyInfo?.DeclaringType.Namespace?.StartsWith("WayCargo.", StringComparison.Ordinal) == true)
+            {
+                var propertyType = context.JsonPropertyInfo.PropertyType;
+                var type = Nullable.GetUnderlyingType(propertyType) ?? propertyType;
+                if (type == typeof(decimal) || type == typeof(long))
+                {
+                    schema.Type = propertyType == type ? JsonSchemaType.String : JsonSchemaType.String | JsonSchemaType.Null;
+                    schema.Format = null;
+                    schema.Pattern = type == typeof(long) ? @"^-?[0-9]+$" : @"^-?[0-9]+(\.[0-9]+)?$";
+                }
+            }
+            return Task.CompletedTask;
+        });
+        options.AddOperationTransformer((operation, context, _) =>
+        {
+            var path = context.Description.RelativePath;
+            if (path?.Contains("transport-applications", StringComparison.Ordinal) != true &&
+                path?.StartsWith("api/v1/orders/", StringComparison.Ordinal) != true)
+                return Task.CompletedTask;
+            operation.Security ??= [];
+            operation.Security.Add(new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference(bearerScheme, context.Document)] = [] });
+            if (context.Description.HttpMethod == "POST")
+            {
+                Header(operation, "Idempotency-Key");
+                if (context.Description.ParameterDescriptions.Any(parameter => parameter.Name == "id")) Header(operation, "If-Match");
+            }
+            return Task.CompletedTask;
+        });
+    }
+
+    private static void Header(OpenApiOperation operation, string name)
+    {
+        operation.Parameters ??= [];
+        operation.Parameters.Add(new OpenApiParameter { Name = name, In = ParameterLocation.Header, Required = true,
+            Schema = new OpenApiSchema { Type = JsonSchemaType.String } });
+    }
+}

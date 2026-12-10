@@ -11,12 +11,6 @@
       "waycargo.buildingblocks.domain": {
         "type": "Project"
       },
-      "waycargo.buildingblocks.infrastructure": {
-        "type": "Project",
-        "dependencies": {
-          "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
-        }
-      },
       "waycargo.cargo.contracts": {
         "type": "Project",
         "dependencies": {
