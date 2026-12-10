@@ -25,6 +25,9 @@ public static class OrdersOpenApi
         options.AddOperationTransformer((operation, context, _) =>
         {
             var path = context.Description.RelativePath;
+            if (path?.EndsWith("/review", StringComparison.Ordinal) == true ||
+                path?.EndsWith("/disputes", StringComparison.Ordinal) == true)
+                return Task.CompletedTask;
             if (path?.Contains("transport-applications", StringComparison.Ordinal) != true &&
                 path?.StartsWith("api/v1/orders/", StringComparison.Ordinal) != true)
                 return Task.CompletedTask;

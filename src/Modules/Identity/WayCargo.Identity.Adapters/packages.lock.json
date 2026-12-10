@@ -302,6 +302,12 @@
           "Microsoft.IdentityModel.Tokens": "8.19.2"
         }
       },
+      "waycargo.administration.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
+        }
+      },
       "waycargo.buildingblocks.application": {
         "type": "Project",
         "dependencies": {

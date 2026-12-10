@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 
+using WayCargo.Administration.Contracts.V1;
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.Documents.Contracts.V1;
 using WayCargo.Documents.Domain;
@@ -73,7 +74,7 @@ public sealed class DocumentAccess(IVehicleReadService vehicles, IOrderReadServi
 
 // Lock order: idempotency key → Identity user → Documents subject → document.
 public sealed class DocumentCommands(ICurrentActor currentActor, IActorReader actors, DocumentAccess access,
-    IDocumentStore store, IDocumentObjectStore objects, IDocumentTransaction transaction)
+    IDocumentStore store, IDocumentObjectStore objects, IDocumentTransaction transaction, IAdministrativeAuditWriter audit)
     : ICommandHandler<UploadDocument, Result<DocumentDetails>>,
       ICommandHandler<ReviewDocument, Result<DocumentDetails>>
 {
@@ -224,6 +225,9 @@ public sealed class DocumentCommands(ICurrentActor currentActor, IActorReader ac
 
             await store.UpdateAsync(decided, document.Version, token);
             var correlation = Guid.CreateVersion7();
+            await audit.AppendAsync(new(adminId, command.Approve ? "document.approved" : "document.rejected",
+                decided.Id, command.Approve ? "ApprovedAfterManualVerification" : command.Reason!.Trim(),
+                correlation, now), token);
             await transaction.AppendAsync(new(Guid.CreateVersion7(), DocumentsEventTypes.Reviewed,
                 IntegrationEvent<DocumentReviewed>.CurrentSchemaVersion, decided.Id, decided.Version, now, correlation,
                 correlation, new(decided.Id, decided.OwnerId, decided.SubjectId, decided.Purpose, decided.State)), token);

@@ -12,5 +12,6 @@
     <ProjectReference Include="../../../BuildingBlocks/WayCargo.BuildingBlocks.Persistence/WayCargo.BuildingBlocks.Persistence.csproj" />
     <ProjectReference Include="../../../BuildingBlocks/WayCargo.BuildingBlocks.Presentation/WayCargo.BuildingBlocks.Presentation.csproj" />
     <InternalsVisibleTo Include="WayCargo.Identity.Tests" />
+    <ProjectReference Include="../../Administration/WayCargo.Administration.Contracts/WayCargo.Administration.Contracts.csproj" />
   </ItemGroup>
 </Project>

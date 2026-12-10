@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 
 using Npgsql;
 
+using WayCargo.Administration.Infrastructure;
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Infrastructure;
 using WayCargo.Documents.Application;
@@ -32,6 +33,8 @@ public sealed class DocumentsDatabase : IAsyncLifetime
         {
             await Database.MigrateAsync(source => new DocumentsDbContext(
                 TestDatabase.Configure<DocumentsDbContext>(source, DocumentsDbContext.Configure)));
+            await Database.MigrateAsync(source => new AdministrationDbContext(
+                TestDatabase.Configure<AdministrationDbContext>(source, AdministrationDbContext.Configure)));
         }
     }
 
@@ -141,6 +144,7 @@ internal sealed class DocumentsHost : IAsyncDisposable
         builder.Services.AddSingleton<IVehicleReadService>(vehicles);
         builder.Services.AddSingleton<IOrderReadService>(orders);
         builder.Services.AddDocumentsModule(builder.Configuration);
+        builder.Services.AddAdministrationModule();
         var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();

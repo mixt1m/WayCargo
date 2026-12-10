@@ -199,10 +199,16 @@ public sealed partial class AccountCommands(UserManager<UserAccount> users, IIde
                 return Fail<SignedIn>(user?.IsActive == false ? ErrorCodes.AccountSuspended : ErrorCodes.Unauthorized);
             }
 
+            var roles = await RolesAsync(user);
+            if (roles.Contains(BusinessRole.Administrator) && !user.TwoFactorEnabled)
+            {
+                await sessions.RevokeFamilyAsync(session.FamilyId, now, "mfa-disabled", token);
+                return Fail<SignedIn>(ErrorCodes.Forbidden);
+            }
+
             var (next, refresh) = session.Rotate(now, settings.RefreshTokenLifetime);
             await sessions.SaveAsync(token);
             await sessions.AddAsync(next, token);
-            var roles = await RolesAsync(user);
             return Result<SignedIn>.Success(new(tokens.Issue(user, roles, now), refresh, next.ExpiresAt,
                 Profile(user, roles)));
         }, static _ => true, ct);

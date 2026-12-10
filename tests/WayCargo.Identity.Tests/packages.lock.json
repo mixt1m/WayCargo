@@ -351,6 +351,12 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "waycargo.administration.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
+        }
+      },
       "waycargo.buildingblocks.application": {
         "type": "Project",
         "dependencies": {
@@ -387,6 +393,7 @@
           "Microsoft.AspNetCore.OpenApi": "[10.0.12, )",
           "Microsoft.Bcl.Cryptography": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "WayCargo.Administration.Contracts": "[1.0.0, )",
           "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
           "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
           "WayCargo.Identity.Application": "[1.0.0, )"

@@ -87,6 +87,12 @@
         "resolved": "11.0.0",
         "contentHash": "U+Bv2qCYt6eONi+arSP0QIp4uTO6os6uceBsqiAwruZ+Wo2HrRhO/0tj38M9URJtS+4DhAtT3ka2TGNFYsnhyQ=="
       },
+      "waycargo.administration.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
+        }
+      },
       "waycargo.buildingblocks.application": {
         "type": "Project",
         "dependencies": {
@@ -118,6 +124,7 @@
       "waycargo.documents.application": {
         "type": "Project",
         "dependencies": {
+          "WayCargo.Administration.Contracts": "[1.0.0, )",
           "WayCargo.Documents.Domain": "[1.0.0, )",
           "WayCargo.Fleet.Contracts": "[1.0.0, )",
           "WayCargo.Identity.Contracts": "[1.0.0, )",

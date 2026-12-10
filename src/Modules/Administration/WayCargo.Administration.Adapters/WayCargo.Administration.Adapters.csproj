@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <ProjectReference Include="../WayCargo.Administration.Application/WayCargo.Administration.Application.csproj" />
+    <ProjectReference Include="../../../BuildingBlocks/WayCargo.BuildingBlocks.Persistence/WayCargo.BuildingBlocks.Persistence.csproj" />
+    <ProjectReference Include="../../../BuildingBlocks/WayCargo.BuildingBlocks.Presentation/WayCargo.BuildingBlocks.Presentation.csproj" />
+    <ProjectReference Include="../../Administration/WayCargo.Administration.Contracts/WayCargo.Administration.Contracts.csproj" />
+    <ProjectReference Include="../../Identity/WayCargo.Identity.Contracts/WayCargo.Identity.Contracts.csproj" />
+    <ProjectReference Include="../../Orders/WayCargo.Orders.Contracts/WayCargo.Orders.Contracts.csproj" />
+    <ProjectReference Include="../../Documents/WayCargo.Documents.Contracts/WayCargo.Documents.Contracts.csproj" />
+  </ItemGroup>
+</Project>

@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 using Npgsql;
 
+using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Persistence.Messaging;
 using WayCargo.BuildingBlocks.Persistence.Postgres;
 
@@ -20,6 +21,7 @@ public static class PlatformRegistration
             PlatformDbContext.Configure(options, provider.GetRequiredService<NpgsqlDataSource>()));
         services.TryAddScoped<PostgresUnitOfWork>();
         services.TryAddScoped<PostgresIdempotencyStore>();
+        services.TryAddScoped<IIdempotentExecution, IdempotentCommand>();
         services.TryAddScoped<PostgresOutbox>();
         services.TryAddScoped<PostgresInbox>();
         services.TryAddSingleton<PostgresOutboxStore>();

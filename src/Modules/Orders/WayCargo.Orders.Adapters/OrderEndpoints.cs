@@ -34,6 +34,10 @@ public static class OrderEndpoints
         MapTransition(group, "in-transit", OrderState.InTransit);
         MapTransition(group, "delivered", OrderState.Delivered).Accepts<OrderStopRequest>("application/json");
         MapTransition(group, "close", OrderState.Closed);
+        endpoints.MapGet("/api/v1/admin/orders", ListForAdministration).WithTags("Administration")
+            .RequireAuthorization(policy => policy.RequireRole(nameof(BusinessRole.Administrator)))
+            .WithName("AdminOrders").Produces<OrderPage<OrderView>>()
+            .ProducesProblem(400).ProducesProblem(401).ProducesProblem(403);
         return endpoints;
     }
 
@@ -79,12 +83,19 @@ public static class OrderEndpoints
         });
 
     private static Task<IResult> List(HttpContext http, OrderAccess orders, CancellationToken ct) =>
+        ListCore(http, orders.ListAsync, ct);
+
+    private static Task<IResult> ListForAdministration(HttpContext http, OrderAccess orders, CancellationToken ct) =>
+        ListCore(http, orders.ListForAdministrationAsync, ct);
+
+    private static Task<IResult> ListCore(HttpContext http,
+        Func<Guid?, int, CancellationToken, Task<ImmutableArray<OrderView>>> read, CancellationToken ct) =>
         ApplicationEndpoints.Guard(http, async () =>
         {
             var (limit, cursor) = Page(http);
             Guid? after = cursor is null ? null : Guid.TryParseExact(cursor, "D", out var id)
                 ? id : throw new ContractFailure(ErrorCodes.BadRequest);
-            var items = await orders.ListAsync(after, limit + 1, ct);
+            var items = await read(after, limit + 1, ct);
             var next = items.Length > limit ? Encode(items[limit - 1].Order.Id.ToString("D")) : null;
             return TypedResults.Ok(new OrderPage<OrderView>([.. items.Take(limit)], next));
         });

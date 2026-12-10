@@ -185,6 +185,16 @@ public sealed class PostgresDocumentsTests(DocumentsDatabase fixture) : IClassFi
             SELECT count(*) FROM platform.outbox WHERE routing_key = 'document.reviewed.v1'
               AND body::jsonb -> 'payload' ->> 'ownerId' = $1::text
             """, driver));
+        Assert.Equal(1L, await Database.ScalarAsync<long>("""
+            SELECT count(*) FROM administration.audit a JOIN platform.outbox o USING(correlation_id)
+            WHERE a.actor_id=$1 AND a.resource_id=$2 AND a.reason=$3
+                AND a.operation='document.rejected' AND o.routing_key='document.reviewed.v1'
+            """, admin, rejected.GetProperty("id").GetGuid(), "Нечитаемый скан"));
+        Assert.Equal(1L, await Database.ScalarAsync<long>("""
+            SELECT count(*) FROM administration.audit a JOIN platform.outbox o USING(correlation_id)
+            WHERE a.actor_id=$1 AND a.resource_id=$2 AND a.operation='document.approved'
+                AND o.routing_key='document.reviewed.v1'
+            """, admin, approved.GetProperty("id").GetGuid()));
     }
 
     [PostgresFact]

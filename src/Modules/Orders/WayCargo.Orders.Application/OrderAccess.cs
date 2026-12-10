@@ -31,6 +31,14 @@ public sealed class OrderAccess(IOrderStore store, ICurrentActor current, IActor
         return [.. rows.Select(View)];
     }
 
+    public async Task<ImmutableArray<OrderView>> ListForAdministrationAsync(Guid? after, int limit, CancellationToken ct)
+    {
+        var actor = await CurrentAsync(ReadMode.Snapshot, ct);
+        if (!actor.Roles.Contains(BusinessRole.Administrator)) throw new ContractFailure(ErrorCodes.Forbidden);
+        var rows = await store.ListOrdersAsync(actor.Id, false, false, true, after, limit, ct);
+        return [.. rows.Select(View)];
+    }
+
     public async Task<ImmutableArray<OrderHistoryEntry>> HistoryAsync(Guid id, long after, int limit, bool administrator, CancellationToken ct)
     {
         await RequireVisibleAsync(id, administrator, ct);

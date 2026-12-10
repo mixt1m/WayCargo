@@ -193,7 +193,7 @@ public sealed class PostgresOrderLifecycleTests(OrdersDatabase fixture) : IClass
         await Refused(async () => await Dispute(scenario, (await Read(scenario, order))!, true), ErrorCodes.StateConflict);
     }
 
-    private static async Task<(OrderAccessSnapshot Order, Guid Pickup, Guid Delivery)> Prepare(Scenario scenario)
+    internal static async Task<(OrderAccessSnapshot Order, Guid Pickup, Guid Delivery)> Prepare(Scenario scenario)
     {
         var application = (await scenario.Submit(scenario.First)).Application!;
         var order = (await scenario.Approve(application.Id)).Order!;
@@ -207,7 +207,7 @@ public sealed class PostgresOrderLifecycleTests(OrdersDatabase fixture) : IClass
         return (order, pickup, delivery);
     }
 
-    private static Task<OrderAccessSnapshot> Move(Scenario scenario, OrderAccessSnapshot order, Guid actor,
+    internal static Task<OrderAccessSnapshot> Move(Scenario scenario, OrderAccessSnapshot order, Guid actor,
         OrderState target, Guid? stop = null, Guid? evidence = null, string? reason = null, string? key = null) =>
         scenario.As(actor, sp => sp.GetRequiredService<OrderLifecycle>().MoveAsync(new(order.Id, target, stop, evidence, reason),
             version => version == order.Version ? null : new(ErrorCodes.PreconditionFailed),
@@ -220,7 +220,7 @@ public sealed class PostgresOrderLifecycleTests(OrdersDatabase fixture) : IClass
         scenario.As(order.ShipperId, sp => sp.GetRequiredService<ITrackingAccessPolicy>()
             .GetVisibleWindowAsync(order.Id, order.ShipperId, default));
 
-    private static Task<int> Sweep(Scenario scenario) =>
+    internal static Task<int> Sweep(Scenario scenario) =>
         scenario.As(scenario.Shipper, sp => sp.GetRequiredService<OrderLifecycle>().SweepAsync(default));
 
     private static Task Dispute(Scenario scenario, OrderAccessSnapshot order, bool open, Func<Task>? after = null) =>

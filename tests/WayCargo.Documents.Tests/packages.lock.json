@@ -230,6 +230,35 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "waycargo.administration.adapters": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.AspNetCore.OpenApi": "[10.0.12, )",
+          "WayCargo.Administration.Application": "[1.0.0, )",
+          "WayCargo.Administration.Contracts": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
+          "WayCargo.Documents.Contracts": "[1.0.0, )",
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Contracts": "[1.0.0, )"
+        }
+      },
+      "waycargo.administration.application": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Administration.Contracts": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Application": "[1.0.0, )",
+          "WayCargo.Documents.Contracts": "[1.0.0, )",
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Contracts": "[1.0.0, )"
+        }
+      },
+      "waycargo.administration.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
+        }
+      },
       "waycargo.buildingblocks.application": {
         "type": "Project",
         "dependencies": {
@@ -272,6 +301,7 @@
       "waycargo.documents.application": {
         "type": "Project",
         "dependencies": {
+          "WayCargo.Administration.Contracts": "[1.0.0, )",
           "WayCargo.Documents.Domain": "[1.0.0, )",
           "WayCargo.Fleet.Contracts": "[1.0.0, )",
           "WayCargo.Identity.Contracts": "[1.0.0, )",

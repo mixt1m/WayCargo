@@ -46,10 +46,21 @@
     <Project Path="src/Modules/Trips/WayCargo.Trips.Contracts/WayCargo.Trips.Contracts.csproj" />
     <Project Path="src/Modules/Trips/WayCargo.Trips.Domain/WayCargo.Trips.Domain.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Administration/">
+    <Project Path="src/Modules/Administration/WayCargo.Administration.Adapters/WayCargo.Administration.Adapters.csproj" />
+    <Project Path="src/Modules/Administration/WayCargo.Administration.Application/WayCargo.Administration.Application.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Notifications/">
+    <Project Path="src/Modules/Notifications/WayCargo.Notifications.Adapters/WayCargo.Notifications.Adapters.csproj" />
+  </Folder>
   <Folder Name="/src/Modules/Orders/">
     <Project Path="src/Modules/Orders/WayCargo.Orders.Adapters/WayCargo.Orders.Adapters.csproj" />
     <Project Path="src/Modules/Orders/WayCargo.Orders.Application/WayCargo.Orders.Application.csproj" />
     <Project Path="src/Modules/Orders/WayCargo.Orders.Domain/WayCargo.Orders.Domain.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Reviews/">
+    <Project Path="src/Modules/Reviews/WayCargo.Reviews.Adapters/WayCargo.Reviews.Adapters.csproj" />
+    <Project Path="src/Modules/Reviews/WayCargo.Reviews.Application/WayCargo.Reviews.Application.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/WayCargo.Cargo.Tests/WayCargo.Cargo.Tests.csproj" />

@@ -12,5 +12,10 @@
     <ProjectReference Include="../../src/Modules/Orders/WayCargo.Orders.Domain/WayCargo.Orders.Domain.csproj" />
     <ProjectReference Include="../../src/Modules/Orders/WayCargo.Orders.Adapters/WayCargo.Orders.Adapters.csproj" />
     <ProjectReference Include="../WayCargo.TestKit/WayCargo.TestKit.csproj" />
+    <ProjectReference Include="../../src/Modules/Administration/WayCargo.Administration.Adapters/WayCargo.Administration.Adapters.csproj" />
+    <ProjectReference Include="../../src/Modules/Notifications/WayCargo.Notifications.Adapters/WayCargo.Notifications.Adapters.csproj" />
+    <ProjectReference Include="../../src/Modules/Reviews/WayCargo.Reviews.Adapters/WayCargo.Reviews.Adapters.csproj" />
+    <ProjectReference Include="../../src/Modules/Documents/WayCargo.Documents.Adapters/WayCargo.Documents.Adapters.csproj" />
+    <ProjectReference Include="../../src/Modules/Identity/WayCargo.Identity.Adapters/WayCargo.Identity.Adapters.csproj" />
   </ItemGroup>
 </Project>

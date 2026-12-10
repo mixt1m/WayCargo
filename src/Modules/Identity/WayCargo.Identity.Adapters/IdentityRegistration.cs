@@ -96,7 +96,9 @@ public static class IdentityRegistration
                     context.HandleResponse();
                     await HttpProblems.FromError(context.HttpContext, new(ErrorCodes.Unauthorized))
                         .ExecuteAsync(context.HttpContext);
-                }
+                },
+                OnForbidden = context => HttpProblems.FromError(context.HttpContext, new(ErrorCodes.Forbidden))
+                    .ExecuteAsync(context.HttpContext)
             };
         });
         services.AddAuthorization();

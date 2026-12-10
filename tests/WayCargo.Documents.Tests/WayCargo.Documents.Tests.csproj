@@ -10,5 +10,6 @@
     <Using Include="Xunit" />
     <ProjectReference Include="../WayCargo.TestKit/WayCargo.TestKit.csproj" />
     <ProjectReference Include="../../src/Modules/Documents/WayCargo.Documents.Adapters/WayCargo.Documents.Adapters.csproj" />
+    <ProjectReference Include="../../src/Modules/Administration/WayCargo.Administration.Adapters/WayCargo.Administration.Adapters.csproj" />
   </ItemGroup>
 </Project>
