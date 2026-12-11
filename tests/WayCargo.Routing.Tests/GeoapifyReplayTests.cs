@@ -198,6 +198,33 @@ public sealed class GeoapifyReplayTests
         Assert.Equal(2, state.Reserved);
     }
 
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(1000, false)]
+    public async Task Redis_rate_limit_can_still_require_waiting_after_the_first_delay(int remainingMilliseconds,
+        bool admitsRequest)
+    {
+        using var replay = new Replay((_, _) => Task.FromResult(Fixture("geocode")));
+        var state = new MemoryState(TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(remainingMilliseconds));
+        var options = OptionsForTest();
+        options.MaxRetryDelay = TimeSpan.FromMilliseconds(500);
+        var provider = Provider(replay, options, state);
+
+        if (admitsRequest)
+        {
+            Assert.Single(await provider.SearchAsync("test", 1, default));
+            Assert.Equal(1, state.Reserved);
+            Assert.Equal(1, replay.Calls);
+        }
+        else
+        {
+            var failure = await Assert.ThrowsAsync<ContractFailure>(() => provider.SearchAsync("test", 1, default));
+            Assert.Equal(ErrorCodes.QuotaExceeded, failure.Code);
+            Assert.Equal(0, state.Reserved);
+            Assert.Equal(0, replay.Calls);
+        }
+    }
+
     [Fact]
     public async Task Timeout_and_caller_cancellation_are_distinct()
     {
@@ -273,7 +300,7 @@ public sealed class GeoapifyReplayTests
         CacheTtl = cache ? TimeSpan.FromMinutes(1) : TimeSpan.Zero
     };
 
-    private static GeoapifyProvider Provider(Replay replay, GeoapifyOptions? options = null, MemoryState? state = null)
+    private static GeoapifyProvider Provider(Replay replay, GeoapifyOptions? options = null, IGeoapifyState? state = null)
     {
         var settings = Options.Create(options ?? OptionsForTest());
         return new(new(replay, settings, state ?? new MemoryState(), TimeProvider.System), settings);
@@ -297,9 +324,10 @@ public sealed class GeoapifyReplayTests
         }
     }
 
-    private sealed class MemoryState : IGeoapifyState
+    private sealed class MemoryState(params TimeSpan[] delays) : IGeoapifyState
     {
         private readonly Dictionary<string, byte[]> cache = [];
+        private readonly Queue<TimeSpan> waits = new(delays);
         internal int Reserved { get; private set; }
 
         public Task<byte[]?> ReadAsync(string key, CancellationToken ct) => Task.FromResult(cache.GetValueOrDefault(key));
@@ -312,6 +340,8 @@ public sealed class GeoapifyReplayTests
 
         public Task<TimeSpan> ReserveAsync(int credits, CancellationToken ct)
         {
+            if (waits.TryDequeue(out var wait))
+                return Task.FromResult(wait);
             Reserved += credits;
             return Task.FromResult(TimeSpan.Zero);
         }

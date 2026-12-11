@@ -910,7 +910,12 @@ public sealed class ApiCompositionTests
             using var response = await client.SendAsync(request, ct);
             var job = await ReadAsync(response, HttpStatusCode.OK);
             var state = job.GetProperty("state").GetString();
-            Assert.DoesNotContain(state, new[] { "Failed", "Partial", "Cancelled" });
+            if (state is not ("Queued" or "Running" or "Completed"))
+            {
+                Assert.Fail($"Matching job {jobId} ({attempt}) has state {state}, reason {job.GetProperty("reason")}, " +
+                    $"version {job.GetProperty("version")}, processed {job.GetProperty("processed")}, " +
+                    $"rejected {job.GetProperty("rejected")}.");
+            }
             return state == "Completed";
         });
         using var results = await SendAsync(client, HttpMethod.Get, Root + $"/matching-jobs/{jobId}/recommendations", driver.AccessToken);

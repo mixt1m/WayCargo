@@ -69,19 +69,17 @@ internal sealed class GeoapifyTransport(
             try
             {
                 TimeSpan wait = await state.ReserveAsync(credits, ct);
-                if (wait > TimeSpan.Zero)
+                long waitStarted = clock.GetTimestamp();
+                while (wait > TimeSpan.Zero)
                 {
-                    if (wait > options.MaxRetryDelay)
+                    // Redis can still report a short wait after the timer wakes or another caller takes the slot.
+                    if (wait > options.MaxRetryDelay - clock.GetElapsedTime(waitStarted))
                     {
                         throw new ContractFailure(ErrorCodes.QuotaExceeded);
                     }
 
                     await Task.Delay(wait, clock, ct);
                     wait = await state.ReserveAsync(credits, ct);
-                    if (wait > TimeSpan.Zero)
-                    {
-                        throw new ContractFailure(ErrorCodes.QuotaExceeded);
-                    }
                 }
 
                 using var client = clients.CreateClient(ClientName);
