@@ -33,7 +33,9 @@ jobs:
           dotnet-version: "10.0.405"
       - uses: actions/setup-node@v6
         with:
-          node-version: "22"
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - name: Locked restore and transitive NuGet Audit
         run: dotnet restore WayCargo.slnx --locked-mode --force-evaluate -p:NuGetAudit=true -p:NuGetAuditMode=all
       - name: Release build
@@ -68,7 +70,8 @@ jobs:
       - name: Generate TypeScript types from the running API
         run: |
           curl --fail --silent http://127.0.0.1:55485/openapi/v1.json -o "$RUNNER_TEMP/waycargo-v1.json"
-          npx --yes openapi-typescript@7.13.0 "$RUNNER_TEMP/waycargo-v1.json" -o "$RUNNER_TEMP/waycargo-v1.d.ts"
+          npm --prefix frontend ci
+          npm --prefix frontend run generate:api -- "$RUNNER_TEMP/waycargo-v1.json" --check
       - name: Check state after a service restart
         shell: bash
         run: |
@@ -155,6 +158,37 @@ jobs:
       - name: Stop disposable stack
         if: always()
         run: docker compose down
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+      - name: Build and verify frontend container
+        run: |
+          docker build --tag waycargo-frontend:ci .
+          container=$(docker run --detach --rm --publish 127.0.0.1::3000 waycargo-frontend:ci)
+          trap 'docker stop "$container" >/dev/null' EXIT
+          address=$(docker port "$container" 3000/tcp)
+          curl --retry 15 --retry-all-errors --retry-delay 1 --fail --silent "http://$address/health/live"
+          curl --fail --silent "http://$address/"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "http://$address/prototype")" = 404
 
   web-components:
     runs-on: ubuntu-latest

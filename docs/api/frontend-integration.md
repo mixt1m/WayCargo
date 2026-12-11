@@ -2,6 +2,8 @@
 
 ## Спецификация и TypeScript
 
+Приложение F00 использует зафиксированный генератор из `frontend/`. Выполните `npm ci`, затем `npm run generate:api -- https://localhost:7010/openapi/v1.json`. Для локального файла передайте его путь вместо URL. CI сверяет результат генерации с сохранёнными декларациями. [Запуск и архитектура frontend](../frontend/architecture.md)
+
 Запустите Migrator и API из SDK по HTTPS-профилю Development. Используйте доверенный локальный сертификат. Получите OpenAPI 3.1 и типы следующим образом.
 
 ```powershell

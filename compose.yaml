@@ -159,7 +159,11 @@ services:
   frontend:
     <<: *service
     profiles: [frontend]
-    image: "${WAYCARGO_FRONTEND_IMAGE:-waycargo-frontend:ab01}"
+    image: "${WAYCARGO_FRONTEND_IMAGE:-waycargo-frontend:f00}"
+    build:
+      context: ./frontend
+    environment:
+      GEOAPIFY_TILES_KEY: "${GEOAPIFY_TILES_KEY:-}"
     depends_on:
       api: {condition: service_healthy}
     ports: ["127.0.0.1:${WAYCARGO_FRONTEND_PORT:-3000}:3000"]

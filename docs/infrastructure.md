@@ -18,7 +18,7 @@ docker compose @compose ps --all
 
 По умолчанию с хоста доступны API на `127.0.0.1:8080`, S3 на `127.0.0.1:9000` и Grafana на `127.0.0.1:3001`. В Grafana используется пользователь `admin` с паролем из файла окружения при первой инициализации тома. Prometheus собирает метрики API и Worker через внутреннюю сеть. PostgreSQL, MongoDB, Redis, RabbitMQ и Worker доступны внутри Compose.
 
-Для закрытой демонстрации используйте отдельный `.env.demo`, имя проекта `waycargo-demo`, другие порты при одновременном запуске и отдельные секреты. Стек рассчитан на доступ с локального хоста. Для доступа участников по сети требуется внешний TLS-прокси с ограничением доступа к API, S3 и Grafana. Укажите браузерный HTTPS-адрес S3 в `S3_PUBLIC_URL`. Для Geoapify серверный ключ и квоты задаются в окружении API и Worker. Отдельный ключ тайлов с ограничением по origin нужно передавать браузеру через runtime-конфигурацию в AB01.
+Для закрытой демонстрации используйте отдельный `.env.demo`, имя проекта `waycargo-demo`, другие порты при одновременном запуске и отдельные секреты. Стек рассчитан на доступ с локального хоста. Для доступа участников по сети требуется внешний TLS-прокси с ограничением доступа к API, S3 и Grafana. Укажите браузерный HTTPS-адрес S3 в `S3_PUBLIC_URL`. Для Geoapify серверный ключ и квоты задаются в окружении API и Worker. Отдельный ключ тайлов с ограничением по origin передаётся браузеру через runtime-конфигурацию frontend.
 
 ```powershell
 docker compose @compose stop       # Остановить контейнеры, сохранив их
@@ -37,9 +37,11 @@ docker compose @compose down       # Удалить контейнеры про�
 | API, Worker, Migrator | Сборка `sdk:10.0.405`, запуск `aspnet:10.0.16` |
 | Prometheus | `prom/prometheus:v3.5.0`, ограничение хранения 7 дней и 512 МБ |
 | Grafana | `grafana/grafana:12.3.0`, источник данных Prometheus |
-| Frontend | Профиль `frontend` принимает `WAYCARGO_FRONTEND_IMAGE` после появления приложения |
+| Frontend | Профиль `frontend` собирает Next.js standalone из `frontend/Dockerfile` |
 
-В каталоге `frontend/` пока есть только `.gitkeep`. Для AB01 нужен образ веб-приложения с HTTP на порту 3000 и собственным healthcheck. CI собирает имеющиеся React-компоненты Tracking через Vite и проверяет восстановление соединения и отзыв доступа через Playwright.
+После настройки `.env.local` запустите `docker compose @compose --profile frontend up -d --build --wait --wait-timeout 180`. Frontend доступен на `127.0.0.1:3000` по умолчанию, готовность проверяется через `/health/live`. Публичный ключ тайлов задаётся через `GEOAPIFY_TILES_KEY`. Для F01 понадобится общий HTTPS-origin для веб-приложения, REST и SignalR. [Архитектура frontend](frontend/architecture.md)
+
+CI проверяет Next.js, desktop-прототип и production-контейнер. Отдельная проверка собирает React-компоненты Tracking через Vite и проверяет восстановление соединения и отзыв доступа через Playwright.
 
 `/health/live` проверяет ответ процесса. `/health/ready` обоих хостов проверяет PostgreSQL и миграции Platform. Для готовности Worker также нужны RabbitMQ, объявленная топология и MongoDB. При потере RabbitMQ API работает в деградированном режиме с авторитетной проверкой доступа Tracking и накоплением Outbox. При потере Redis оба хоста сохраняют готовность в деградированном режиме. Вызовы Geoapify обходятся без кеша, если доступен общий счётчик бюджета в Redis. Если бюджет проверить нельзя, вызов завершится `ProviderUnavailable`. Serilog пишет JSON в stdout, API возвращает `X-Correlation-ID`, а Prometheus получает метрики среды выполнения, HTTP и `WayCargo.Projections` через `/metrics`.
 
