@@ -11,36 +11,102 @@
           "Microsoft.OpenApi": "[2.12.0, 3.0.0)"
         }
       },
+      "AWSSDK.Core": {
+        "type": "Transitive",
+        "resolved": "4.1.2",
+        "contentHash": "AGRWhHs2x2m8f7DdghQ28whJ8zPFljwpFFJgNkKzuN3g2aXy3CuFZay/ewGuTSYkEL1lk+U5XgOIvMqaOW++Ag==",
+        "dependencies": {
+          "AWSSDK.Extensions.Numerics": "[4.1.0, 5.0.0)",
+          "System.IO.Hashing": "11.0.0"
+        }
+      },
+      "AWSSDK.Extensions.Numerics": {
+        "type": "Transitive",
+        "resolved": "4.1.0",
+        "contentHash": "hhoiXT1aUyVgIiQbQoqG3L1EEneqXDh2GKyH5izUlO6Rzi9GAAi8S6mlLiVwow23+EGg77zHjdmUi+ia3RSUTg=="
+      },
       "DnsClient": {
         "type": "Transitive",
         "resolved": "1.6.1",
         "contentHash": "4H/f2uYJOZ+YObZjpY9ABrKZI+JNw3uizp6oMzTXwDw6F+2qIPhpRl/1t68O/6e98+vqNiYGu+lswmwdYUy3gg=="
       },
+      "FluentValidation": {
+        "type": "Transitive",
+        "resolved": "12.1.1",
+        "contentHash": "EPpkIe1yh1a0OXyC100oOA8WMbZvqUu5plwhvYcb7oSELfyUZzfxV48BLhvs3kKo4NwG7MGLNgy1RJiYtT8Dpw=="
+      },
       "Microsoft.EntityFrameworkCore": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "cp0ocqFrk6SXPy5xAI4gf2RlTk7jO4LcybDGWKp5F5zjPKyn2fEulElXIrCWreQFe8/4u01xoVhscrabhOOnhw==",
+        "resolved": "10.0.16",
+        "contentHash": "qwoVrgJ22rLp++53XnK5LFG8xlPjIGggfjOITfwnOlzKdq5toumDSDMQED89e7m7q5N3esanEqkUaanW5EaYTw==",
         "dependencies": {
-          "Microsoft.EntityFrameworkCore.Abstractions": "10.0.15",
-          "Microsoft.EntityFrameworkCore.Analyzers": "10.0.15"
+          "Microsoft.EntityFrameworkCore.Abstractions": "10.0.16",
+          "Microsoft.EntityFrameworkCore.Analyzers": "10.0.16"
         }
       },
       "Microsoft.EntityFrameworkCore.Abstractions": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "aLHlTnngp1CcWF5gWbqNwcfROjINCaQVKoySCFpl8O/EQaCdvtW+miv9KoSpKDtWIN+W7lZ8yr4KnbK3hp9oYQ=="
+        "resolved": "10.0.16",
+        "contentHash": "T2kfP0qUwgENbmSFgWUhzFeUw8UPXd+RVFju3lQCcGtYhTWZ3XSUy/jypA/FSVagvb1zqZzVPtLMmSJRGQIFlA=="
       },
       "Microsoft.EntityFrameworkCore.Analyzers": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "13C007jEmO1JVsoJ+Vvn0AzOaR5bpGsDsaOB9nQt6denQR8hmv1eWmQ0qGarvz+1Zu5b511uF74A90BQigdYHA=="
+        "resolved": "10.0.16",
+        "contentHash": "dsNCStcFi8YYnW3XYCdhNaMtba5AGmSbTFM0VYxz6rzWGVffxkGn7o2QdMBIGdhv3foexwbWhXRkgkXP5btdVg=="
       },
       "Microsoft.EntityFrameworkCore.Relational": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "8rEj7IN4+cW1fXkENqCsHeqDrty3izIvWIw6YlXA3sYLPpie1S1MMAWrF3/QjPSI9AWL3sXT6tQqBeNeX6QWEw==",
+        "resolved": "10.0.16",
+        "contentHash": "tIg2/qG9bgBhksejMon7Qm79H6p+pQZms28Z9u7qKaSFLExEzgLiPyYtjb0rn2ENkUHshtuNDYnCfBvSa/EwJA==",
         "dependencies": {
-          "Microsoft.EntityFrameworkCore": "10.0.15"
+          "Microsoft.EntityFrameworkCore": "10.0.16"
+        }
+      },
+      "Microsoft.IdentityModel.Abstractions": {
+        "type": "Transitive",
+        "resolved": "8.19.2",
+        "contentHash": "HJbo/lnSfNHUfphPRT910poQc4T2/9+8svFLvzuaYHGAOJ2Tu+oEDqpX0BVP3BJ4OuUM1kylEKyaiX2fCAK3Cw=="
+      },
+      "Microsoft.IdentityModel.JsonWebTokens": {
+        "type": "Transitive",
+        "resolved": "8.19.2",
+        "contentHash": "ui3fuBT4fs8kdKfBthI4NzLYIBIneEVS8UrL1JVBzAn80UiKmngBBi0BEByE7n/9c+EElcfFlCMFFTqpkBSLNA==",
+        "dependencies": {
+          "Microsoft.IdentityModel.Tokens": "8.19.2"
+        }
+      },
+      "Microsoft.IdentityModel.Logging": {
+        "type": "Transitive",
+        "resolved": "8.19.2",
+        "contentHash": "r5YLDIxGOnkVJHrqXv/iD1FM1CgGrQOdriXuvuWvTPmKbnGANhEysq9XKmN6IHjf2a+9bAGEpnoRBsAQlvJU5w==",
+        "dependencies": {
+          "Microsoft.IdentityModel.Abstractions": "8.19.2"
+        }
+      },
+      "Microsoft.IdentityModel.Protocols": {
+        "type": "Transitive",
+        "resolved": "8.19.2",
+        "contentHash": "sGxSsSrZXNmca6D+jHH2rVRyo2nNRd/g4H9CFbPmLLq0xgoH1U0orLWE5minfijw7+zq49tBs7txenbfAErRoQ==",
+        "dependencies": {
+          "Microsoft.IdentityModel.Tokens": "8.19.2"
+        }
+      },
+      "Microsoft.IdentityModel.Protocols.OpenIdConnect": {
+        "type": "Transitive",
+        "resolved": "8.19.2",
+        "contentHash": "1XOcyY36cVymzE3qKdzKaUEZ4Pzt7ZpSa14JZoPPK1NLFUkQDs85TCqpV6XDo0YjFXj6nVK00AfOHppjghjhtw==",
+        "dependencies": {
+          "Microsoft.IdentityModel.Protocols": "8.19.2",
+          "System.IdentityModel.Tokens.Jwt": "8.19.2"
+        }
+      },
+      "Microsoft.IdentityModel.Tokens": {
+        "type": "Transitive",
+        "resolved": "8.19.2",
+        "contentHash": "GtPC1S02uH1gOO4fQ+zRysIicKmEXaYFP8PIkdJYXqMyruYhopre4ozVHp0XiDSA0+GJvOZH9prxCPvgBMg4Ww==",
+        "dependencies": {
+          "Microsoft.Bcl.Cryptography": "10.0.2",
+          "Microsoft.IdentityModel.Logging": "8.19.2"
         }
       },
       "Microsoft.OpenApi": {
@@ -53,10 +119,20 @@
         "resolved": "3.14.1",
         "contentHash": "ljmATiszGAAQC1nYudvdCTBJF96x2nOy1c4CBDw7vfUggDTL9NOdO93b2C8t7IAycerWNveDLwsfeELYRDxhjw=="
       },
+      "NetTopologySuite": {
+        "type": "Transitive",
+        "resolved": "2.6.0",
+        "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
+      },
       "Npgsql": {
         "type": "Transitive",
         "resolved": "10.0.4",
         "contentHash": "m2VCpcU9MKD8lLxTn+YaNIRWd+Gz3y/9wIaM+2ifDF24xZ2Kvvjx4CDB2BIgobr1Gj6a/gsdmfz1sQ+kmd7liw=="
+      },
+      "Pipelines.Sockets.Unofficial": {
+        "type": "Transitive",
+        "resolved": "2.2.8",
+        "contentHash": "zG2FApP5zxSx6OcdJQLbZDk2AVlN2BNQD6MorwIfV6gVj0RRxWPEp2LXAxqDGZqeNV1Zp0BNPcNaey/GXmTdvQ=="
       },
       "prometheus-net": {
         "type": "Transitive",
@@ -86,10 +162,55 @@
         "resolved": "1.3.1",
         "contentHash": "DOdDQiO8YZ5rBtVLY+6CmR1yp9WYoJRgEEktPBrR0tEj9QO2djA/zv0O3DX0OZpEAfosbY8pytQ9tQUogwQsEA=="
       },
+      "StackExchange.Redis": {
+        "type": "Transitive",
+        "resolved": "2.9.32",
+        "contentHash": "j5Rjbf7gWz5izrn0UWQy9RlQY4cQDPkwJfVqATnVsOa/+zzJrps12LOgacMsDl/Vit2f01cDiDkG/Rst8v2iGw==",
+        "dependencies": {
+          "Pipelines.Sockets.Unofficial": "2.2.8"
+        }
+      },
+      "System.IdentityModel.Tokens.Jwt": {
+        "type": "Transitive",
+        "resolved": "8.19.2",
+        "contentHash": "gqhDC/icByKEutygpr+OFgAmjwTVowyzFjWB8K0q1ww8uFj5a1BQNL+QvijUl9uhq4p8OdDwcAIrjVC+eC9FVA==",
+        "dependencies": {
+          "Microsoft.IdentityModel.JsonWebTokens": "8.19.2",
+          "Microsoft.IdentityModel.Tokens": "8.19.2"
+        }
+      },
+      "System.IO.Hashing": {
+        "type": "Transitive",
+        "resolved": "11.0.0",
+        "contentHash": "U+Bv2qCYt6eONi+arSP0QIp4uTO6os6uceBsqiAwruZ+Wo2HrRhO/0tj38M9URJtS+4DhAtT3ka2TGNFYsnhyQ=="
+      },
       "ZstdSharp.Port": {
         "type": "Transitive",
         "resolved": "0.7.3",
         "contentHash": "U9Ix4l4cl58Kzz1rJzj5hoVTjmbx1qGMwzAcbv1j/d3NzrFaESIurQyg+ow4mivCgkE3S413y+U9k4WdnEIkRA=="
+      },
+      "waycargo.administration.adapters": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.AspNetCore.OpenApi": "[10.0.12, )",
+          "WayCargo.Administration.Application": "[1.0.0, )",
+          "WayCargo.Administration.Contracts": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
+          "WayCargo.Documents.Contracts": "[1.0.0, )",
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Contracts": "[1.0.0, )"
+        }
+      },
+      "waycargo.administration.application": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Administration.Contracts": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Application": "[1.0.0, )",
+          "WayCargo.Documents.Contracts": "[1.0.0, )",
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Contracts": "[1.0.0, )"
+        }
       },
       "waycargo.administration.contracts": {
         "type": "Project",
@@ -125,10 +246,55 @@
           "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
         }
       },
+      "waycargo.cargo.adapters": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.AspNetCore.OpenApi": "[10.0.12, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
+          "WayCargo.Cargo.Application": "[1.0.0, )"
+        }
+      },
+      "waycargo.cargo.application": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Cargo.Domain": "[1.0.0, )",
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Contracts": "[1.0.0, )"
+        }
+      },
       "waycargo.cargo.contracts": {
         "type": "Project",
         "dependencies": {
           "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
+        }
+      },
+      "waycargo.cargo.domain": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Cargo.Contracts": "[1.0.0, )"
+        }
+      },
+      "waycargo.documents.adapters": {
+        "type": "Project",
+        "dependencies": {
+          "AWSSDK.S3": "[4.1.4.1, )",
+          "Microsoft.AspNetCore.OpenApi": "[10.0.12, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
+          "WayCargo.Documents.Application": "[1.0.0, )"
+        }
+      },
+      "waycargo.documents.application": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Administration.Contracts": "[1.0.0, )",
+          "WayCargo.Documents.Domain": "[1.0.0, )",
+          "WayCargo.Fleet.Contracts": "[1.0.0, )",
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Contracts": "[1.0.0, )"
         }
       },
       "waycargo.documents.contracts": {
@@ -137,10 +303,42 @@
           "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
         }
       },
+      "waycargo.documents.domain": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Documents.Contracts": "[1.0.0, )"
+        }
+      },
+      "waycargo.fleet.adapters": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.AspNetCore.OpenApi": "[10.0.12, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "WayCargo.BuildingBlocks.Infrastructure": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
+          "WayCargo.Fleet.Application": "[1.0.0, )"
+        }
+      },
+      "waycargo.fleet.application": {
+        "type": "Project",
+        "dependencies": {
+          "FluentValidation": "[12.1.1, )",
+          "WayCargo.Documents.Contracts": "[1.0.0, )",
+          "WayCargo.Fleet.Domain": "[1.0.0, )",
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Trips.Contracts": "[1.0.0, )"
+        }
+      },
       "waycargo.fleet.contracts": {
         "type": "Project",
         "dependencies": {
           "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
+        }
+      },
+      "waycargo.fleet.domain": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Fleet.Contracts": "[1.0.0, )"
         }
       },
       "waycargo.hosting": {
@@ -157,10 +355,54 @@
           "prometheus-net.AspNetCore": "[8.2.1, )"
         }
       },
+      "waycargo.identity.adapters": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.15, )",
+          "Microsoft.AspNetCore.Identity.EntityFrameworkCore": "[10.0.16, )",
+          "Microsoft.AspNetCore.OpenApi": "[10.0.12, )",
+          "Microsoft.Bcl.Cryptography": "[10.0.16, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "WayCargo.Administration.Contracts": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
+          "WayCargo.Identity.Application": "[1.0.0, )"
+        }
+      },
+      "waycargo.identity.application": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Identity.Domain": "[1.0.0, )"
+        }
+      },
       "waycargo.identity.contracts": {
         "type": "Project",
         "dependencies": {
           "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
+        }
+      },
+      "waycargo.identity.domain": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Identity.Contracts": "[1.0.0, )"
+        }
+      },
+      "waycargo.matching.adapters": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.AspNetCore.OpenApi": "[10.0.12, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "WayCargo.BuildingBlocks.Infrastructure": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
+          "WayCargo.Matching.Application": "[1.0.0, )"
+        }
+      },
+      "waycargo.matching.application": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Documents.Contracts": "[1.0.0, )",
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Matching.Contracts": "[1.0.0, )"
         }
       },
       "waycargo.matching.contracts": {
@@ -174,10 +416,56 @@
           "WayCargo.Trips.Contracts": "[1.0.0, )"
         }
       },
+      "waycargo.notifications.adapters": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Administration.Contracts": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
+          "WayCargo.Cargo.Contracts": "[1.0.0, )",
+          "WayCargo.Documents.Contracts": "[1.0.0, )",
+          "WayCargo.Hosting": "[1.0.0, )",
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Contracts": "[1.0.0, )",
+          "WayCargo.Reviews.Contracts": "[1.0.0, )"
+        }
+      },
+      "waycargo.orders.adapters": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.AspNetCore.OpenApi": "[10.0.12, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
+          "WayCargo.Orders.Application": "[1.0.0, )"
+        }
+      },
+      "waycargo.orders.application": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Domain": "[1.0.0, )"
+        }
+      },
       "waycargo.orders.contracts": {
         "type": "Project",
         "dependencies": {
           "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
+        }
+      },
+      "waycargo.orders.domain": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Documents.Contracts": "[1.0.0, )",
+          "WayCargo.Matching.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Contracts": "[1.0.0, )"
+        }
+      },
+      "waycargo.packing.application": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.BuildingBlocks.Infrastructure": "[1.0.0, )",
+          "WayCargo.Packing.Contracts": "[1.0.0, )"
         }
       },
       "waycargo.packing.contracts": {
@@ -187,10 +475,65 @@
           "WayCargo.Fleet.Contracts": "[1.0.0, )"
         }
       },
+      "waycargo.reviews.adapters": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Administration.Contracts": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Contracts": "[1.0.0, )",
+          "WayCargo.Reviews.Application": "[1.0.0, )",
+          "WayCargo.Reviews.Contracts": "[1.0.0, )"
+        }
+      },
+      "waycargo.reviews.application": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.BuildingBlocks.Application": "[1.0.0, )",
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Contracts": "[1.0.0, )"
+        }
+      },
+      "waycargo.reviews.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
+        }
+      },
+      "waycargo.routing.adapters": {
+        "type": "Project",
+        "dependencies": {
+          "NetTopologySuite": "[2.6.0, )",
+          "Npgsql": "[10.0.4, )",
+          "StackExchange.Redis": "[2.9.32, )",
+          "WayCargo.BuildingBlocks.Infrastructure": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
+          "WayCargo.Routing.Contracts": "[1.0.0, )"
+        }
+      },
       "waycargo.routing.contracts": {
         "type": "Project",
         "dependencies": {
           "WayCargo.BuildingBlocks.Domain": "[1.0.0, )"
+        }
+      },
+      "waycargo.tracking.adapters": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.AspNetCore.OpenApi": "[10.0.12, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "WayCargo.BuildingBlocks.Infrastructure": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
+          "WayCargo.Tracking.Application": "[1.0.0, )"
+        }
+      },
+      "waycargo.tracking.application": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Identity.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Contracts": "[1.0.0, )",
+          "WayCargo.Trips.Contracts": "[1.0.0, )"
         }
       },
       "waycargo.trips.adapters": {
@@ -227,6 +570,39 @@
         "dependencies": {
           "WayCargo.Trips.Contracts": "[1.0.0, )"
         }
+      },
+      "AWSSDK.S3": {
+        "type": "CentralTransitive",
+        "requested": "[4.1.4.1, )",
+        "resolved": "4.1.4.1",
+        "contentHash": "7BE9TbQuynQL9JZmqjGQFVSBT7cIIfcD/Da9Sa89aapFlNSfgS1i65wE9MQ4FGlKHjPFxp5n9AN+tPZSHQDXvw==",
+        "dependencies": {
+          "AWSSDK.Core": "[4.1.2, 5.0.0)"
+        }
+      },
+      "Microsoft.AspNetCore.Authentication.JwtBearer": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "Y8VbPrQuABpTkMrqO/K2URdfqBBheri/YDcB+sO530arpqsy7vsd/go/YfEP8XaRkACWPQV2gPxedl7dnxp0zg==",
+        "dependencies": {
+          "Microsoft.IdentityModel.Protocols.OpenIdConnect": "8.19.2"
+        }
+      },
+      "Microsoft.AspNetCore.Identity.EntityFrameworkCore": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "859VhjdIrQRdvf/cLsPyCdGDKj9M4HjqgjXuHgXPAkmjOLqCldM6ChyOIz+HATU/+Cr1KKS66iLaY4l5tFe4NQ==",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Relational": "10.0.16"
+        }
+      },
+      "Microsoft.Bcl.Cryptography": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "RwBTKBhOWE9vu8iX9RQPoEooRSaBwGdQMK+fRRjzan21cmjstnitC5d31xmxzdtXnpxXSFVhw1GZFOIo7NTHkA=="
       },
       "MongoDB.Driver": {
         "type": "CentralTransitive",

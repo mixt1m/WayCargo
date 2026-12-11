@@ -23,6 +23,9 @@ jobs:
       WAYCARGO_API_PORT: "55485"
       WAYCARGO_S3_PORT: "55484"
       S3_PUBLIC_URL: http://127.0.0.1:55484
+      GEOAPIFY_API_KEY: synthetic-ci-startup
+      GEOAPIFY_REQUESTS_PER_SECOND: "10"
+      GEOAPIFY_DAILY_CREDIT_BUDGET: "1000"
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-dotnet@v5
@@ -41,6 +44,9 @@ jobs:
             echo "::add-mask::$value"
             printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
           done
+          jwt_signing_key=$(openssl rand -base64 32)
+          echo "::add-mask::$jwt_signing_key"
+          printf 'JWT_SIGNING_KEY=%s\n' "$jwt_signing_key" >> "$GITHUB_ENV"
       - name: Validate Compose and build host images
         run: |
           docker compose --profile frontend config --quiet
@@ -102,6 +108,12 @@ jobs:
           export WAYCARGO_A03_MONGO_CONTAINER="$(docker compose ps -q mongo)"
           export WAYCARGO_A03_RABBIT_CONTAINER="$(docker compose ps -q rabbitmq)"
           export WAYCARGO_TEST_S3="http://$S3_ACCESS_KEY:$S3_SECRET_KEY@127.0.0.1:55484"
+          export WAYCARGO_API_TEST_POSTGRES="$WAYCARGO_TEST_POSTGRES"
+          export WAYCARGO_API_TEST_REDIS="$WAYCARGO_ROUTING_REDIS"
+          export WAYCARGO_API_TEST_MONGO="$WAYCARGO_TEST_MONGO"
+          export WAYCARGO_API_TEST_S3="$S3_PUBLIC_URL"
+          export WAYCARGO_API_TEST_S3_ACCESS_KEY="$S3_ACCESS_KEY"
+          export WAYCARGO_API_TEST_S3_SECRET_KEY="$S3_SECRET_KEY"
           recovery_test=BrokerRedeliversAfterMongoWriteAndRecoversFromStorageAndBrokerOutages
           dotnet test WayCargo.slnx -c Release --no-build --no-restore -m:1 \
             --filter "FullyQualifiedName!~TrackingLoadTests&FullyQualifiedName!~$recovery_test" \

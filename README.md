@@ -13,10 +13,10 @@ WayCargo подбирает попутный груз для конкретно�
 ```powershell
 dotnet restore WayCargo.slnx --locked-mode
 dotnet build WayCargo.slnx -c Release --no-restore
-dotnet run --project src/Host/WayCargo.Api --launch-profile http
+dotnet run --project src/Host/WayCargo.Api --launch-profile https
 ```
 
-В профиле Development спецификация оболочки доступна на `http://localhost:5258/openapi/v1.json`. Для готовности API требуется строка подключения `ConnectionStrings__Postgres` и база после запуска Migrator.
+В профиле Development спецификация API доступна на `https://localhost:7010/openapi/v1.json`. Перед стартом выполните Migrator и задайте [конфигурацию API](docs/infrastructure.md#конфигурация-api).
 
 ## Документация и ближайшая работа
 

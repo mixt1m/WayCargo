@@ -9,5 +9,9 @@
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Host/WayCargo.Hosting/WayCargo.Hosting.csproj" />
+    <ProjectReference Include="../../src/Host/WayCargo.Api/WayCargo.Api.csproj" />
+    <ProjectReference Include="../WayCargo.TestKit/WayCargo.TestKit.csproj" />
+    <None Include="../Fixtures/Geoapify/Synthetic/geocode.json" Link="Replay/geocode.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../Fixtures/Geoapify/Synthetic/routing-2-stops.json" Link="Replay/routing-2-stops.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

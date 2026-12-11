@@ -17,8 +17,11 @@ public static class PlatformRegistration
     public static IServiceCollection AddPlatformPersistence(this IServiceCollection services)
     {
         services.TryAddSingleton(TimeProvider.System);
-        services.AddDbContextFactory<PlatformDbContext>((provider, options) =>
-            PlatformDbContext.Configure(options, provider.GetRequiredService<NpgsqlDataSource>()));
+        if (!services.Any(descriptor => descriptor.ServiceType == typeof(IDbContextFactory<PlatformDbContext>)))
+        {
+            services.AddDbContextFactory<PlatformDbContext>((provider, options) =>
+                PlatformDbContext.Configure(options, provider.GetRequiredService<NpgsqlDataSource>()));
+        }
         services.TryAddScoped<PostgresUnitOfWork>();
         services.TryAddScoped<PostgresIdempotencyStore>();
         services.TryAddScoped<IIdempotentExecution, IdempotentCommand>();

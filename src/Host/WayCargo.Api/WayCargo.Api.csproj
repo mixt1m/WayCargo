@@ -10,6 +10,19 @@
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <ProjectReference Include="../WayCargo.Hosting/WayCargo.Hosting.csproj" />
     <ProjectReference Include="../../BuildingBlocks/WayCargo.BuildingBlocks.Infrastructure/WayCargo.BuildingBlocks.Infrastructure.csproj" />
+    <ProjectReference Include="../../BuildingBlocks/WayCargo.BuildingBlocks.Persistence/WayCargo.BuildingBlocks.Persistence.csproj" />
+    <ProjectReference Include="../../Modules/Administration/WayCargo.Administration.Adapters/WayCargo.Administration.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Cargo/WayCargo.Cargo.Adapters/WayCargo.Cargo.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Documents/WayCargo.Documents.Adapters/WayCargo.Documents.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Fleet/WayCargo.Fleet.Adapters/WayCargo.Fleet.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Identity/WayCargo.Identity.Adapters/WayCargo.Identity.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Matching/WayCargo.Matching.Adapters/WayCargo.Matching.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Notifications/WayCargo.Notifications.Adapters/WayCargo.Notifications.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Orders/WayCargo.Orders.Adapters/WayCargo.Orders.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Packing/WayCargo.Packing.Application/WayCargo.Packing.Application.csproj" />
+    <ProjectReference Include="../../Modules/Reviews/WayCargo.Reviews.Adapters/WayCargo.Reviews.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Routing/WayCargo.Routing.Adapters/WayCargo.Routing.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Tracking/WayCargo.Tracking.Adapters/WayCargo.Tracking.Adapters.csproj" />
     <ProjectReference Include="../../Modules/Trips/WayCargo.Trips.Adapters/WayCargo.Trips.Adapters.csproj" />
   </ItemGroup>
 
