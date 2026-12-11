@@ -31,7 +31,7 @@ internal sealed class NotificationsConsumer(RabbitMqConsumer consumer, IServiceS
     : BackgroundService
 {
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
-        consumer.RunAsync(new(NotificationDelivery.Consumer, NotificationDelivery.Bindings, 1, HandleAsync),
+        consumer.RunResilientAsync(new(NotificationDelivery.Consumer, NotificationDelivery.Bindings, 1, HandleAsync),
             stoppingToken);
 
     private async Task HandleAsync(ReceivedMessage message, CancellationToken ct)

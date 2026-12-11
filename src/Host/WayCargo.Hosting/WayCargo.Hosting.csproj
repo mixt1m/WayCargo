@@ -11,5 +11,10 @@
     <ProjectReference Include="../../Modules/Administration/WayCargo.Administration.Contracts/WayCargo.Administration.Contracts.csproj" />
     <ProjectReference Include="../../Modules/Cargo/WayCargo.Cargo.Contracts/WayCargo.Cargo.Contracts.csproj" />
     <ProjectReference Include="../../Modules/Orders/WayCargo.Orders.Contracts/WayCargo.Orders.Contracts.csproj" />
+    <ProjectReference Include="../../Modules/Fleet/WayCargo.Fleet.Adapters/WayCargo.Fleet.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Trips/WayCargo.Trips.Adapters/WayCargo.Trips.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Matching/WayCargo.Matching.Adapters/WayCargo.Matching.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Packing/WayCargo.Packing.Application/WayCargo.Packing.Application.csproj" />
+    <ProjectReference Include="../../Modules/Routing/WayCargo.Routing.Adapters/WayCargo.Routing.Adapters.csproj" />
   </ItemGroup>
 </Project>

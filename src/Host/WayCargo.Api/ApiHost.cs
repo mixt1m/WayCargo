@@ -1,11 +1,9 @@
-﻿using System.Threading.RateLimiting;
+using System.Threading.RateLimiting;
 
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.RateLimiting;
 
 using Microsoft.OpenApi;
-
-using StackExchange.Redis;
 
 using WayCargo.Administration.Infrastructure;
 using WayCargo.Administration.Presentation;
@@ -16,34 +14,26 @@ using WayCargo.Cargo.Infrastructure;
 using WayCargo.Cargo.Presentation;
 using WayCargo.Documents.Infrastructure;
 using WayCargo.Documents.Presentation;
-using WayCargo.Fleet.Application;
-using WayCargo.Fleet.Infrastructure;
 using WayCargo.Fleet.Presentation;
+using WayCargo.Hosting;
 using WayCargo.Hosting.Diagnostics;
+using WayCargo.Hosting.Messaging;
 using WayCargo.Hosting.Projections;
 using WayCargo.Identity.Contracts.V1;
 using WayCargo.Identity.Infrastructure;
 using WayCargo.Identity.Presentation;
-using WayCargo.Matching.Application;
-using WayCargo.Matching.Contracts.V1;
-using WayCargo.Matching.Infrastructure;
 using WayCargo.Matching.Presentation;
 using WayCargo.Notifications.Infrastructure;
 using WayCargo.Notifications.Presentation;
 using WayCargo.Orders.Infrastructure;
 using WayCargo.Orders.Presentation;
-using WayCargo.Packing.Application;
 using WayCargo.Reviews.Infrastructure;
 using WayCargo.Reviews.Presentation;
-using WayCargo.Routing.Infrastructure;
 using WayCargo.Routing.Presentation;
 using WayCargo.Tracking.Application;
 using WayCargo.Tracking.Infrastructure;
 using WayCargo.Tracking.Presentation;
-using WayCargo.Trips.Application;
-using WayCargo.Trips.Infrastructure;
 using WayCargo.Trips.Presentation;
-using WayCargo.BuildingBlocks.Persistence.Messaging;
 
 namespace WayCargo.Api;
 
@@ -58,35 +48,18 @@ public static class ApiHost
         });
 
         var configuration = builder.Configuration;
-        if (string.IsNullOrWhiteSpace(configuration.GetConnectionString("Postgres")))
-            throw new InvalidOperationException("ConnectionStrings:Postgres is required.");
-        var redis = ConfigurationOptions.Parse(configuration.GetConnectionString("Redis")
-            ?? throw new InvalidOperationException("ConnectionStrings:Redis is required."));
-        redis.AbortOnConnectFail = false;
-
         builder.AddWayCargoDiagnostics();
-        var services = builder.Services;
-        services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redis));
-        services.AddScoped<FleetCommandScope>();
-        services.AddScoped<IFleetCommandScope>(provider => provider.GetRequiredService<FleetCommandScope>());
-        services.AddScoped<IFleetPostgresScope>(provider => provider.GetRequiredService<FleetCommandScope>());
-        services.AddScoped<TripsCommandScope>();
-        services.AddScoped<ITripsCommandScope>(provider => provider.GetRequiredService<TripsCommandScope>());
-        services.AddScoped<ITripsPostgresScope>(provider => provider.GetRequiredService<TripsCommandScope>());
-        services.AddSingleton<IMatchingOutbox, MatchingOutbox>();
+        var services = builder.Services.AddWayCargoPlanning(configuration);
 
         services.AddIdentityModule(configuration)
-            .AddCargoModule(configuration).AddCargoProjectionSource()
-            .AddFleet()
-            .AddRouting(configuration.GetSection("Geoapify"))
-            .AddTrips()
-            .AddPacking()
-            .AddMatching(configuration.GetSection("Matching:PassBudget").Get<PassBudget>(),
-                configuration.GetSection("Matching:SearchLimits").Get<SearchLimits>())
-            .AddOrdersModule(configuration).AddOrdersProjectionSource()
+            .AddCargoModule(configuration)
+            .AddOrdersModule(configuration)
             .AddDocumentsModule(configuration)
             .AddTrackingStorage(configuration.GetSection("Tracking").Get<TrackingOptions>())
             .AddTrackingEndpoints()
+            .AddRabbitMqMessaging(configuration.GetSection("RabbitMq"))
+            .AddHostedService<TrackingAccessConsumer>()
+            .AddWayCargoDependencyChecks(worker: false)
             .AddNotificationsModule()
             .AddReviewsModule()
             .AddAdministrationModule()
@@ -206,15 +179,5 @@ public static class ApiHost
         app.MapAdministration();
 
         return app;
-    }
-}
-
-internal sealed class MatchingOutbox : IMatchingOutbox
-{
-    public Task AppendAsync(ComputeMatching command, Npgsql.NpgsqlTransaction transaction, CancellationToken ct)
-    {
-        var message = new OutboxMessage(Guid.CreateVersion7(), ComputeMatching.RoutingKey, command.JobId, null, null,
-            System.Text.Json.JsonSerializer.Serialize(command, WireJson.Options));
-        return PostgresOutbox.AppendAsync(message, transaction, ct);
     }
 }

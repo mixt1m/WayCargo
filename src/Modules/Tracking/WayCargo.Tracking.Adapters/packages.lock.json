@@ -74,6 +74,13 @@
           "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
         }
       },
+      "waycargo.buildingblocks.persistence": {
+        "type": "Project",
+        "dependencies": {
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "WayCargo.BuildingBlocks.Infrastructure": "[1.0.0, )"
+        }
+      },
       "waycargo.buildingblocks.presentation": {
         "type": "Project",
         "dependencies": {

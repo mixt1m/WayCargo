@@ -17,14 +17,14 @@ public sealed class TrackingAccess(IActorReader actors, ITripSnapshotReader trip
 {
     public async Task RequireDriverAsync(Guid tripId, Guid driverId, CancellationToken ct)
     {
-        var actor = await actors.GetAsync(driverId, ReadMode.Snapshot, ct);
+        var actor = await actors.GetAsync(driverId, ReadMode.ForUpdate, ct);
         if (actor is not { Enabled: true, EmailConfirmed: true } || actor.Id != driverId ||
             !actor.Roles.Contains(BusinessRole.Driver))
         {
             throw new ContractFailure(ErrorCodes.Forbidden);
         }
 
-        var trip = await trips.GetAsync(tripId, ReadMode.Snapshot, ct);
+        var trip = await trips.GetAsync(tripId, ReadMode.ForUpdate, ct);
         if (trip is null || trip.Id != tripId || trip.DriverId != driverId)
         {
             throw new ContractFailure(ErrorCodes.NotFound);
@@ -44,7 +44,8 @@ public sealed class TrackingAccess(IActorReader actors, ITripSnapshotReader trip
         }
 
         var order = await orders.GetAsync(orderId, ReadMode.Snapshot, ct);
-        if (order is null || order.Id != orderId || (viewerId != order.ShipperId && viewerId != order.DriverId))
+        if (order is null || order.Id != orderId || order.State is OrderState.Closed or OrderState.Cancelled ||
+            (viewerId != order.ShipperId && viewerId != order.DriverId))
         {
             return null;
         }

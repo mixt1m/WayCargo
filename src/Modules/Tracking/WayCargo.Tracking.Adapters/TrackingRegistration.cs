@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 
 using Npgsql;
 
+using WayCargo.BuildingBlocks.Persistence;
 using WayCargo.Tracking.Application;
 
 namespace WayCargo.Tracking.Infrastructure;
@@ -24,7 +25,8 @@ public static class TrackingRegistration
         services.TryAddSingleton(TimeProvider.System);
         services.AddDbContextFactory<TrackingDbContext>((provider, database) =>
             ConfigureDatabase(database, provider.GetRequiredService<NpgsqlDataSource>()));
-        services.TryAddSingleton<IGpsStore, PostgresGpsStore>();
+        services.AddPlatformPersistence();
+        services.TryAddScoped<IGpsStore, PostgresGpsStore>();
         return services;
     }
 
@@ -35,7 +37,7 @@ public static class TrackingRegistration
         options.UseNpgsql(dataSource, provider => provider.MigrationsHistoryTable("__ef_migrations", "tracking"));
 }
 
-internal sealed class TrackingCleanup(IGpsStore store, TrackingOptions options, TimeProvider clock,
+internal sealed class TrackingCleanup(IServiceScopeFactory scopes, TrackingOptions options, TimeProvider clock,
     ILogger<TrackingCleanup> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -45,6 +47,8 @@ internal sealed class TrackingCleanup(IGpsStore store, TrackingOptions options, 
             var delay = TimeSpan.FromSeconds(options.CleanupIntervalSeconds);
             try
             {
+                await using var scope = scopes.CreateAsyncScope();
+                var store = scope.ServiceProvider.GetRequiredService<IGpsStore>();
                 var count = await store.DeleteExpiredAsync(clock.GetUtcNow().AddDays(-options.RetentionDays),
                     options.CleanupBatchSize, stoppingToken);
                 if (count == options.CleanupBatchSize)

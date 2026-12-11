@@ -5,5 +5,11 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../WayCargo.Hosting/WayCargo.Hosting.csproj" />
+    <ProjectReference Include="../../Modules/Cargo/WayCargo.Cargo.Adapters/WayCargo.Cargo.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Identity/WayCargo.Identity.Adapters/WayCargo.Identity.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Orders/WayCargo.Orders.Adapters/WayCargo.Orders.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Notifications/WayCargo.Notifications.Adapters/WayCargo.Notifications.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Documents/WayCargo.Documents.Adapters/WayCargo.Documents.Adapters.csproj" />
+    <ProjectReference Include="../../Modules/Tracking/WayCargo.Tracking.Adapters/WayCargo.Tracking.Adapters.csproj" />
   </ItemGroup>
 </Project>

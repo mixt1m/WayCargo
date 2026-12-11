@@ -37,9 +37,12 @@ public sealed class RabbitMqOptions
 public sealed class RabbitMqConnection(RabbitMqOptions options) : IAsyncDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private IConnection? _connection;
+    private volatile IConnection? _connection;
+    private volatile bool _recovering;
 
     public RabbitMqOptions Options => options;
+    public bool HasConnected => _connection is not null;
+    public bool IsOpen => !_recovering && _connection is { IsOpen: true };
 
     public async Task<IConnection> GetAsync(CancellationToken ct)
     {
@@ -65,8 +68,19 @@ public sealed class RabbitMqConnection(RabbitMqOptions options) : IAsyncDisposab
                 ClientProvidedName = options.ClientName,
                 AutomaticRecoveryEnabled = true
             };
-            _connection = await factory.CreateConnectionAsync(ct);
-            return _connection;
+            var connection = await factory.CreateConnectionAsync(ct);
+            connection.ConnectionShutdownAsync += (_, _) =>
+            {
+                _recovering = true;
+                return Task.CompletedTask;
+            };
+            connection.RecoverySucceededAsync += (_, _) =>
+            {
+                _recovering = false;
+                return Task.CompletedTask;
+            };
+            _connection = connection;
+            return connection;
         }
         finally
         {
@@ -92,12 +106,12 @@ public sealed class RabbitMqConnection(RabbitMqOptions options) : IAsyncDisposab
     }
 }
 
-// Publishes with publisher confirms and mandatory routing: a nack or an unroutable
-// message throws, so the outbox keeps the message for a later attempt.
+// Publishes with confirms and mandatory routing for events with a registered consumer.
 public sealed class RabbitMqPublisher(RabbitMqConnection connection) : IMessagePublisher, IAsyncDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private IChannel? _channel;
+    public bool IsAvailable => !connection.HasConnected || connection.IsOpen;
 
     public async Task PublishAsync(OutboxMessage message, CancellationToken ct)
     {
@@ -114,7 +128,8 @@ public sealed class RabbitMqPublisher(RabbitMqConnection connection) : IMessageP
                 ContentType = "application/json",
                 DeliveryMode = DeliveryModes.Persistent
             };
-            await channel.BasicPublishAsync(connection.Options.Exchange, message.RoutingKey, mandatory: true,
+            await channel.BasicPublishAsync(connection.Options.Exchange, message.RoutingKey,
+                mandatory: BrokerTopology.RequiresSubscriber(message.RoutingKey),
                 properties, Encoding.UTF8.GetBytes(message.Body), ct);
         }
         catch
@@ -139,9 +154,17 @@ public sealed class RabbitMqPublisher(RabbitMqConnection connection) : IMessageP
         var rabbit = await connection.GetAsync(ct);
         var channel = await rabbit.CreateChannelAsync(new CreateChannelOptions(
             publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), ct);
-        await connection.DeclareExchangeAsync(channel, ct);
-        _channel = channel;
-        return channel;
+        try
+        {
+            await connection.DeclareExchangeAsync(channel, ct);
+            _channel = channel;
+            return channel;
+        }
+        catch
+        {
+            await channel.DisposeAsync();
+            throw;
+        }
     }
 
     private async Task ResetAsync()
@@ -176,6 +199,26 @@ public sealed record ConsumerSubscription(string Name, IReadOnlyList<string> Bin
 public sealed partial class RabbitMqConsumer(RabbitMqConnection connection, ILogger<RabbitMqConsumer> logger)
 {
     public const string DeliveryHeader = "x-waycargo-delivery";
+
+    public async Task RunResilientAsync(ConsumerSubscription subscription, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await RunAsync(subscription, ct);
+            }
+            catch (Exception exception) when (!ct.IsCancellationRequested)
+            {
+                LogSubscriptionFailed(logger, subscription.Name, exception.GetType().Name);
+            }
+            catch (RabbitMQ.Client.Exceptions.OperationInterruptedException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+        }
+    }
 
     public async Task RunAsync(ConsumerSubscription subscription, CancellationToken ct)
     {
@@ -313,6 +356,9 @@ public sealed partial class RabbitMqConsumer(RabbitMqConnection connection, ILog
     [LoggerMessage(LogLevel.Warning, "Consumer {Consumer} failed message {MessageId} on delivery {Delivery}: {Error}.")]
     private static partial void LogHandlerFailed(ILogger logger, string consumer, string? messageId, int delivery,
         string error);
+
+    [LoggerMessage(LogLevel.Warning, "Consumer {Consumer} will retry its subscription after {Error}.")]
+    private static partial void LogSubscriptionFailed(ILogger logger, string consumer, string error);
 
     [LoggerMessage(LogLevel.Error, "Consumer {Consumer} could not park message {MessageId}: {Error}. It is requeued.")]
     private static partial void LogParkFailed(ILogger logger, string consumer, string? messageId, string error);

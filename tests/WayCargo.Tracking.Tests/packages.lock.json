@@ -226,6 +226,13 @@
           "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
         }
       },
+      "waycargo.buildingblocks.persistence": {
+        "type": "Project",
+        "dependencies": {
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "WayCargo.BuildingBlocks.Infrastructure": "[1.0.0, )"
+        }
+      },
       "waycargo.buildingblocks.presentation": {
         "type": "Project",
         "dependencies": {
@@ -275,6 +282,7 @@
           "Microsoft.AspNetCore.OpenApi": "[10.0.12, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "WayCargo.BuildingBlocks.Infrastructure": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
           "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
           "WayCargo.Tracking.Application": "[1.0.0, )"
         }

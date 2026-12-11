@@ -43,7 +43,7 @@ public static class MatchingRegistration
         options.UseNpgsql(dataSource, provider => provider.MigrationsHistoryTable("__ef_migrations", "matching"));
 
     public static IServiceCollection AddMatchingWorker(this IServiceCollection services) =>
-        services.AddHostedService<MatchingWorker>();
+        services.AddHostedService<MatchingWorker>().AddHostedService<MatchingRecovery>();
 }
 
 internal sealed class MatchingFingerprint : IMatchingFingerprint

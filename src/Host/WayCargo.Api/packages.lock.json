@@ -351,7 +351,12 @@
           "WayCargo.Administration.Contracts": "[1.0.0, )",
           "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
           "WayCargo.Cargo.Contracts": "[1.0.0, )",
+          "WayCargo.Fleet.Adapters": "[1.0.0, )",
+          "WayCargo.Matching.Adapters": "[1.0.0, )",
           "WayCargo.Orders.Contracts": "[1.0.0, )",
+          "WayCargo.Packing.Application": "[1.0.0, )",
+          "WayCargo.Routing.Adapters": "[1.0.0, )",
+          "WayCargo.Trips.Adapters": "[1.0.0, )",
           "prometheus-net.AspNetCore": "[8.2.1, )"
         }
       },
@@ -524,6 +529,7 @@
           "Microsoft.AspNetCore.OpenApi": "[10.0.12, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "WayCargo.BuildingBlocks.Infrastructure": "[1.0.0, )",
+          "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
           "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
           "WayCargo.Tracking.Application": "[1.0.0, )"
         }

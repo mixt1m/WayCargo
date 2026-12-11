@@ -33,6 +33,7 @@ x-documents: &documents
 x-routing: &routing
   ConnectionStrings__Redis: "redis:6379,password=${REDIS_PASSWORD:?set REDIS_PASSWORD}"
   Geoapify__ApiKey: "${GEOAPIFY_API_KEY:-}"
+  Geoapify__BudgetScope: "${GEOAPIFY_BUDGET_SCOPE:-demo}"
   Geoapify__RequestsPerSecond: "${GEOAPIFY_REQUESTS_PER_SECOND:-0}"
   Geoapify__DailyCreditBudget: "${GEOAPIFY_DAILY_CREDIT_BUDGET:-0}"
 

@@ -10,6 +10,7 @@ using WayCargo.Documents.Infrastructure;
 using WayCargo.Hosting.Messaging;
 using WayCargo.Hosting.Projections;
 using WayCargo.Migrator;
+using WayCargo.Notifications.Infrastructure;
 using WayCargo.Orders.Infrastructure;
 
 string operation = args.Length == 0 ? "migrate" : args[0];
@@ -103,5 +104,6 @@ static async Task MigrateAsync(IServiceProvider services, IConfiguration config,
     await services.GetRequiredService<MongoReadModels>().EnsureIndexesAsync(ct);
     using var objects = new S3DocumentObjectStore(config.GetSection("Documents:S3").Get<S3Options>() ?? new());
     await objects.EnsureBucketAsync(ct);
-    await BrokerTopology.DeclareAsync(services.GetRequiredService<RabbitMqConsumer>(), ct);
+    await BrokerTopology.DeclareAsync(services.GetRequiredService<RabbitMqConsumer>(),
+        NotificationDelivery.Consumer, NotificationDelivery.Bindings, ct);
 }

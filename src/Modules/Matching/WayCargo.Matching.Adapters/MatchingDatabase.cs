@@ -62,3 +62,16 @@ public sealed class InitialMatching : Migration
         DROP TABLE matching.command_results, matching.recommendations, matching.jobs, matching.cargo_candidates;
         """);
 }
+
+[DbContext(typeof(MatchingDbContext))]
+[Migration("20261211000200_IndexExpiredMatchingLeases")]
+public sealed class IndexExpiredMatchingLeases : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
+        CREATE INDEX ix_matching_job_expired_lease ON matching.jobs(lease_until, id) WHERE state='Running';
+        """);
+
+    protected override void Down(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
+        DROP INDEX matching.ix_matching_job_expired_lease;
+        """);
+}

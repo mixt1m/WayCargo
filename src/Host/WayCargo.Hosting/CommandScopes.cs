@@ -1,6 +1,9 @@
-﻿using System.Data.Common;
+using System.Data.Common;
 
 using WayCargo.BuildingBlocks.Application;
+using WayCargo.BuildingBlocks.Infrastructure;
+using WayCargo.Matching.Contracts.V1;
+using WayCargo.Matching.Infrastructure;
 using WayCargo.BuildingBlocks.Persistence.Messaging;
 using WayCargo.BuildingBlocks.Persistence.Postgres;
 using WayCargo.Fleet.Application;
@@ -11,7 +14,7 @@ using WayCargo.Trips.Contracts.V1;
 using WayCargo.Trips.Domain;
 using WayCargo.Trips.Infrastructure;
 
-namespace WayCargo.Api;
+namespace WayCargo.Hosting;
 
 internal sealed class FleetCommandScope(PostgresUnitOfWork unitOfWork, PostgresIdempotencyStore keys,
     PostgresOutbox outbox) : IFleetCommandScope, IFleetPostgresScope
@@ -62,4 +65,14 @@ internal sealed class TripsCommandScope(PostgresUnitOfWork unitOfWork, PostgresI
 
     private static IdempotencyKey Key(TripRequest request) =>
         new(request.DriverId, request.Operation, request.Key, request.Hash);
+}
+
+internal sealed class MatchingOutbox : IMatchingOutbox
+{
+    public Task AppendAsync(ComputeMatching command, Npgsql.NpgsqlTransaction transaction, CancellationToken ct)
+    {
+        var message = new OutboxMessage(Guid.CreateVersion7(), ComputeMatching.RoutingKey, command.JobId, null, null,
+            System.Text.Json.JsonSerializer.Serialize(command, WireJson.Options));
+        return PostgresOutbox.AppendAsync(message, transaction, ct);
+    }
 }

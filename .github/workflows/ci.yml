@@ -92,9 +92,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The in-process production Worker dispatches the test database to its own vhost.
+          docker compose stop worker
           # A03 deliberately removes queues and uses a different retry delay.
           docker compose exec -T rabbitmq rabbitmqctl add_vhost waycargo_a03
           docker compose exec -T rabbitmq rabbitmqctl set_permissions -p waycargo_a03 waycargo '.*' '.*' '.*'
+          docker compose exec -T rabbitmq rabbitmqctl add_vhost waycargo_ab012
+          docker compose exec -T rabbitmq rabbitmqctl set_permissions -p waycargo_ab012 waycargo '.*' '.*' '.*'
           export WAYCARGO_TEST_POSTGRES="Host=127.0.0.1;Port=55480;Database=waycargo;Username=waycargo;Password=$POSTGRES_PASSWORD"
           export WAYCARGO_FLEET_TEST_POSTGRES="$WAYCARGO_TEST_POSTGRES"
           export WAYCARGO_TRIPS_TEST_POSTGRES="$WAYCARGO_TEST_POSTGRES"
@@ -111,6 +115,7 @@ jobs:
           export WAYCARGO_API_TEST_POSTGRES="$WAYCARGO_TEST_POSTGRES"
           export WAYCARGO_API_TEST_REDIS="$WAYCARGO_ROUTING_REDIS"
           export WAYCARGO_API_TEST_MONGO="$WAYCARGO_TEST_MONGO"
+          export WAYCARGO_API_TEST_RABBITMQ="${WAYCARGO_TEST_RABBITMQ}waycargo_ab012"
           export WAYCARGO_API_TEST_S3="$S3_PUBLIC_URL"
           export WAYCARGO_API_TEST_S3_ACCESS_KEY="$S3_ACCESS_KEY"
           export WAYCARGO_API_TEST_S3_SECRET_KEY="$S3_SECRET_KEY"

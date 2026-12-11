@@ -30,6 +30,7 @@ public sealed record ClaimedMessage(long Position, int Attempts, OutboxMessage M
 // Returning means the broker confirmed a routable message. Any failure throws.
 public interface IMessagePublisher
 {
+    bool IsAvailable => true;
     Task PublishAsync(OutboxMessage message, CancellationToken ct);
 }
 
@@ -155,7 +156,8 @@ public sealed partial class OutboxDispatcher(PostgresOutboxStore store, IMessage
             int count = 0;
             try
             {
-                count = await DispatchOnceAsync(stoppingToken);
+                if (publisher.IsAvailable)
+                    count = await DispatchOnceAsync(stoppingToken);
             }
             catch (NpgsqlException exception) when (!stoppingToken.IsCancellationRequested)
             {

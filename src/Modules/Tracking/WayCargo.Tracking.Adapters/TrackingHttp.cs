@@ -13,6 +13,7 @@ using Npgsql;
 
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Infrastructure;
+using WayCargo.BuildingBlocks.Persistence.Postgres;
 using WayCargo.BuildingBlocks.Presentation;
 using WayCargo.Identity.Contracts.V1;
 using WayCargo.Tracking.Application;
@@ -81,7 +82,7 @@ public static class TrackingHttp
     }
 
     private static async Task<IResult> RecordAsync(Guid tripId, HttpContext http, ICurrentActor actor,
-        PartitionedRateLimiter<Guid> limiter, TrackingService service, CancellationToken ct)
+        PartitionedRateLimiter<Guid> limiter, TrackingService service, PostgresUnitOfWork transaction, CancellationToken ct)
     {
         var actorId = ActorId(actor);
         using var lease = limiter.AttemptAcquire(actorId);
@@ -118,7 +119,7 @@ public static class TrackingHttp
             throw new ContractFailure(ErrorCodes.BadRequest);
         }
 
-        return TypedResults.Ok(await service.RecordAsync(tripId, actorId, batch, ct));
+        return TypedResults.Ok(await transaction.ExecuteAsync(token => service.RecordAsync(tripId, actorId, batch, token), ct));
     }
 
     private static async Task<IResult> LatestAsync(Guid orderId, ICurrentActor actor, TrackingAccess access,

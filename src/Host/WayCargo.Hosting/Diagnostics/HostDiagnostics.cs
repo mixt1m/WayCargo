@@ -10,12 +10,18 @@ using Npgsql;
 
 using Prometheus;
 
+using MongoDB.Bson;
+using MongoDB.Driver;
+
+using StackExchange.Redis;
+
 using Serilog;
 using Serilog.Core;
 using Serilog.Events;
 using Serilog.Formatting.Json;
 
 using WayCargo.Hosting.Projections;
+using WayCargo.Hosting.Messaging;
 
 namespace WayCargo.Hosting.Diagnostics;
 
@@ -61,6 +67,41 @@ public static class HostDiagnostics
         app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains(Ready) })
             .AllowAnonymous();
         app.MapMetrics().AllowAnonymous();
+    }
+
+    public static IServiceCollection AddWayCargoDependencyChecks(this IServiceCollection services, bool worker)
+    {
+        var health = services.AddHealthChecks();
+        health.AddCheck<RabbitReadiness>("rabbitmq", worker ? HealthStatus.Unhealthy : HealthStatus.Degraded,
+            tags: [Ready]);
+        health.AddCheck<RedisReadiness>("redis", HealthStatus.Degraded, tags: [Ready], timeout: TimeSpan.FromSeconds(3));
+        if (worker)
+            health.AddCheck<MongoReadiness>("mongo", tags: [Ready], timeout: TimeSpan.FromSeconds(3));
+        return services;
+    }
+
+    private sealed class RabbitReadiness(RabbitMqConnection broker) : IHealthCheck
+    {
+        public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct) =>
+            Task.FromResult(broker.IsOpen ? HealthCheckResult.Healthy() : new HealthCheckResult(context.Registration.FailureStatus));
+    }
+
+    private sealed class RedisReadiness(IConnectionMultiplexer redis) : IHealthCheck
+    {
+        public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct)
+        {
+            await redis.GetDatabase().PingAsync().WaitAsync(ct);
+            return HealthCheckResult.Healthy();
+        }
+    }
+
+    private sealed class MongoReadiness(IMongoDatabase mongo) : IHealthCheck
+    {
+        public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct)
+        {
+            await mongo.RunCommandAsync<BsonDocument>(new BsonDocument("ping", 1), cancellationToken: ct);
+            return HealthCheckResult.Healthy();
+        }
     }
 
     private sealed class PostgresReadiness(IServiceProvider services) : IHealthCheck

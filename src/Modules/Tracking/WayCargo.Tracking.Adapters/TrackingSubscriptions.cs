@@ -5,7 +5,7 @@ using WayCargo.Trips.Contracts.V1;
 
 namespace WayCargo.Tracking.Presentation;
 
-// Local to the API process. The host dispatches lifecycle events to every API instance.
+// Local to the API process. The closed demo runs one API instance per broker namespace.
 public sealed class TrackingSubscriptions
 {
     private readonly Lock _gate = new();

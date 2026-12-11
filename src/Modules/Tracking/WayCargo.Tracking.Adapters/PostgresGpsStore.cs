@@ -1,11 +1,12 @@
 using Npgsql;
 
 using WayCargo.BuildingBlocks.Domain;
+using WayCargo.BuildingBlocks.Persistence.Postgres;
 using WayCargo.Tracking.Application;
 
 namespace WayCargo.Tracking.Infrastructure;
 
-public sealed class PostgresGpsStore(NpgsqlDataSource dataSource) : IGpsStore
+public sealed class PostgresGpsStore(NpgsqlDataSource dataSource, PostgresUnitOfWork transaction) : IGpsStore
 {
     private const string Columns = """
         id, client_sample_id, recorded_at, received_at, ST_Y(location::geometry), ST_X(location::geometry),
@@ -17,7 +18,7 @@ public sealed class PostgresGpsStore(NpgsqlDataSource dataSource) : IGpsStore
     {
         // Stable key order prevents conflicting batches from acquiring unique-index locks in opposite order.
         var unique = samples.DistinctBy(sample => sample.ClientSampleId).ToArray();
-        await using var command = dataSource.CreateCommand("""
+        await using var command = transaction.CreateCommand("""
             WITH inserted AS (
                 INSERT INTO tracking.samples
                     (trip_id, client_sample_id, recorded_at, received_at, location, accuracy_meters, speed_mps, heading_degrees)

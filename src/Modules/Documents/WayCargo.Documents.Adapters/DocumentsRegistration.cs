@@ -12,6 +12,15 @@ namespace WayCargo.Documents.Infrastructure;
 
 public static class DocumentsRegistration
 {
+    public static IServiceCollection AddDocumentReaders(this IServiceCollection services)
+    {
+        services.AddPlatformPersistence();
+        services.TryAddScoped<IDocumentTransaction, DocumentTransaction>();
+        services.TryAddScoped<IDocumentStore, PostgresDocumentStore>();
+        services.TryAddScoped<IDocumentReader, DocumentReader>();
+        return services;
+    }
+
     // The host registers NpgsqlDataSource, Identity readers, Fleet IVehicleReadService and Orders IOrderReadService.
     // The API host maps DocumentEndpoints.MapDocuments; the Worker adds AddDocumentOrphanSweeper.
     public static IServiceCollection AddDocumentsModule(this IServiceCollection services, IConfiguration configuration)
@@ -24,17 +33,14 @@ public static class DocumentsRegistration
             throw new InvalidOperationException("Documents settings are out of range.");
         }
 
-        services.AddPlatformPersistence();
+        services.AddDocumentReaders();
         services.TryAddSingleton(settings);
         services.TryAddSingleton<IDocumentObjectStore>(_ =>
             new S3DocumentObjectStore(configuration.GetSection("Documents:S3").Get<S3Options>() ?? new()));
-        services.TryAddScoped<IDocumentTransaction, DocumentTransaction>();
-        services.TryAddScoped<IDocumentStore, PostgresDocumentStore>();
         services.TryAddScoped<DocumentAccess>();
         services.TryAddScoped<DocumentCommands>();
         services.TryAddScoped<DocumentQueries>();
         services.TryAddScoped<OrphanSweeper>();
-        services.TryAddScoped<IDocumentReader, DocumentReader>();
         return services;
     }
 
