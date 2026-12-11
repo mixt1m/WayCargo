@@ -39,7 +39,8 @@ try
         ?? throw new InvalidOperationException("ConnectionStrings:Postgres is required.")));
     builder.Services.AddSingleton<PostgresMigrations>();
     builder.Services.AddSingleton<ProjectionDeadLetterReplay>();
-    builder.Services.AddRabbitMqMessaging(config.GetSection("RabbitMq"));
+    builder.Services.AddRabbitMqMessaging(config.GetSection("RabbitMq"),
+        BrokerTopology.Platform(NotificationDelivery.Consumer, NotificationDelivery.Bindings));
     builder.Services.AddMongoProjections(config.GetSection("Mongo"));
     builder.Services.AddCargoProjectionSource().AddOrdersProjectionSource();
 
@@ -104,6 +105,5 @@ static async Task MigrateAsync(IServiceProvider services, IConfiguration config,
     await services.GetRequiredService<MongoReadModels>().EnsureIndexesAsync(ct);
     using var objects = new S3DocumentObjectStore(config.GetSection("Documents:S3").Get<S3Options>() ?? new());
     await objects.EnsureBucketAsync(ct);
-    await BrokerTopology.DeclareAsync(services.GetRequiredService<RabbitMqConsumer>(),
-        NotificationDelivery.Consumer, NotificationDelivery.Bindings, ct);
+    await services.GetRequiredService<BrokerTopology>().DeclareAsync(services.GetRequiredService<RabbitMqConsumer>(), ct);
 }

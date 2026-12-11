@@ -106,8 +106,8 @@ public sealed class RabbitMqConnection(RabbitMqOptions options) : IAsyncDisposab
     }
 }
 
-// Publishes with confirms and mandatory routing for events with a registered consumer.
-public sealed class RabbitMqPublisher(RabbitMqConnection connection) : IMessagePublisher, IAsyncDisposable
+// One mandatory, confirmed publish per required subscriber. Retries reuse the original event ID.
+public sealed class RabbitMqPublisher(RabbitMqConnection connection, BrokerTopology topology) : IMessagePublisher, IAsyncDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private IChannel? _channel;
@@ -119,6 +119,7 @@ public sealed class RabbitMqPublisher(RabbitMqConnection connection) : IMessageP
         await _gate.WaitAsync(ct);
         try
         {
+            var recipients = topology.RequiredRecipients(message.RoutingKey);
             var channel = await ChannelAsync(ct);
             var properties = new BasicProperties
             {
@@ -128,9 +129,10 @@ public sealed class RabbitMqPublisher(RabbitMqConnection connection) : IMessageP
                 ContentType = "application/json",
                 DeliveryMode = DeliveryModes.Persistent
             };
-            await channel.BasicPublishAsync(connection.Options.Exchange, message.RoutingKey,
-                mandatory: BrokerTopology.RequiresSubscriber(message.RoutingKey),
-                properties, Encoding.UTF8.GetBytes(message.Body), ct);
+            var body = Encoding.UTF8.GetBytes(message.Body);
+            foreach (var recipient in recipients)
+                await channel.BasicPublishAsync(string.Empty, BrokerTopology.QueueName(recipient),
+                    mandatory: true, properties, body, ct);
         }
         catch
         {
@@ -152,19 +154,9 @@ public sealed class RabbitMqPublisher(RabbitMqConnection connection) : IMessageP
 
         await ResetAsync();
         var rabbit = await connection.GetAsync(ct);
-        var channel = await rabbit.CreateChannelAsync(new CreateChannelOptions(
+        _channel = await rabbit.CreateChannelAsync(new CreateChannelOptions(
             publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), ct);
-        try
-        {
-            await connection.DeclareExchangeAsync(channel, ct);
-            _channel = channel;
-            return channel;
-        }
-        catch
-        {
-            await channel.DisposeAsync();
-            throw;
-        }
+        return _channel;
     }
 
     private async Task ResetAsync()
@@ -189,7 +181,7 @@ public sealed record ReceivedMessage(string RoutingKey, string? MessageId, byte[
 public sealed record ConsumerSubscription(string Name, IReadOnlyList<string> Bindings, ushort MaxConcurrency,
     Func<ReceivedMessage, CancellationToken, Task> Handle)
 {
-    public string Queue => "waycargo." + Name;
+    public string Queue => BrokerTopology.QueueName(Name);
     public string RetryQueue => Queue + ".retry";
     public string DeadLetterQueue => Queue + ".dlq";
 }
@@ -238,11 +230,17 @@ public sealed partial class RabbitMqConsumer(RabbitMqConnection connection, ILog
         await channel.BasicQosAsync(0, Math.Max(options.Prefetch, subscription.MaxConcurrency), false, ct);
 
         var consumer = new AsyncEventingBasicConsumer(channel);
+        var unregistered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        consumer.UnregisteredAsync += (_, _) =>
+        {
+            unregistered.TrySetResult();
+            return Task.CompletedTask;
+        };
         consumer.ReceivedAsync += (_, delivery) => HandleAsync(channel, subscription, delivery, ct);
         string tag = await channel.BasicConsumeAsync(subscription.Queue, autoAck: false, consumer, ct);
         try
         {
-            await Task.Delay(Timeout.Infinite, ct);
+            await unregistered.Task.WaitAsync(ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -269,7 +267,7 @@ public sealed partial class RabbitMqConsumer(RabbitMqConnection connection, ILog
     {
         var options = connection.Options;
         await connection.DeclareExchangeAsync(channel, ct);
-        string queue = "waycargo." + name;
+        string queue = BrokerTopology.QueueName(name);
         await channel.QueueDeclareAsync(queue, durable: true, exclusive: false, autoDelete: false,
             arguments: null, cancellationToken: ct);
         await channel.QueueDeclareAsync(queue + ".retry", durable: true, exclusive: false, autoDelete: false,

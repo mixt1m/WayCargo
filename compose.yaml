@@ -147,7 +147,7 @@ services:
       args: {HOST_PROJECT: WayCargo.Worker}
     entrypoint: ["dotnet", "WayCargo.Worker.dll"]
     environment:
-      <<: [*runtime, *messaging, *routing]
+      <<: [*runtime, *messaging, *documents, *routing]
       ASPNETCORE_HTTP_PORTS: 8080
     depends_on:
       migrator: {condition: service_completed_successfully}

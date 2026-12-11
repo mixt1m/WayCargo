@@ -36,7 +36,7 @@ public static class MatchingRegistration
             .AddScoped<IRecommendationRevalidator, RecommendationRevalidator>()
             .AddScoped<MatchingAccess>().AddScoped<MatchingJobs>()
             .AddScoped<IRecommendationReader>(sp => sp.GetRequiredService<MatchingJobs>())
-            .AddScoped<ComputeHandler>();
+            .AddScoped<ComputeHandler>().AddScoped<RecommendationInvalidation>();
     }
 
     public static void ConfigureDatabase(DbContextOptionsBuilder options, NpgsqlDataSource dataSource) =>

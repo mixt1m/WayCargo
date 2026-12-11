@@ -88,8 +88,11 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
         if (action == "start")
         {
             var (trip, vehicle) = await access.InputsAsync(driver, target, ct);
-            Sql.Bind(command, ("trip", trip.Id), ("tv", trip.Version), ("vv", vehicle.Version));
-            command.CommandText = "INSERT INTO matching.jobs(id,driver_id,trip_id,trip_version,vehicle_version) VALUES (@id,@driver,@trip,@tv,@vv)";
+            Sql.Bind(command, ("trip", trip.Id), ("tv", trip.Version), ("vehicle", vehicle.Id), ("vv", vehicle.Version));
+            command.CommandText = """
+                INSERT INTO matching.jobs(id,driver_id,trip_id,trip_version,vehicle_id,vehicle_version)
+                VALUES (@id,@driver,@trip,@tv,@vehicle,@vv)
+                """;
         }
         else
         {
@@ -139,13 +142,20 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
         return await reader.ReadAsync(ct) ? Read(reader) : throw new ContractFailure(ErrorCodes.NotFound);
     }
 
-    public async Task<RecommendationSnapshot?> GetAsync(Guid recommendationId, Guid driverId, CancellationToken ct)
+    public Task<RecommendationSnapshot?> GetAsync(Guid recommendationId, Guid driverId, CancellationToken ct) =>
+        ReadRecommendationAsync(recommendationId, driverId, currentOnly: false, ct);
+
+    public Task<RecommendationSnapshot?> GetCurrentAsync(Guid recommendationId, Guid driverId, CancellationToken ct) =>
+        ReadRecommendationAsync(recommendationId, driverId, currentOnly: true, ct);
+
+    private async Task<RecommendationSnapshot?> ReadRecommendationAsync(Guid recommendationId, Guid driverId,
+        bool currentOnly, CancellationToken ct)
     {
         await using var cmd = db.CreateCommand("""
             SELECT r.snapshot FROM matching.recommendations r JOIN matching.jobs j ON j.id=r.job_id
-            WHERE r.id=@id AND j.driver_id=@driver
+            WHERE r.id=@id AND j.driver_id=@driver AND (NOT @current OR NOT j.inputs_invalidated)
             """);
-        Sql.Bind(cmd, ("id", recommendationId), ("driver", driverId));
+        Sql.Bind(cmd, ("id", recommendationId), ("driver", driverId), ("current", currentOnly));
         return await cmd.ExecuteScalarAsync(ct) is string json
             ? JsonSerializer.Deserialize<RecommendationSnapshot>(json, WireJson.Options) : null;
     }
@@ -157,6 +167,7 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
         if (limit is < 1 or > 100) throw new ContractFailure(ErrorCodes.BadRequest);
         await using var cmd = db.CreateCommand("""
             SELECT summary FROM matching.recommendations r WHERE job_id=@job AND
+              EXISTS (SELECT 1 FROM matching.jobs j WHERE j.id=r.job_id AND NOT j.inputs_invalidated) AND
               (@after::uuid IS NULL OR (profit IS NULL,COALESCE(-profit,0),extra_seconds,extra_meters,cargo_id,id) >
               (SELECT profit IS NULL,COALESCE(-profit,0),extra_seconds,extra_meters,cargo_id,id
                FROM matching.recommendations WHERE job_id=@job AND id=@after))

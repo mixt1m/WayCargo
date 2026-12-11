@@ -84,6 +84,15 @@ public sealed class MongoReadModels(IMongoDatabase database, TimeProvider timePr
             .SortBy(x => x.Version).Limit(limit).ToListAsync(ct);
     }
 
+    public Task<List<CargoCardDocument>> ReadCargoAsync(Guid[] ids, CancellationToken ct) =>
+        _cards.Find(Builders<CargoCardDocument>.Filter.In(x => x.Id, ids) &
+            Builders<CargoCardDocument>.Filter.Exists(x => x.Card!.ExpiresAtUtc)).ToListAsync(ct);
+
+    public Task<List<OrderHistoryDocument>> ReadHistoryPageAsync(Guid orderId, long after, long through,
+        int limit, CancellationToken ct) =>
+        _history.Find(x => x.OrderId == orderId && x.Version > after && x.Version <= through)
+            .SortBy(x => x.Version).Limit(limit).ToListAsync(ct);
+
     internal async Task<long> LatestHistoryVersionAsync(Guid orderId, CancellationToken ct) =>
         await _history.Find(x => x.OrderId == orderId).SortByDescending(x => x.Version)
             .Project(x => x.Version).FirstOrDefaultAsync(ct);

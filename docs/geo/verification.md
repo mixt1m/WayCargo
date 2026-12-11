@@ -49,6 +49,13 @@
 
 Форматы запросов и ответов — [Autocomplete](https://apidocs.geoapify.com/docs/geocoding/address-autocomplete/), [Forward Geocoding](https://apidocs.geoapify.com/docs/geocoding/forward-geocoding/), [Reverse Geocoding](https://apidocs.geoapify.com/docs/geocoding/reverse-geocoding/), [Routing](https://apidocs.geoapify.com/docs/routing/), [Route Matrix](https://apidocs.geoapify.com/docs/route-matrix/), [Map Tiles](https://apidocs.geoapify.com/docs/maps/map-tiles/).
 
+## Smoke для API и Worker
+
+1. После согласования квоты передайте серверный ключ только через окружение тестового процесса. В Compose задайте одинаковые `GEOAPIFY_API_KEY`, `GEOAPIFY_BUDGET_SCOPE`, `GEOAPIFY_REQUESTS_PER_SECOND` и `GEOAPIFY_DAILY_CREDIT_BUDGET` для API и Worker через их общий блок конфигурации. При запуске из SDK используйте `Geoapify__ApiKey`, `Geoapify__BudgetScope`, `Geoapify__RequestsPerSecond`, `Geoapify__DailyCreditBudget` и общий Redis. Для smoke выделите свой BudgetScope и установите лимиты в пределах разрешённой квоты.
+2. Сначала выполните один `Invoke-GeoapifySmoke.ps1 -Case Geocode -Live`, затем по одному `Route2` и `Matrix2` с тем же серверным ключом в `Geoapify__ApiKey`. Используйте синтетические адреса и выбранный в B00 грузовой профиль. Проверьте таблицу форматов выше и расход в кабинете. Прямые вызовы скрипта не проходят через счётчики приложения, поэтому учитывайте их в общем бюджете отдельно.
+3. В запущенном API проверьте `GET /api/v1/geo/search`, запланируйте один рейс с одобренной машиной, затем запустите Matching с одним опубликованным кандидатом. Дождитесь ответа на URL из `Location`, сверив доступность рекомендации, направленные оценки и финальный маршрут. Проверьте, что API и Worker используют одну область бюджета в Redis. Ошибки или неполные данные провайдера должны отразиться в статусе задания и причинах.
+4. Когда появится интерфейс карты, проверьте тайлы с разрешённого браузерного origin и отдельным ключом. CLI-проверка `-Case Tile -Live` пользуется `GEOAPIFY_TILE_API_KEY`. Проверяйте атрибуцию и не включайте ключи, точные адреса и исходный GPS в отчёт.
+
 ## Квота и параметры Demo
 
 По публичным условиям, сверенным 08.12.2026, Free включает 3 000 кредитов в день и до 5 запросов в секунду. В кабинете при прошлом аудите счётчик показывал 0. Фактическое списание и задержка обновления остаются неизвестными. Для сравнения достаточно снимков статистики проекта с датой, часовым поясом и показаниями до и после известного запроса, если они сохранились. [Тарифы Geoapify](https://www.geoapify.com/pricing/)

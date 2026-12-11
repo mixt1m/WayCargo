@@ -57,6 +57,8 @@ public interface IDocumentStore
     // so an object left behind by a failure is found and deleted later.
     Task AddIntentAsync(string objectKey, CancellationToken ct);
 
+    Task<bool> LockIntentAsync(string objectKey, bool skipLocked, CancellationToken ct);
+
     Task RemoveIntentAsync(string objectKey, CancellationToken ct);
 
     Task<ImmutableArray<string>> StaleIntentsAsync(TimeSpan age, int limit, CancellationToken ct);

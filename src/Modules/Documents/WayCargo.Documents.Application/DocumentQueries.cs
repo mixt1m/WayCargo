@@ -148,16 +148,17 @@ public sealed class OrphanSweeper(IDocumentStore store, IDocumentObjectStore obj
         int removed = 0;
         foreach (var objectKey in await store.StaleIntentsAsync(settings.OrphanAge, settings.SweepBatchSize, ct))
         {
-            if (!await store.HasDocumentAsync(objectKey, ct))
+            removed += await transaction.ExecuteAsync(async token =>
             {
-                await objects.DeleteAsync(objectKey, ct);
-                removed++;
-            }
+                if (!await store.LockIntentAsync(objectKey, skipLocked: true, token))
+                    return 0;
 
-            await transaction.ExecuteAsync(async token =>
-            {
+                bool orphaned = !await store.HasDocumentAsync(objectKey, token);
+                if (orphaned)
+                    await objects.DeleteAsync(objectKey, token);
+
                 await store.RemoveIntentAsync(objectKey, token);
-                return true;
+                return orphaned ? 1 : 0;
             }, _ => true, ct);
         }
 

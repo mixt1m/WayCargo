@@ -187,6 +187,14 @@ internal sealed class PostgresDocumentStore(PostgresUnitOfWork unitOfWork) : IDo
         await command.ExecuteNonQueryAsync(ct);
     }
 
+    public async Task<bool> LockIntentAsync(string objectKey, bool skipLocked, CancellationToken ct)
+    {
+        await using var command = Command("SELECT true FROM documents.upload_intents WHERE object_key = $1 FOR UPDATE" +
+            (skipLocked ? " SKIP LOCKED" : string.Empty));
+        command.Parameters.Add(P(objectKey, NpgsqlDbType.Varchar));
+        return await command.ExecuteScalarAsync(ct) is true;
+    }
+
     public async Task RemoveIntentAsync(string objectKey, CancellationToken ct)
     {
         await using var command = Command("DELETE FROM documents.upload_intents WHERE object_key = $1");

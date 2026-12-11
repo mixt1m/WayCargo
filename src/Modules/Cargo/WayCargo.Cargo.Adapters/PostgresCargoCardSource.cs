@@ -5,7 +5,7 @@ using WayCargo.Cargo.Contracts.V1;
 
 namespace WayCargo.Cargo.Infrastructure;
 
-internal sealed class PostgresCargoCardSource(NpgsqlDataSource dataSource) : ICargoCardProjectionSource
+public sealed class PostgresCargoCardSource(NpgsqlDataSource dataSource) : ICargoCardProjectionSource
 {
     private const string Columns = """
         id, version, state, pickup_locality, delivery_locality, pickup_end, delivery_end,
@@ -30,6 +30,41 @@ internal sealed class PostgresCargoCardSource(NpgsqlDataSource dataSource) : ICa
         command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Uuid, Value = (object?)after ?? DBNull.Value });
         command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = limit });
         return await ReadAsync(command, ct);
+    }
+
+    private const string PublishedPage = """
+        FROM cargo.listings WHERE state = 'Published' AND expires_at > statement_timestamp()
+            AND ($1::uuid IS NULL OR id < $1)
+        ORDER BY id DESC LIMIT $2
+        """;
+
+    public async Task<IReadOnlyList<(Guid Id, long Version)>> ListPublishedVersionsAsync(Guid? after, int limit,
+        CancellationToken ct)
+    {
+        await using var command = PublishedCommand("id, version", after, limit);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var page = new List<(Guid, long)>();
+        while (await reader.ReadAsync(ct))
+            page.Add((reader.GetGuid(0), reader.GetInt64(1)));
+        return page;
+    }
+
+    public async Task<IReadOnlyList<PublicCargoCardSnapshot>> ListPublishedCardsAsync(Guid? after, int limit,
+        CancellationToken ct)
+    {
+        await using var command = PublishedCommand(Columns, after, limit);
+        var rows = await ReadAsync(command, ct);
+        return rows.ConvertAll(row => row.Card!);
+    }
+
+    private NpgsqlCommand PublishedCommand(string columns, Guid? after, int limit)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, 101);
+        var command = dataSource.CreateCommand($"SELECT {columns} {PublishedPage}");
+        command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Uuid, Value = (object?)after ?? DBNull.Value });
+        command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = limit });
+        return command;
     }
 
     private static async Task<List<CargoCardRevision>> ReadAsync(NpgsqlCommand command, CancellationToken ct)

@@ -67,19 +67,17 @@ public sealed class CargoQueries(ICurrentActor currentActor, IActorReader actors
 
     public async Task<Result<CargoPage<CargoCard>>> HandleAsync(ListPublishedCargo query, CancellationToken ct)
     {
-        if (await AuthorizeAsync(BusinessRole.Driver, ct) is { } denied)
+        if (await CheckCatalogAccessAsync(query.Limit, ct) is { } denied)
         {
             return Result<CargoPage<CargoCard>>.Failure(denied);
-        }
-
-        if (!IsLimit(query.Limit))
-        {
-            return Result<CargoPage<CargoCard>>.Failure(new(ErrorCodes.BadRequest));
         }
 
         var rows = await store.ListPublishedAsync(new(query.After, query.Limit + 1), ct);
         return Result<CargoPage<CargoCard>>.Success(Page(rows, query.Limit, CargoViews.Card));
     }
+
+    public async Task<Error?> CheckCatalogAccessAsync(int limit, CancellationToken ct) =>
+        await AuthorizeAsync(BusinessRole.Driver, ct) ?? (IsLimit(limit) ? null : new Error(ErrorCodes.BadRequest));
 
     private bool IsLimit(int limit) => limit >= 1 && limit <= settings.MaxPageSize;
 

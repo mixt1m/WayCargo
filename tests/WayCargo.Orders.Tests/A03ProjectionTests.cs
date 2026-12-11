@@ -288,7 +288,8 @@ public sealed class A03ProjectionTests(A03Database fixture) : IClassFixture<A03D
             builder.Configuration["RabbitMq:Uri"] = Environment.GetEnvironmentVariable(A03FactAttribute.RabbitVariable);
             builder.Configuration["RabbitMq:MaxDeliveries"] = "2";
             builder.Configuration["RabbitMq:RetryDelay"] = "00:00:00.500";
-            builder.Services.AddRabbitMqMessaging(builder.Configuration.GetSection("RabbitMq")).AddMongoProjectionConsumer();
+            builder.Services.AddRabbitMqMessaging(builder.Configuration.GetSection("RabbitMq"),
+                new((ProjectionDelivery.Consumer, ProjectionDelivery.Bindings))).AddMongoProjectionConsumer();
         }
         return builder.Build();
     }

@@ -57,7 +57,8 @@ public static class ApiHost
             .AddDocumentsModule(configuration)
             .AddTrackingStorage(configuration.GetSection("Tracking").Get<TrackingOptions>())
             .AddTrackingEndpoints()
-            .AddRabbitMqMessaging(configuration.GetSection("RabbitMq"))
+            .AddRabbitMqMessaging(configuration.GetSection("RabbitMq"),
+                BrokerTopology.Platform(NotificationDelivery.Consumer, NotificationDelivery.Bindings))
             .AddHostedService<TrackingAccessConsumer>()
             .AddWayCargoDependencyChecks(worker: false)
             .AddNotificationsModule()
@@ -121,6 +122,7 @@ public static class ApiHost
             options.DescribeOrders(bearer);
             options.DescribeTracking(bearer);
             options.DescribeA06(bearer);
+            options.DescribeWireContract(web);
             options.AddOperationTransformer((operation, context, _) =>
             {
                 var metadata = context.Description.ActionDescriptor.EndpointMetadata;
@@ -172,6 +174,7 @@ public static class ApiHost
         app.MapMatching();
         app.MapTransportApplications();
         app.MapOrders();
+        app.MapProjectionReads();
         app.MapDocuments();
         app.MapTracking();
         app.MapNotifications();

@@ -31,6 +31,9 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.405"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
       - name: Locked restore and transitive NuGet Audit
         run: dotnet restore WayCargo.slnx --locked-mode --force-evaluate -p:NuGetAudit=true -p:NuGetAuditMode=all
       - name: Release build
@@ -59,8 +62,13 @@ jobs:
           curl --fail --silent http://127.0.0.1:55485/health/live
           curl --fail --silent http://127.0.0.1:55485/health/ready
           docker compose exec -T worker curl --fail --silent http://127.0.0.1:8080/health/live
+          docker compose exec -T worker curl --fail --silent http://127.0.0.1:8080/health/ready
           docker compose exec -T worker curl --fail --silent --output /dev/null http://127.0.0.1:8080/metrics
           docker compose run --rm migrator
+      - name: Generate TypeScript types from the running API
+        run: |
+          curl --fail --silent http://127.0.0.1:55485/openapi/v1.json -o "$RUNNER_TEMP/waycargo-v1.json"
+          npx --yes openapi-typescript@7.13.0 "$RUNNER_TEMP/waycargo-v1.json" -o "$RUNNER_TEMP/waycargo-v1.d.ts"
       - name: Check state after a service restart
         shell: bash
         run: |

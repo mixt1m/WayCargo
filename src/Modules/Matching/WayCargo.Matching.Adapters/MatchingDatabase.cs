@@ -75,3 +75,30 @@ public sealed class IndexExpiredMatchingLeases : Migration
         DROP INDEX matching.ix_matching_job_expired_lease;
         """);
 }
+
+[DbContext(typeof(MatchingDbContext))]
+[Migration("20261211000300_MatchingInputInvalidation")]
+public sealed class MatchingInputInvalidation : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
+        ALTER TABLE matching.jobs ADD COLUMN vehicle_id uuid,
+            ADD COLUMN inputs_invalidated boolean NOT NULL DEFAULT false;
+
+        -- Historical jobs with recommendations already have the vehicle in their immutable snapshot.
+        UPDATE matching.jobs j SET vehicle_id = r.vehicle_id
+        FROM (
+            SELECT DISTINCT ON (job_id) job_id, (snapshot #>> '{terms,vehicleId}')::uuid AS vehicle_id
+            FROM matching.recommendations ORDER BY job_id, id
+        ) r WHERE j.id = r.job_id;
+
+        CREATE INDEX ix_matching_jobs_vehicle_version ON matching.jobs(vehicle_id, vehicle_version)
+            WHERE NOT inputs_invalidated;
+        CREATE INDEX ix_matching_jobs_trip_version ON matching.jobs(trip_id, trip_version)
+            WHERE NOT inputs_invalidated;
+        """);
+
+    protected override void Down(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
+        DROP INDEX matching.ix_matching_jobs_vehicle_version, matching.ix_matching_jobs_trip_version;
+        ALTER TABLE matching.jobs DROP COLUMN vehicle_id, DROP COLUMN inputs_invalidated;
+        """);
+}

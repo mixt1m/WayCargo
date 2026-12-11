@@ -81,7 +81,7 @@ public static class MatchingEndpoints
         {
             var driver = Driver(actor);
             await jobs.JobAsync(id, driver, ct);
-            var r = await jobs.GetAsync(recommendationId, driver, ct);
+            var r = await jobs.GetCurrentAsync(recommendationId, driver, ct);
             return r?.JobId == id ? RecommendationView.From(r) : throw new ContractFailure(ErrorCodes.NotFound);
         }).WithName("MatchingDetail");
     }

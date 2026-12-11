@@ -113,13 +113,22 @@ public sealed class DocumentCommands(ICurrentActor currentActor, IActorReader ac
             await store.AddIntentAsync(objectKey, token);
             return true;
         }, _ => true, ct);
-        await objects.PutAsync(objectKey, command.Content, DocumentFiles.MediaType(command.Format), ct);
 
+        bool uploaded = false;
         bool used = false;
         try
         {
             var result = await transaction.ExecuteAsync(async token =>
             {
+                if (!await store.LockIntentAsync(objectKey, skipLocked: false, token))
+                {
+                    return Failure(new(ErrorCodes.ProviderUnavailable));
+                }
+
+                // Keep the durable intent locked through S3 PUT and metadata commit.
+                await objects.PutAsync(objectKey, command.Content, DocumentFiles.MediaType(command.Format), token);
+                uploaded = true;
+
                 if (await transaction.ReserveAsync(key, token) is { } replay)
                 {
                     return Replay(replay, key);
@@ -157,7 +166,7 @@ public sealed class DocumentCommands(ICurrentActor currentActor, IActorReader ac
         }
         finally
         {
-            if (!used)
+            if (uploaded && !used)
             {
                 await DiscardAsync(objectKey);
             }
@@ -242,9 +251,13 @@ public sealed class DocumentCommands(ICurrentActor currentActor, IActorReader ac
     {
         try
         {
-            await objects.DeleteAsync(objectKey, CancellationToken.None);
             await transaction.ExecuteAsync(async token =>
             {
+                if (!await store.LockIntentAsync(objectKey, skipLocked: true, token) ||
+                    await store.HasDocumentAsync(objectKey, token))
+                    return true;
+
+                await objects.DeleteAsync(objectKey, token);
                 await store.RemoveIntentAsync(objectKey, token);
                 return true;
             }, _ => true, CancellationToken.None);

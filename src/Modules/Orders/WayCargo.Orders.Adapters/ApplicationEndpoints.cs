@@ -24,21 +24,31 @@ public static class ApplicationEndpoints
     {
         var group = endpoints.MapGroup("/api/v1/transport-applications").WithTags("Transport applications").RequireAuthorization();
         group.MapPost("", Submit).WithName("ApplicationSubmit").Accepts<SubmitApplicationRequest>("application/json")
-            .Produces<ApplicationView>(201).ProducesProblem(400).ProducesProblem(403).ProducesProblem(409);
+            .Produces<ApplicationView>(201).ProducesProblem(400).ProducesProblem(401).ProducesProblem(403)
+            .ProducesProblem(404).ProducesProblem(409).ProducesProblem(413).ProducesProblem(415)
+            .ProducesProblem(422).ProducesProblem(503);
         group.MapGet("/mine", (HttpContext http, ApplicationQueries queries, CancellationToken ct) => List(null, http, queries, ct))
-            .WithName("ApplicationsMine").Produces<ApplicationListPage>();
+            .WithName("ApplicationsMine").Produces<ApplicationListPage>()
+            .ProducesProblem(400).ProducesProblem(401).ProducesProblem(403).ProducesProblem(422);
         endpoints.MapGet("/api/v1/cargo/{id:guid}/transport-applications",
             (Guid id, HttpContext http, ApplicationQueries queries, CancellationToken ct) => List(id, http, queries, ct))
-            .RequireAuthorization().WithTags("Transport applications").WithName("CargoApplications").Produces<ApplicationListPage>();
+            .RequireAuthorization().WithTags("Transport applications").WithName("CargoApplications").Produces<ApplicationListPage>()
+            .ProducesProblem(400).ProducesProblem(401).ProducesProblem(403).ProducesProblem(404).ProducesProblem(422);
         group.MapGet("/{id:guid}", Get).WithName("ApplicationGet").Produces<ApplicationView>().ProducesProblem(404);
         foreach (var action in new[] { "approve", "withdraw", "reject" })
         {
             var selected = action;
-            group.MapPost("/{id:guid}/" + action, (Guid id, HttpContext http, ApplicationCommands commands,
+            var endpoint = group.MapPost("/{id:guid}/" + action, (Guid id, HttpContext http, ApplicationCommands commands,
                 ICurrentActor actor, CancellationToken ct) => Change(id, selected, http, commands, actor, ct))
-                .WithName("Application_" + action).Produces<ApplicationView>().Produces<OrderAccessSnapshot>(201)
-                .ProducesProblem(400).ProducesProblem(403).ProducesProblem(404).ProducesProblem(409)
-                .ProducesProblem(412).ProducesProblem(428).ProducesProblem(503);
+                .WithName("Application_" + action).ProducesProblem(400).ProducesProblem(401).ProducesProblem(403)
+                .ProducesProblem(404).ProducesProblem(409).ProducesProblem(412).ProducesProblem(428).ProducesProblem(503);
+            if (action == "approve")
+                endpoint.Produces<OrderAccessSnapshot>(201);
+            else
+                endpoint.Produces<ApplicationView>();
+            if (action == "reject")
+                endpoint.Accepts<RejectApplicationRequest>("application/json").ProducesProblem(413)
+                    .ProducesProblem(415).ProducesProblem(422);
         }
         return endpoints;
     }

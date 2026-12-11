@@ -4,11 +4,10 @@ using Microsoft.Extensions.Logging;
 
 using WayCargo.BuildingBlocks.Persistence.Messaging;
 using WayCargo.Hosting.Messaging;
-using WayCargo.Notifications.Infrastructure;
 
 namespace WayCargo.Worker;
 
-internal sealed partial class BrokerOutboxWorker(RabbitMqConsumer broker, OutboxDispatcher dispatcher,
+internal sealed partial class BrokerOutboxWorker(RabbitMqConsumer broker, BrokerTopology topology, OutboxDispatcher dispatcher,
     ILogger<BrokerOutboxWorker> logger) : BackgroundService, IHealthCheck
 {
     private volatile bool _topologyDeclared;
@@ -19,8 +18,7 @@ internal sealed partial class BrokerOutboxWorker(RabbitMqConsumer broker, Outbox
         {
             try
             {
-                await BrokerTopology.DeclareAsync(broker, NotificationDelivery.Consumer,
-                    NotificationDelivery.Bindings, stoppingToken);
+                await topology.DeclareAsync(broker, stoppingToken);
                 _topologyDeclared = true;
                 break;
             }

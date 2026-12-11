@@ -38,7 +38,8 @@ public static class CargoRegistration
 
     public static IServiceCollection AddCargoProjectionSource(this IServiceCollection services)
     {
-        services.TryAddScoped<ICargoCardProjectionSource, PostgresCargoCardSource>();
+        services.TryAddScoped<PostgresCargoCardSource>();
+        services.TryAddScoped<ICargoCardProjectionSource>(provider => provider.GetRequiredService<PostgresCargoCardSource>());
         return services;
     }
 

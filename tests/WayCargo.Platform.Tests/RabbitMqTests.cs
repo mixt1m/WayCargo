@@ -29,23 +29,24 @@ public sealed class RabbitMqTests
     public async Task UnroutableMessageFailsSoTheOutboxKeepsIt()
     {
         await using var connection = Connect();
-        await using var publisher = new RabbitMqPublisher(connection);
+        const string key = "nobody.listens.v1";
+        await using var publisher = new RabbitMqPublisher(connection, new(("missing-" + Guid.NewGuid().ToString("N"), [key])));
 
         await Assert.ThrowsAnyAsync<RabbitMQClientException>(() => publisher.PublishAsync(
-            Message("nobody.listens.v1"), CancellationToken.None));
+            Message(key), CancellationToken.None));
     }
 
     [RabbitMqFact]
     public async Task ConsumerAcknowledgesAfterHandlingAndParksFailuresInTheDeadLetterQueue()
     {
         await using var connection = Connect();
-        await using var publisher = new RabbitMqPublisher(connection);
         var consumer = new RabbitMqConsumer(connection, NullLogger<RabbitMqConsumer>.Instance);
         string name = "tests-" + Guid.NewGuid().ToString("N");
         ConcurrentQueue<ReceivedMessage> received = new();
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var poison = Message("sample.poison.v1");
         var good = Message("sample.changed.v1");
+        await using var publisher = new RabbitMqPublisher(connection, new((name, [poison.RoutingKey, good.RoutingKey])));
 
         // The consumer binds its queue only after declaring the retry and dead-letter queues, so the test binds it
         // first: a message published in between would otherwise miss the queue.

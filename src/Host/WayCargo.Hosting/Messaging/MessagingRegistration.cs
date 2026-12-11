@@ -8,11 +8,13 @@ namespace WayCargo.Hosting.Messaging;
 
 public static class MessagingRegistration
 {
-    public static IServiceCollection AddRabbitMqMessaging(this IServiceCollection services, IConfiguration section)
+    public static IServiceCollection AddRabbitMqMessaging(this IServiceCollection services, IConfiguration section,
+        BrokerTopology topology)
     {
         var options = section.Get<RabbitMqOptions>() ?? new();
         options.Validate();
         services.TryAddSingleton(options);
+        services.TryAddSingleton(topology);
         services.TryAddSingleton<RabbitMqConnection>();
         services.TryAddSingleton<RabbitMqPublisher>();
         services.TryAddSingleton<IMessagePublisher>(provider => provider.GetRequiredService<RabbitMqPublisher>());

@@ -95,7 +95,7 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
                         if (fresh.Trip.Version != tripVersion || fresh.Vehicle.Version != vehicleVersion)
                             throw new ContractFailure(ErrorCodes.StaleVersion);
                     }
-                    if (!await CheckpointAsync(message.JobId, lease, key, result, rejection, token))
+                    if (!await CheckpointAsync(message.JobId, lease, key, vehicle.Id, result, rejection, token))
                     {
                         await Finish("Partial", "LeaseExpired");
                         return;
@@ -151,7 +151,7 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
-    private async Task<bool> CheckpointAsync(Guid job, Guid lease, CandidateKey cursor, RecommendationSnapshot? result,
+    private async Task<bool> CheckpointAsync(Guid job, Guid lease, CandidateKey cursor, Guid vehicle, RecommendationSnapshot? result,
         string? rejection, CancellationToken ct)
     {
         await using var connection = await db.OpenConnectionAsync(ct);
@@ -160,11 +160,13 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
         command.Transaction = tx;
         command.CommandText = """
             UPDATE matching.jobs SET last_window=@window,last_cargo=@cargo,processed=processed+1,version=version+1,
+              vehicle_id=COALESCE(vehicle_id,@vehicle),
               rejected=CASE WHEN @reason::text IS NULL THEN rejected ELSE
                 jsonb_set(rejected,ARRAY[@reason],to_jsonb(COALESCE((rejected->>@reason)::int,0)+1)) END
             WHERE id=@job AND lease=@lease AND lease_until > clock_timestamp()
             """;
-        Sql.Bind(command, ("window", cursor.WindowEnd), ("cargo", cursor.Id), ("job", job), ("lease", lease), ("reason", rejection));
+        Sql.Bind(command, ("window", cursor.WindowEnd), ("cargo", cursor.Id), ("job", job), ("lease", lease),
+            ("reason", rejection), ("vehicle", vehicle));
         if (await command.ExecuteNonQueryAsync(ct) == 0) return false;
         if (result is not null)
         {
