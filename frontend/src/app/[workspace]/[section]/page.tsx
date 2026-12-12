@@ -13,9 +13,11 @@ import { DocumentReview } from "@/features/documents/document-review";
 import { DocumentsView } from "@/features/documents/documents-view";
 import { FleetList } from "@/features/fleet/fleet-list";
 import { MatchingView } from "@/features/matching/matching-view";
+import { NotificationsView } from "@/features/notifications/notifications-view";
 import { OrderList } from "@/features/orders/order-list";
 import { AccountOverview } from "@/features/profile/account-overview";
 import { ProfileForm } from "@/features/profile/profile-form";
+import { OwnReviews } from "@/features/reviews/own-reviews";
 import { TripList } from "@/features/trips/trip-list";
 
 type Props = { params: Promise<{ workspace: string; section: string }> };
@@ -40,7 +42,8 @@ export default async function SectionPage(props: Props) {
     <PageHeader title={found.label}>
       {found.id === "fleet" && <Link className="button primary" href="/carrier/fleet/new"><Plus size={18} aria-hidden />Добавить автомобиль</Link>}
     </PageHeader>
-    {found.id === "profile" ? <ProfileForm />
+    {found.id === "profile" ? <div className="stack"><ProfileForm />{found.workspace === "carrier" && <OwnReviews />}</div>
+      : found.id === "notifications" ? <NotificationsView workspace={found.workspace} />
       : found.id === "overview" ? <AccountOverview workspace={found.workspace} />
       : found.id === "cargo" ? <CargoList />
       : found.id === "fleet" ? <FleetList />

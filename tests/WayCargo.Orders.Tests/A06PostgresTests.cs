@@ -92,6 +92,9 @@ public sealed class A06PostgresTests(A06Database fixture) : IClassFixture<A06Dat
         Assert.Equal(HttpStatusCode.NotFound, deniedDriver.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, deniedOutsider.StatusCode);
 
+        using var none = await host.SendAsync(HttpMethod.Get, path, shipper);
+        Assert.Equal(HttpStatusCode.NoContent, none.StatusCode);
+
         using var invalid = await host.SendAsync(HttpMethod.Post, path, shipper, new { rating = 6 }, "invalid");
         Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
         var attempts = await Task.WhenAll(host.SendAsync(HttpMethod.Post, path, shipper, body, "first"),
@@ -104,6 +107,15 @@ public sealed class A06PostgresTests(A06Database fixture) : IClassFixture<A06Dat
         using var replay = await host.SendAsync(HttpMethod.Post, path, shipper, body, winner == first ? "first" : "second");
         Assert.Equal(review, await Read<ReviewReceipt>(replay));
         Assert.Equal(1L, await fixture.Database.ScalarAsync<long>("SELECT count(*) FROM reviews.reviews WHERE order_id=$1", delivered.Id));
+
+        using var own = await host.SendAsync(HttpMethod.Get, path, shipper);
+        var written = await Read<OwnReview>(own);
+        Assert.Equal((5, false), (written.Rating, written.Hidden));
+        foreach (string stranger in new[] { driver, outsider })
+        {
+            using var denied = await host.SendAsync(HttpMethod.Get, path, stranger);
+            Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        }
 
         string publicPath = $"/api/v1/drivers/{delivered.DriverId}/reviews";
         using var listed = await host.SendAsync(HttpMethod.Get, publicPath);
@@ -119,6 +131,8 @@ public sealed class A06PostgresTests(A06Database fixture) : IClassFixture<A06Dat
         Assert.Equal(HttpStatusCode.OK, hidden.StatusCode);
         using var after = await host.SendAsync(HttpMethod.Get, publicPath);
         Assert.Null((await Read<ReviewPage>(after)).Average);
+        using var ownHidden = await host.SendAsync(HttpMethod.Get, path, shipper);
+        Assert.True((await Read<OwnReview>(ownHidden)).Hidden);
         Assert.Equal(1L, await fixture.Database.ScalarAsync<long>("""
             SELECT count(*) FROM administration.audit a JOIN platform.outbox o USING(correlation_id)
             WHERE a.resource_id=$1 AND a.actor_id=$2 AND a.reason=$3 AND o.routing_key='review.moderated.v1'

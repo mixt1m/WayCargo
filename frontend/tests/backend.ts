@@ -10,8 +10,8 @@ export function problem(route: Route, status: number, code: string, headers: Rec
   return route.fulfill({ status, headers, contentType: "application/problem+json", body: JSON.stringify({ status, code }) });
 }
 
-export async function backend(context: BrowserContext, { signedIn = true, roles = profile.roles, handle }: {
-  signedIn?: boolean; roles?: string[]; handle?: (route: Route, call: string) => Promise<void> | undefined;
+export async function backend(context: BrowserContext, { signedIn = true, roles = profile.roles, unread = "0", handle }: {
+  signedIn?: boolean; roles?: string[]; unread?: string; handle?: (route: Route, call: string) => Promise<void> | undefined;
 } = {}) {
   const calls: string[] = [];
   const state = { active: 0, overlapped: false, issued: 0, revoked: 0 };
@@ -24,6 +24,8 @@ export async function backend(context: BrowserContext, { signedIn = true, roles 
   await context.route("**/api/v1/**", async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace("/api/v1", "");
+    // The number in the menu is asked on every page, so only the tests about notifications see the request.
+    if (path === "/notifications" && request.url().endsWith("limit=1")) return route.fulfill({ json: { items: [], nextCursor: null, unreadCount: unread } });
     calls.push(`${request.method()} ${path}`);
     if (path === "/auth/refresh") {
       state.overlapped ||= state.active++ > 0;

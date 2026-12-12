@@ -1,6 +1,5 @@
 import { commandHeaders, readAllPages, readApiResponse } from "@/api/client";
 import { api } from "@/session/session";
-import type { components } from "@/api/generated/waycargo-v1";
 import { newestFirst, type Application } from "./application-model";
 
 export const loadMine = async (signal: AbortSignal) => newestFirst(await readAllPages(async cursor =>
@@ -29,7 +28,3 @@ export async function reject(item: Application, reason: string, key: string): Pr
 export async function withdraw(item: Application, key: string): Promise<void> {
   readApiResponse(await api.POST("/api/v1/transport-applications/{id}/withdraw", { params: command(item, key) }));
 }
-
-export type DriverRating = Pick<components["schemas"]["ReviewPage"], "average" | "count">;
-export const loadRating = async (driverId: string, signal: AbortSignal): Promise<DriverRating> =>
-  readApiResponse(await api.GET("/api/v1/drivers/{id}/reviews", { params: { path: { id: driverId }, query: { limit: 1 } }, signal })).data!;

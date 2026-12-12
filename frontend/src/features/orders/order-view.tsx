@@ -1,22 +1,30 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback } from "react";
 import { ArrowLeft } from "lucide-react";
 import { useResource } from "@/api/use-resource";
 import { PageHeader } from "@/components/layout/app-shell";
 import { Button, Card, ErrorState, Spinner, StatusBadge } from "@/components/ui/primitives";
-import { DriverRating } from "@/features/applications/driver-rating";
 import { DownloadButton } from "@/features/documents/download-button";
+import { DriverRating } from "@/features/reviews/driver-rating";
+import { OrderReview } from "@/features/reviews/order-review";
 import { OrderPosition } from "@/features/tracking/order-position";
 import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
 import { defaultTimeZone, timeZoneLabel } from "@/lib/time-zones";
 import { OrderActions } from "./order-actions";
-import { loadOrder, type LoadedOrder } from "./order-api";
+import { loadOrder, OtherSideError, type LoadedOrder } from "./order-api";
 import { isOpen, orderStates, orderSteps, orderTitle, type OrderLoad, type Side } from "./order-model";
 
 export function OrderPage({ id, side }: { id: string; side: Side }) {
-  const { data, failure, reload, replace } = useResource(useCallback((signal: AbortSignal) => loadOrder(id, side, signal), [id, side]));
+  const router = useRouter();
+  const { data, failure, reload, replace } = useResource(useCallback((signal: AbortSignal) => loadOrder(id, side, signal).catch((error: unknown) => {
+    if (!(error instanceof OtherSideError)) throw error;
+    if (!signal.aborted) router.replace(`/${error.side}/orders/${id}`);
+    // The spinner stays until the other page opens.
+    return new Promise<never>(() => undefined);
+  }), [id, side, router]));
   const back = <Link className="back-link" href={`/${side}/orders`}><ArrowLeft size={16} aria-hidden />Заказы</Link>;
   if (failure) return <>{back}<Card><ErrorState title="Заказ не загрузился"><p>{failure}</p><Button onClick={reload}>Повторить</Button></ErrorState></Card></>;
   if (!data) return <>{back}<Card className="panel"><Spinner /></Card></>;
@@ -41,6 +49,7 @@ function OrderDetails({ loaded, side, refresh }: { loaded: LoadedOrder; side: Si
     <div className="cargo-layout">
       <div className="stack">
         <OrderActions loaded={loaded} side={side} refresh={refresh} />
+        {side === "shipper" && order.state === "Closed" && <OrderReview orderId={order.id} />}
         {side === "shipper" && load && isOpen(view) &&
           <OrderPosition orderId={order.id} confirmed={order.state === "Confirmed"} pickup={load.pickup.point} delivery={load.delivery.point} />}
         {load && <Card className="panel"><h2>Маршрут груза</h2><ol className="timeline">

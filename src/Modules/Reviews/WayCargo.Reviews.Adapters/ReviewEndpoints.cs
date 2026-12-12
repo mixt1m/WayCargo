@@ -6,6 +6,7 @@ using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Infrastructure;
 using WayCargo.BuildingBlocks.Presentation;
 using WayCargo.Identity.Contracts.V1;
+using WayCargo.Orders.Contracts.V1;
 using WayCargo.Reviews.Application;
 using WayCargo.Reviews.Infrastructure;
 
@@ -22,6 +23,8 @@ public static class ReviewEndpoints
             .Accepts<ReviewRequest>("application/json").Produces<ReviewReceipt>(201)
             .ProducesProblem(400).ProducesProblem(401).ProducesProblem(403).ProducesProblem(404)
             .ProducesProblem(409).ProducesProblem(413).ProducesProblem(415).ProducesProblem(422);
+        group.MapGet("/orders/{id:guid}/review", Own).RequireAuthorization().WithName("ReviewOwn")
+            .Produces<OwnReview>().Produces(204).ProducesProblem(401).ProducesProblem(403).ProducesProblem(404);
         group.MapGet("/drivers/{id:guid}/reviews", List).AllowAnonymous().WithName("DriverReviews")
             .Produces<ReviewPage>().ProducesProblem(400);
         group.MapGet("/drivers/{id:guid}/reviews/{reviewId:guid}", Get).AllowAnonymous().WithName("DriverReview")
@@ -43,6 +46,20 @@ public static class ReviewEndpoints
             var result = await commands.CreateAsync(id, request.Rating, request.Comment, key, ct);
             http.Response.Headers.ETag = VersionETag.Format(result.Version);
             return TypedResults.Created($"/api/v1/drivers/{result.DriverId:D}/reviews/{result.Id:D}", result);
+        });
+
+    private static Task<IResult> Own(Guid id, HttpContext http, ICurrentActor current, IActorReader actors,
+        IOrderReadService orders, ReviewStore reviews, CancellationToken ct) =>
+        VersionedRequest.HandleAsync(http, async () =>
+        {
+            var actor = current.UserId ?? throw new ContractFailure(ErrorCodes.Unauthorized);
+            if (await actors.GetAsync(actor, ReadMode.Snapshot, ct) is not { Enabled: true, EmailConfirmed: true })
+                throw new ContractFailure(ErrorCodes.Forbidden);
+            if (await orders.GetAsync(id, ReadMode.Snapshot, ct) is not { } order || order.ShipperId != actor)
+                throw new ContractFailure(ErrorCodes.NotFound);
+            return await reviews.GetOwnAsync(id, actor, ct) is { } review
+                ? (IResult)TypedResults.Ok(review)
+                : TypedResults.NoContent();
         });
 
     private static Task<IResult> List(Guid id, HttpContext http, ReviewStore reviews, CancellationToken ct) =>

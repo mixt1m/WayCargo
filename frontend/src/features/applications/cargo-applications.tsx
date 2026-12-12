@@ -9,12 +9,12 @@ import { useCursorPages, useResource } from "@/api/use-resource";
 import { ConfirmDialog, Dialog } from "@/components/ui/interactive";
 import { Button, Card, CursorPagination, EmptyState, ErrorState, Spinner, StatusBadge, Table } from "@/components/ui/primitives";
 import { ReasonForm } from "@/components/ui/reason-form";
+import { DriverRating } from "@/features/reviews/driver-rating";
 import { formatDateTime, formatRubles, formatWindow } from "@/lib/format";
 import { defaultTimeZone } from "@/lib/time-zones";
 import { api } from "@/session/session";
 import { approve, loadForCargo, reject } from "./application-api";
 import { applicationStates, decisionMessages, reasonText } from "./application-model";
-import { DriverRating } from "./driver-rating";
 
 const loadPublishedMine = async (cursor: string | undefined, signal: AbortSignal) =>
   readApiResponse(await api.GET("/api/v1/cargo/mine", { params: { query: { state: "Published", cursor, limit: 10 } }, signal })).data!;

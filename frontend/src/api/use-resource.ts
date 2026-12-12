@@ -7,7 +7,7 @@ import { errorMessage } from "./errors";
 type State<T> = { load: (signal: AbortSignal) => Promise<T>; attempt: number; data?: T; failure?: string };
 
 // Keeps the cursors of the pages opened so far, because the API only moves forward. `load` must be stable.
-export function useCursorPages<T>(load: (cursor: string | undefined, signal: AbortSignal) => Promise<CursorPage<T>>) {
+export function useCursorPages<P extends CursorPage<unknown>>(load: (cursor: string | undefined, signal: AbortSignal) => Promise<P>) {
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
   const cursor = cursors.at(-1);
   const { data, failure, reload } = useResource(useCallback((signal: AbortSignal) => load(cursor, signal), [load, cursor]));

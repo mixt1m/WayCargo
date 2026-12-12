@@ -21,11 +21,18 @@ export async function loadLoad({ order }: Order, side: Side, signal?: AbortSigna
   return { trip, load: fromTrip(trip, order.id) };
 }
 
+// The links of notifications do not know whether the reader carries or sends the cargo.
+export class OtherSideError extends Error {
+  constructor(public readonly side: Side) { super("Заказ относится к другому кабинету."); }
+}
+
 export type LoadedOrder = { view: Order; etag: string; history: HistoryEntry[]; load?: OrderLoad; trip?: Trip };
 
 export async function loadOrder(id: string, side: Side, signal?: AbortSignal): Promise<LoadedOrder> {
   const path = { id };
   const { data, etag } = readApiResponse(await api.GET("/api/v1/orders/{id}", { params: { path }, signal }));
+  const other = side === "carrier" ? "shipper" : "carrier";
+  if (!isMine(data!, side) && isMine(data!, other)) throw new OtherSideError(other);
   if (!isMine(data!, side)) throw new HttpError(404, { code: "NotFound" } as HttpError["problem"]);
   const [history, load] = await Promise.all([
     readAllPages(async cursor =>

@@ -9,6 +9,7 @@ using WayCargo.Reviews.Application;
 namespace WayCargo.Reviews.Infrastructure;
 
 public sealed record PublicReview(Guid Id, int Rating, string? Comment, DateTimeOffset CreatedAt);
+public sealed record OwnReview(int Rating, string? Comment, DateTimeOffset CreatedAt, bool Hidden);
 public sealed record ReviewPage(IReadOnlyList<PublicReview> Items, string? NextCursor, long Count, decimal? Average);
 public sealed record ReviewModerationResult(Guid Id, Guid OrderId, long Version, bool Hidden);
 
@@ -35,6 +36,19 @@ public sealed class ReviewStore(PostgresUnitOfWork unitOfWork) : IReviewWriter
             """, driver, id);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? Read(reader, 0) : null;
+    }
+
+    // Public reviews do not name their order, so the author reads the own one here, hidden or not.
+    internal async Task<OwnReview?> GetOwnAsync(Guid order, Guid shipper, CancellationToken ct)
+    {
+        await using var command = Command("""
+            SELECT rating,comment,created_at,hidden FROM reviews.reviews WHERE order_id=$1 AND shipper_id=$2
+            """, order, shipper);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new(reader.GetInt32(0), reader.IsDBNull(1) ? null : reader.GetString(1),
+                reader.GetFieldValue<DateTimeOffset>(2), reader.GetBoolean(3))
+            : null;
     }
 
     internal async Task<ReviewModerationResult> GetModerationAsync(Guid id, bool forUpdate, CancellationToken ct)

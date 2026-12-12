@@ -7,6 +7,7 @@ import { ChevronDown, Ellipsis, LogOut, Plus, UserRound } from "lucide-react";
 import { errorMessage } from "@/api/errors";
 import { ActionMenu, DropdownMenu } from "@/components/ui/interactive";
 import { Button, ErrorState, IconButton, Spinner } from "@/components/ui/primitives";
+import { useUnreadCount } from "@/features/notifications/notification-api";
 import { SharingIndicator } from "@/features/tracking/trip-sharing";
 import { allowedWorkspaces, homePath } from "@/session/routes";
 import { retrySession, signOut } from "@/session/session";
@@ -33,6 +34,7 @@ export function WorkspaceShell({ workspace, section, children }: { workspace: Wo
   const pathname = usePathname();
   const [failure, setFailure] = useState<string>();
   const anonymous = session.status === "anonymous";
+  const unread = useUnreadCount(session.status === "ready" && workspace !== "admin");
 
   useEffect(() => {
     if (anonymous) router.replace(`/login?next=${encodeURIComponent(pathname)}`);
@@ -81,6 +83,7 @@ export function WorkspaceShell({ workspace, section, children }: { workspace: Wo
       {items.map(({ id, label: name, icon: Icon }) => <Link key={id} className="nav-item" href={`/${workspace}/${id}`}
         aria-current={section === id ? "page" : undefined}>
         <Icon size={18} strokeWidth={1.75} aria-hidden />{name}
+        {id === "notifications" && unread > 0 && <span className="nav-count">{unread > 99 ? "99+" : unread}<span className="sr-only"> непрочитанных</span></span>}
       </Link>)}
     </div>)}
   </Sidebar>;
