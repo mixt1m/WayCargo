@@ -212,7 +212,14 @@ h2 .row-link { font-size: 17px; }
 .map-line.done { stroke: var(--control-line); }
 .map-line.proposal { stroke: var(--success); stroke-dasharray: 10 8; }
 .map-pin { fill: var(--danger); fill-opacity: 1; stroke: var(--surface); stroke-width: 3; }
+.map .map-truck { display: grid; place-items: center; border: 3px solid var(--surface); border-radius: 50%; color: var(--surface); background: var(--success-ink); box-shadow: var(--popover-shadow); }
+.map .map-truck.stale { background: var(--neutral-icon); }
 .map-note { margin-top: 10px; }
+.position-title { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.sharing { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.sharing .button { flex: none; }
+.sharing .notice { margin-top: 8px; }
+.sharing-indicator { margin-left: auto; margin-right: 16px; }
 .locating { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 14px; }
 .locating p { flex: 1; }
 .route-notes { display: grid; gap: 4px; margin: 14px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 12px; }

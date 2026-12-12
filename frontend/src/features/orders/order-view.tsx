@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/layout/app-shell";
 import { Button, Card, ErrorState, Spinner, StatusBadge } from "@/components/ui/primitives";
 import { DriverRating } from "@/features/applications/driver-rating";
 import { documentLink } from "@/features/documents/document-api";
+import { OrderPosition } from "@/features/tracking/order-position";
 import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
 import { defaultTimeZone, timeZoneLabel } from "@/lib/time-zones";
 import { OrderActions } from "./order-actions";
@@ -41,6 +42,8 @@ function OrderDetails({ loaded, side, refresh }: { loaded: LoadedOrder; side: Si
     <div className="cargo-layout">
       <div className="stack">
         <OrderActions loaded={loaded} side={side} refresh={refresh} />
+        {side === "shipper" && load && isOpen(view) &&
+          <OrderPosition orderId={order.id} confirmed={order.state === "Confirmed"} pickup={load.pickup.point} delivery={load.delivery.point} />}
         {load && <Card className="panel"><h2>Маршрут груза</h2><ol className="timeline">
           <Stop title="Погрузка" stop={load.pickup} /><Stop title="Выгрузка" stop={load.delivery} />
         </ol></Card>}

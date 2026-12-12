@@ -3,6 +3,7 @@ import type { Tone } from "@/components/ui/primitives";
 import type { CargoDetails } from "@/features/cargo/cargo-model";
 import type { Trip } from "@/features/trips/trip-model";
 import { formatDateTime } from "@/lib/format";
+import type { Point } from "@/lib/place";
 import { defaultTimeZone } from "@/lib/time-zones";
 
 type Schemas = components["schemas"];
@@ -41,11 +42,11 @@ export function orderSteps(history: readonly HistoryEntry[]): { label: string; a
   return [...past, ...ahead.map(state => ({ label: stageNames[state] }))];
 }
 
-type LoadStop = { address: string; zone: string; window: { start: string; end: string } };
+type LoadStop = { address: string; point: Point; zone: string; window: { start: string; end: string } };
 export type OrderLoad = { pickup: LoadStop; delivery: LoadStop; pieceCount: number; totalMassKg: string; totalVolumeM3: string };
 
 const loadStop = ({ place, window }: Pick<Schemas["Visit"], "place" | "window">): LoadStop =>
-  ({ address: place.displayAddress, zone: place.timeZoneId, window });
+  ({ address: place.displayAddress, point: place.location, zone: place.timeZoneId, window });
 
 export const fromCargo = (cargo: CargoDetails): OrderLoad =>
   ({ ...cargo, pickup: loadStop(cargo.pickup), delivery: loadStop(cargo.delivery) });

@@ -14,6 +14,8 @@ import { Button, Card, ErrorState, Spinner, StatusBadge } from "@/components/ui/
 import { loadVehicle, type LoadedVehicle } from "@/features/fleet/fleet-api";
 import { loadTone, TruckFigure } from "@/features/fleet/truck-figure";
 import { vehicleGaps, vehicleTitle } from "@/features/fleet/vehicle-model";
+import { stopSharing } from "@/features/tracking/gps-sharing";
+import { TripSharing, useSharing } from "@/features/tracking/trip-sharing";
 import { formatDateTime, formatDecimal, formatDuration, formatKilometres, formatWindow } from "@/lib/format";
 import type { Point } from "@/lib/place";
 import { timeZoneLabel } from "@/lib/time-zones";
@@ -50,6 +52,7 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
   const vehicle = useResource(useCallback((signal: AbortSignal) => loadVehicle(input.vehicleId, signal), [input.vehicleId])).data;
   const stops = useMemo(() => (plan?.stops.map(({ stop }) => stop) ?? input.stops).map(stop => stop.visit.place.location), [plan, input]);
   const next = nextStop(trip);
+  const sharing = useSharing();
 
   async function run(command: Command) {
     setBusy(true);
@@ -64,6 +67,7 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
       onChange({ trip: response.data!, etag: response.etag! });
       setLocating(false);
       setPosition(undefined);
+      if (response.data!.state === "Completed") stopSharing(id);
     } catch (error) {
       if (isStale(error)) {
         try {
@@ -118,6 +122,7 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
     {(state === "Draft" || state === "Planned") && vehicle && <Readiness loaded={vehicle} />}
     <div className="cargo-layout">
       <div className="stack">
+        {state === "Active" && <TripSharing tripId={id} hasOrders={trip.commitments.length > 0} />}
         <Card className="panel">
           {locating && <div className="locating" role="group" aria-label="Текущее место">
             <p>{position ? "Место отмечено." : "Нажмите на карте, где вы сейчас."}</p>
@@ -126,7 +131,8 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
             <Button variant="ghost" onClick={() => { setLocating(false); setPosition(undefined); }}>Отмена</Button>
           </div>}
           <RouteMap label="Карта рейса" stops={stops} lines={plan?.route.lines} completed={completedStops(trip)}
-            pin={position?.location ?? (state === "Active" ? trip.base?.location : undefined)} onPick={locating ? place : undefined} />
+            pin={position?.location ?? (state === "Active" ? trip.base?.location : undefined)}
+            truck={sharing?.tripId === id ? sharing.location : undefined} truckStale={sharing?.status === "paused"} onPick={locating ? place : undefined} />
           {!plan && <p className="muted text-small map-note">Линия маршрута и время прибытия появятся после расчёта.</p>}
         </Card>
         <Card className="panel"><h2>Остановки</h2><Stops trip={trip} /></Card>

@@ -12,6 +12,9 @@ export type RouteMapProps = {
   proposal?: readonly (readonly Point[])[];
   completed?: number;
   pin?: Point;
+  // A moving truck. The map follows it only while it is in view.
+  truck?: Point;
+  truckStale?: boolean;
   onPick?: (point: Point) => void;
 };
 

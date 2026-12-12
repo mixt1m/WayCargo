@@ -4,6 +4,9 @@ export function formatDateTime(isoUtc: string, timeZone: string): string {
   return new Intl.DateTimeFormat(dateLocale, { dateStyle: "medium", timeStyle: "short", timeZone }).format(new Date(isoUtc));
 }
 
+// The viewer's own clock, for events that happen now.
+export const formatClock = (isoUtc: string) => new Date(isoUtc).toLocaleTimeString(dateLocale);
+
 // Wire decimals stay strings: "1240.500" becomes "1 240,5".
 export function formatDecimal(value: string): string {
   const [whole, fraction = ""] = value.split(".");

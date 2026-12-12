@@ -7,6 +7,7 @@ import { ChevronDown, Ellipsis, LogOut, Plus, UserRound } from "lucide-react";
 import { errorMessage } from "@/api/errors";
 import { ActionMenu, DropdownMenu } from "@/components/ui/interactive";
 import { Button, ErrorState, IconButton, Spinner } from "@/components/ui/primitives";
+import { SharingIndicator } from "@/features/tracking/trip-sharing";
 import { allowedWorkspaces, homePath } from "@/session/routes";
 import { retrySession, signOut } from "@/session/session";
 import { useSession } from "@/session/use-session";
@@ -90,6 +91,7 @@ export function WorkspaceShell({ workspace, section, children }: { workspace: Wo
         onValueChange={value => router.push(`/${value}/overview`)}
         trigger={<Button variant="secondary">{label}<ChevronDown size={16} aria-hidden /></Button>} />
       : <strong>{label}</strong>}
+    <SharingIndicator />
     <Clock />
   </Header>;
 
