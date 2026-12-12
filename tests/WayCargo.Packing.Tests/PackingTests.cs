@@ -36,7 +36,7 @@ public sealed class PackingTests(ITestOutputHelper output)
 
     // Independent fixtures already have canonical set order.
     private static PackingPlan Plan(PackingInput input, params Placement[] places) =>
-        new("extreme-points-v1", WireJson.Sha256(input),
+        new("extreme-points-v2", WireJson.Sha256(input),
             [.. input.RemainingMoves.Zip(places, (m, at) => new PackingStep(m, at))]);
 
     private static Verification Verify(PackingInput input, params Placement[] places) =>
@@ -256,6 +256,98 @@ public sealed class PackingTests(ITestOutputHelper output)
         input = Input([Piece(1)], 1, -1);
         Assert.Contains("ForbiddenOrientation", Verify(input, At(1) with { Orientation = Orientation.XZY },
             At(1)).Violations);
+    }
+
+    private static VehicleSpecSnapshot Truck => new(Id(1000), 1, Id(1001), true, "Box",
+        new(6200, 2400, 2400), new(0, 0, 2400, 2300), 5000, 12_000, null, 7000,
+        [new(-1000, 3500, 6500), new(4800, 3500, 9000)], null, []);
+
+    private static VehicleSpecSnapshot Van => new(Id(1000), 1, Id(1001), true, "Box",
+        new(4000, 2000, 2000), new(0, 0, 2000, 1900), 1000, 3500, null, 2500,
+        [new(-300, 1300, 2000), new(4000, 1200, 2100)], null, []);
+
+    private static ImmutableArray<Piece> Boxes(int first, int count, int x, int y, int z, decimal mass, bool stackable = true) =>
+        [.. Enumerable.Range(first, count).Select(n => Piece(n, x, y, z) with
+        {
+            MassKg = mass, MaxTopMassKg = stackable ? mass * 4 : null, Stackable = stackable,
+            AllowedOrientations = [Orientation.XYZ, Orientation.YXZ]
+        })];
+
+    private static PackingInput Haul(VehicleSpecSnapshot vehicle, params ImmutableArray<Piece>[] cargo) => new(vehicle,
+        [.. cargo.SelectMany(pieces => pieces)], [],
+        [.. cargo.SelectMany((pieces, i) => LoadingOrder.AtStop(Id(100 + i), Id(500 + i), LoadOperation.Pickup, pieces)),
+         .. cargo.SelectMany((pieces, i) => LoadingOrder.AtStop(Id(200 + i), Id(500 + i), LoadOperation.Delivery, pieces))]);
+
+    public static TheoryData<string, int, int, int, int, int, bool> ManyPieces => new()
+    {
+        { "Van", 6, 800, 600, 500, 35, true },
+        { "Van", 24, 600, 400, 400, 25, true },
+        { "Van", 100, 400, 300, 300, 8, true },
+        { "Truck", 6, 1200, 800, 1000, 200, false },
+        { "Truck", 12, 1200, 800, 1000, 400, false },
+        { "Truck", 40, 600, 400, 400, 100, true },
+        { "Truck", 128, 600, 400, 400, 30, true }
+    };
+
+    [Theory]
+    [MemberData(nameof(ManyPieces))]
+    public void ManyIdenticalPiecesOfOneCargoFit(string body, int count, int x, int y, int z, int mass, bool stackable)
+    {
+        var input = Haul(body == "Van" ? Van : Truck, Boxes(1, count, x, y, z, mass, stackable));
+        long start = Stopwatch.GetTimestamp();
+        var result = Solve(input);
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{body} {count}: {result.Status} {string.Join(',', result.Reasons)} {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0}ms"));
+        Assert.Equal(PackingStatus.Feasible, result.Status);
+        Assert.True(new LoadPlanVerifier().Verify(input, result.Plan!, default).Passed);
+    }
+
+    [Fact]
+    public void TwoCargoesOfManyPiecesUnloadInEitherOrder()
+    {
+        var input = Haul(Truck, Boxes(1, 10, 800, 600, 500, 50), Boxes(20, 12, 600, 400, 400, 30));
+        long start = Stopwatch.GetTimestamp();
+        Assert.Equal(PackingStatus.Feasible, Solve(input).Status);
+        var crossed = input.RemainingMoves;
+        input = input with { RemainingMoves = [.. crossed.Take(22), .. crossed.Skip(32), .. crossed.Skip(22).Take(10)] };
+        Assert.Equal(PackingStatus.Feasible, Solve(input).Status);
+        output.WriteLine($"{Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0}ms");
+    }
+
+    [Theory]
+    [InlineData(24, 8)]
+    [InlineData(30, 4)]
+    public void FirstCargoLeavesFloorForTheOneCollectedOnTheWay(int books, int machines)
+    {
+        // The second cargo is picked up later and leaves earlier, so it must stand closer to the door.
+        var far = Boxes(1, books, 600, 400, 400, 15);
+        var near = Boxes(50, machines, 800, 600, 600, 30);
+        var input = Haul(Van, far, near);
+        input = input with { RemainingMoves = [.. input.RemainingMoves.Take(books + machines),
+            .. input.RemainingMoves.Skip(2 * books + machines), .. input.RemainingMoves.Skip(books + machines).Take(books)] };
+        long start = Stopwatch.GetTimestamp();
+        var result = Solve(input);
+        output.WriteLine($"Van {books}+{machines}: {result.Status} {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0}ms");
+        Assert.Equal(PackingStatus.Feasible, result.Status);
+    }
+
+    [Fact]
+    public void PalletsBeyondTheFloorAreNotPlaced()
+    {
+        // Nine pallets that cannot be stacked need more floor than the van has.
+        var input = Haul(Van, Boxes(1, 9, 1200, 800, 700, 50, stackable: false));
+        long start = Stopwatch.GetTimestamp();
+        var result = Solve(input);
+        output.WriteLine($"Van impossible: {result.Reasons[0]} {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0}ms");
+        Assert.Equal(PackingStatus.NotFoundWithinBudget, result.Status);
+    }
+
+    [Fact]
+    public void LargePiecesGoInFirstAndTheLastLoadedComesOutFirst()
+    {
+        ImmutableArray<Piece> pieces = [Piece(1, 500), Piece(2, 2000), Piece(3, 500) with { MassKg = 300 }];
+        Assert.Equal([Id(2), Id(3), Id(1)], LoadingOrder.AtStop(Id(9), Id(8), LoadOperation.Pickup, pieces).Select(m => m.PieceId));
+        Assert.Equal([Id(1), Id(3), Id(2)], LoadingOrder.AtStop(Id(9), Id(8), LoadOperation.Delivery, pieces).Select(m => m.PieceId));
     }
 
     [Theory]

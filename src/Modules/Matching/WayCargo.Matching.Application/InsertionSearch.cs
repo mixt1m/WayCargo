@@ -158,8 +158,9 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             if (capacity.IsDefault) { failure = ErrorCodes.ProvenInfeasible; continue; }
 
             var moves = stops.Where(s => s.CargoId.HasValue && s.State is StopState.Pending or StopState.Arrived)
-                .SelectMany(s => catalog[s.CargoId!.Value].Pieces.Select(p => new Move(s.Id, s.CargoId.Value, p.Id,
-                    s.Kind == StopKind.Pickup ? LoadOperation.Pickup : LoadOperation.Delivery))).ToImmutableArray();
+                .SelectMany(s => LoadingOrder.AtStop(s.Id, s.CargoId!.Value,
+                    s.Kind == StopKind.Pickup ? LoadOperation.Pickup : LoadOperation.Delivery,
+                    catalog[s.CargoId.Value].Pieces)).ToImmutableArray();
             var relevant = moves.Select(m => m.PieceId).Concat(trip.Onboard.Select(p => p.PieceId)).ToHashSet();
             PackingInput input = new(vehicle, [.. catalog.Values.SelectMany(c => c.Pieces).Where(p => relevant.Contains(p.Id))],
                 trip.Onboard, moves);

@@ -39,9 +39,9 @@ public sealed class TripReplanner(ITripStore store, TripPlanner planner,
 
         var cargoById = commitments.ToDictionary(item => item.Cargo.Id, item => item.Cargo);
         var moves = stops.Where(stop => stop.State == StopState.Pending && stop.CargoId.HasValue)
-            .SelectMany(stop => cargoById[stop.CargoId!.Value].Pieces.Select(piece =>
-                new Move(stop.Id, stop.CargoId.Value, piece.Id,
-                    stop.Kind == StopKind.Pickup ? LoadOperation.Pickup : LoadOperation.Delivery)))
+            .SelectMany(stop => LoadingOrder.AtStop(stop.Id, stop.CargoId!.Value,
+                stop.Kind == StopKind.Pickup ? LoadOperation.Pickup : LoadOperation.Delivery,
+                cargoById[stop.CargoId.Value].Pieces))
             .ToImmutableArray();
         var relevantPieces = moves.Select(move => move.PieceId)
             .Concat(current.Onboard.Select(placement => placement.PieceId)).ToHashSet();

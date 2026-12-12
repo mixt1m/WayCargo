@@ -85,7 +85,7 @@ internal sealed class DemoScenario(DemoClient client, DemoProgress progress, str
         progress.Report("Completing past orders...");
         var tomorrow = now.AddDays(1);
         var finished = await DeliverAsync(ivan, ivanVan, olga, Moscow, Tver, Moscow, Tver,
-            Load("Образцы тканей", 2, 180, new(1200, 800, 900), 14_500), ct);
+            Load("Образцы тканей", 6, 35, new(800, 600, 500), 14_500), ct);
         await CloseAsync(finished, olga, 5, "Всё привезли вовремя, упаковка целая.", ct);
         await FinishTripAsync(ivan, finished.TripId, ct);
 
@@ -113,19 +113,19 @@ internal sealed class DemoScenario(DemoClient client, DemoProgress progress, str
         progress.Report("Planning the next trips and offers...");
         var north = await PlanTripAsync(ivan, ivanVan, [Moscow, Tver, Volochyok, Petersburg], tomorrow, ct);
         await ConfirmAsync(ivan, north, dmitry, Tver, Volochyok, tomorrow,
-            Load("Офисная техника", 2, 150, new(1200, 800, 1000), 26_500), ct);
+            Load("Офисная техника", 8, 30, new(800, 600, 600), 26_500), ct);
         var northTwo = await PlanTripAsync(marina, marinaTruck, [Moscow, Tver, Petersburg], tomorrow, ct);
 
         // Two carriers compete for one load, the shipper has not chosen yet.
         var contested = await PublishAsync(olga, Moscow, Petersburg, tomorrow,
-            Load("Книги для библиотек", 2, 200, new(1200, 800, 800), 29_900), ct);
+            Load("Книги для библиотек", 24, 15, new(600, 400, 400), 29_900), ct);
         await ApplyAsync(ivan, north, contested, ct);
         await ApplyAsync(marina, northTwo, contested, ct);
 
         progress.Report("Filling the catalog...");
         await PublishAsync(olga, Vladimir, Kazan, now, Load("Кабель на паллетах", 2, 420, new(1200, 800, 900), 31_000), ct);
-        await PublishAsync(dmitry, NizhnyNovgorod, Cheboksary, now, Load("Бытовая химия", 2, 310, new(1200, 800, 1200), 12_800), ct);
-        await PublishAsync(dmitry, Tver, Petersburg, tomorrow, Load("Посуда", 2, 170, new(1200, 800, 1000), 18_400), ct);
+        await PublishAsync(dmitry, NizhnyNovgorod, Cheboksary, now, Load("Бытовая химия", 24, 20, new(600, 400, 400), 12_800), ct);
+        await PublishAsync(dmitry, Tver, Petersburg, tomorrow, Load("Посуда", 16, 18, new(600, 400, 400), 18_400), ct);
         await PublishAsync(olga, Tula, Voronezh, tomorrow.AddDays(1), Load("Строительные смеси", 2, 900, new(1200, 800, 900), 27_500), ct);
         await PublishAsync(dmitry, Moscow, Kazan, tomorrow.AddDays(2), Load("Запчасти", 2, 380, new(1200, 800, 1100), 39_000), ct);
         await CreateDraftAsync(olga, Moscow, Vladimir, tomorrow.AddDays(3), Load("Выставочные стенды", 2, 140, new(2000, 800, 1200), 15_000), ct);

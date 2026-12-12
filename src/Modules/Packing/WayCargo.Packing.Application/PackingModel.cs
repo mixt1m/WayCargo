@@ -11,7 +11,7 @@ namespace WayCargo.Packing.Application;
 
 internal static class PackingModel
 {
-    internal const string Version = "extreme-points-v1";
+    internal const string Version = "extreme-points-v2";
     internal const int MaxPieces = 128;
 
     internal static BigInteger Volume(SizeMm s) => (BigInteger)s.LengthMm * s.WidthMm * s.HeightMm;
