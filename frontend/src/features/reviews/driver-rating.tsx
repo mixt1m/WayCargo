@@ -15,7 +15,7 @@ export function DriverRating({ driverId }: { driverId: string }) {
   if (!data) return <span className="muted">…</span>;
   if (!data.average) return <>Новый перевозчик<small>отзывов пока нет</small></>;
   return <><span className="rating"><Star size={16} aria-label="Рейтинг" />{formatDecimal(Number(data.average).toFixed(1))}</span>
-    <Dialog trigger={<button type="button" className="text-button">отзывов: {formatDecimal(data.count)}</button>} title="Отзывы о перевозчике" description="Отзывы отправителей после завершённых заказов.">
+    <Dialog trigger={<button type="button" className="link-button">отзывов: {formatDecimal(data.count)}</button>} title="Отзывы о перевозчике" description="Отзывы отправителей после завершённых заказов.">
       <ReviewList driverId={driverId} />
     </Dialog></>;
 }

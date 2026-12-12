@@ -21,7 +21,7 @@ export function Card({ className = "", ...props }: ComponentProps<"section">) {
 }
 
 export function StatCard({ label, value, note, icon, tone = "accent" }: {
-  label: string; value: ReactNode; note: string; icon: ReactNode; tone?: Tone;
+  label: ReactNode; value: ReactNode; note: string; icon: ReactNode; tone?: Tone;
 }) {
   return <Card className="stat">
     <div><h2>{label}</h2><strong>{value}</strong><p>{note}</p></div>

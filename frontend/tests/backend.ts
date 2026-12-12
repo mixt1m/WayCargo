@@ -45,6 +45,8 @@ export async function backend(context: BrowserContext, { signedIn = true, roles 
       if (request.headers().authorization !== `Bearer token-${state.issued}` || state.issued <= state.revoked) return problem(route, 401, "Unauthorized");
       return route.fulfill({ json: { ...profile, roles }, headers: { ETag: '"1"' } });
     }
+    // Pages whose data a test does not care about get empty lists.
+    if (!handle && request.method() === "GET") return route.fulfill({ json: { items: [], nextCursor: null, unreadCount: unread } });
     return handle?.(route, `${request.method()} ${path}`) ?? route.fulfill({ status: 204 });
   });
   return { calls, state };

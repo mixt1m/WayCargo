@@ -17,6 +17,8 @@ const operations: Record<string, string> = {
 // The API writes this constant itself when a document is approved.
 const reasonOf = ({ operation, reason }: AuditEntry) => operation === "document.approved" ? "Проверен вручную" : reason;
 
+export const operationName = ({ operation }: AuditEntry) => operations[operation] ?? operation;
+
 export function AuditLog() {
   const { data, failure, reload, isFirst, onPrevious, onNext } = useCursorPages(loadAudit);
   if (failure) return <Card><ErrorState title="Журнал не загрузился"><p>{failure}</p><Button onClick={reload}>Повторить</Button></ErrorState></Card>;
@@ -27,7 +29,7 @@ export function AuditLog() {
     <Table label="Административный аудит">
       <thead><tr><th scope="col">Действие</th><th scope="col">Причина</th><th scope="col">Администратор</th><th scope="col">Когда</th></tr></thead>
       <tbody>{data.items.map(item => <tr key={item.id}>
-        <th scope="row">{operations[item.operation] ?? item.operation}
+        <th scope="row">{operationName(item)}
           {item.userName && <small>{item.userName}</small>}
           {item.operation === "dispute.resolved.v1" && <small><Link href={`/admin/disputes/${item.resourceId}`}>Открыть спор</Link></small>}</th>
         <td><p className="cell-text">{reasonOf(item)}</p></td>

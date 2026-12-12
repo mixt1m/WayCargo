@@ -19,7 +19,9 @@ import { FleetList } from "@/features/fleet/fleet-list";
 import { MatchingView } from "@/features/matching/matching-view";
 import { NotificationsView } from "@/features/notifications/notifications-view";
 import { OrderList } from "@/features/orders/order-list";
-import { AccountOverview } from "@/features/profile/account-overview";
+import { AdminOverview } from "@/features/overview/admin-overview";
+import { CarrierOverview } from "@/features/overview/carrier-overview";
+import { ShipperOverview } from "@/features/overview/shipper-overview";
 import { ProfileForm } from "@/features/profile/profile-form";
 import { OwnReviews } from "@/features/reviews/own-reviews";
 import { TripList } from "@/features/trips/trip-list";
@@ -48,7 +50,7 @@ export default async function SectionPage(props: Props) {
     </PageHeader>
     {found.id === "profile" ? <div className="stack"><ProfileForm />{found.workspace === "carrier" && <OwnReviews />}</div>
       : found.id === "notifications" ? <NotificationsView workspace={found.workspace} />
-      : found.id === "overview" ? <AccountOverview workspace={found.workspace} />
+      : found.id === "overview" ? (found.workspace === "carrier" ? <CarrierOverview /> : found.workspace === "shipper" ? <ShipperOverview /> : <AdminOverview />)
       : found.id === "cargo" ? <CargoList />
       : found.id === "fleet" ? <FleetList />
       : found.id === "trips" ? <TripList />
