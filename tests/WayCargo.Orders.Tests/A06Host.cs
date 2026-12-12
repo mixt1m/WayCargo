@@ -66,6 +66,7 @@ internal sealed class A06Host(WebApplication app, HttpClient client) : IAsyncDis
         builder.Configuration["Identity:Jwt:SigningKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         scenario.Register(builder.Services, new OrdersSettings());
         builder.Services.RemoveAll<IActorReader>();
+        builder.Services.RemoveAll<IContactReader>();
         builder.Services.RemoveAll<ICurrentActor>();
         builder.Services.RemoveAll<IDocumentReader>();
         builder.Services.AddIdentityModule(builder.Configuration);

@@ -1902,6 +1902,10 @@ export interface components {
         OrderCancelRequest: {
             reason: string;
         };
+        OrderContact: {
+            displayName: string;
+            phone: null | string;
+        };
         OrderHistoryEntry: {
             /** Format: uuid */
             actorId: null | string;
@@ -1940,6 +1944,8 @@ export interface components {
         OrderView: {
             /** Format: uuid */
             applicationId: string;
+            cargoTitle: null | string;
+            contact: null | components["schemas"]["OrderContact"];
             /** Format: date-time */
             deliveredAt: null | string;
             /** Format: uuid */

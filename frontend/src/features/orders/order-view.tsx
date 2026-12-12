@@ -13,7 +13,7 @@ import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib
 import { defaultTimeZone, timeZoneLabel } from "@/lib/time-zones";
 import { OrderActions } from "./order-actions";
 import { loadOrder, type LoadedOrder } from "./order-api";
-import { orderStates, orderSteps, type OrderLoad, type Side } from "./order-model";
+import { isOpen, orderStates, orderSteps, orderTitle, type OrderLoad, type Side } from "./order-model";
 
 export function OrderPage({ id, side }: { id: string; side: Side }) {
   const { data, failure, reload, replace } = useResource(useCallback((signal: AbortSignal) => loadOrder(id, side, signal), [id, side]));
@@ -34,10 +34,10 @@ export function OrderPage({ id, side }: { id: string; side: Side }) {
 
 function OrderDetails({ loaded, side, refresh }: { loaded: LoadedOrder; side: Side; refresh: () => Promise<void> }) {
   const { view, load, history } = loaded;
-  const { order, price, evidenceId, hasOpenDispute } = view;
+  const { order, price, evidenceId, hasOpenDispute, contact } = view;
   const { label, tone } = orderStates[order.state];
   return <>
-    <PageHeader title={load?.title ?? `Заказ от ${formatDateTime(order.confirmedAt, defaultTimeZone)} МСК`} />
+    <PageHeader title={orderTitle(view)} />
     <div className="cargo-layout">
       <div className="stack">
         <OrderActions loaded={loaded} side={side} refresh={refresh} />
@@ -61,11 +61,16 @@ function OrderDetails({ loaded, side, refresh }: { loaded: LoadedOrder; side: Si
             <div><dt>Объём</dt><dd>{formatDecimal(load.totalVolumeM3)} м³</dd></div>
           </>}
           {side === "carrier"
-            ? <div><dt>Рейс</dt><dd><Link href={`/carrier/trips/${order.tripId}`}>Открыть</Link></dd></div>
+            ? <>
+              <div><dt>Рейс</dt><dd><Link href={`/carrier/trips/${order.tripId}`}>Открыть</Link></dd></div>
+              <div><dt>Отправитель</dt><dd>{contact?.displayName ?? "—"}</dd></div>
+            </>
             : <>
               <div><dt>Груз</dt><dd><Link href={`/shipper/cargo/${order.cargoId}`}>Открыть</Link></dd></div>
-              <div><dt>Перевозчик</dt><dd><DriverRating driverId={order.driverId} /></dd></div>
+              <div><dt>Перевозчик</dt><dd>{contact?.displayName ?? "—"}</dd></div>
+              <div><dt>Рейтинг</dt><dd><DriverRating driverId={order.driverId} /></dd></div>
             </>}
+          {isOpen(view) && <div><dt>Телефон</dt><dd>{contact?.phone ? <a href={`tel:${contact.phone.replace(/[^+\d]/g, "")}`}>{contact.phone}</a> : "не указан"}</dd></div>}
         </dl>
         {hasOpenDispute && <p className="notice tone-warning">По заказу открыт спор. Пока его не решит администратор, заказ не закроется.</p>}
         {evidenceId && <Evidence id={evidenceId} />}

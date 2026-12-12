@@ -2,6 +2,8 @@ import type { components } from "@/api/generated/waycargo-v1";
 import type { Tone } from "@/components/ui/primitives";
 import type { CargoDetails } from "@/features/cargo/cargo-model";
 import type { Trip } from "@/features/trips/trip-model";
+import { formatDateTime } from "@/lib/format";
+import { defaultTimeZone } from "@/lib/time-zones";
 
 type Schemas = components["schemas"];
 export type Order = Schemas["OrderView"];
@@ -17,6 +19,7 @@ export const orderStates: Record<OrderState, { label: string; tone: Tone }> = {
   Closed: { label: "Завершён", tone: "neutral" },
   Cancelled: { label: "Отменён", tone: "danger" },
 };
+export const orderTitle = ({ cargoTitle, order }: Order) => cargoTitle ?? `Заказ от ${formatDateTime(order.confirmedAt, defaultTimeZone)} МСК`;
 export const isOpen = ({ order }: Order) => order.state !== "Closed" && order.state !== "Cancelled";
 
 const stages: OrderState[] = ["Confirmed", "Loaded", "InTransit", "Delivered", "Closed"];
@@ -39,7 +42,7 @@ export function orderSteps(history: readonly HistoryEntry[]): { label: string; a
 }
 
 type LoadStop = { address: string; zone: string; window: { start: string; end: string } };
-export type OrderLoad = { title: string; pickup: LoadStop; delivery: LoadStop; pieceCount: number; totalMassKg: string; totalVolumeM3: string };
+export type OrderLoad = { pickup: LoadStop; delivery: LoadStop; pieceCount: number; totalMassKg: string; totalVolumeM3: string };
 
 const loadStop = ({ place, window }: Pick<Schemas["Visit"], "place" | "window">): LoadStop =>
   ({ address: place.displayAddress, zone: place.timeZoneId, window });
@@ -47,12 +50,11 @@ const loadStop = ({ place, window }: Pick<Schemas["Visit"], "place" | "window">)
 export const fromCargo = (cargo: CargoDetails): OrderLoad =>
   ({ ...cargo, pickup: loadStop(cargo.pickup), delivery: loadStop(cargo.delivery) });
 
-// The API hides the cargo from its carrier after the publication. The trip keeps its load and addresses, but not the title.
+// The API hides the cargo from its carrier after the publication, so the load and addresses come from the trip.
 export function fromTrip(trip: Trip, orderId: string): OrderLoad | undefined {
   const cargo = trip.commitments.find(item => item.orderId === orderId)?.cargo;
   if (!cargo) return undefined;
-  const [pickup, delivery] = [loadStop(cargo.pickup), loadStop(cargo.delivery)];
-  return { ...cargo, pickup, delivery, pieceCount: cargo.pieces.length, title: `${pickup.address} — ${delivery.address}` };
+  return { ...cargo, pickup: loadStop(cargo.pickup), delivery: loadStop(cargo.delivery), pieceCount: cargo.pieces.length };
 }
 
 // Pickup and delivery are marked strictly in the order of the trip.

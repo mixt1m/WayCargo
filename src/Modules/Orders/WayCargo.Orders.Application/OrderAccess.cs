@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Domain;
+using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Identity.Contracts.V1;
 using WayCargo.Orders.Contracts.V1;
 using WayCargo.Orders.Domain;
@@ -10,25 +11,38 @@ using WayCargo.Trips.Contracts.V1;
 namespace WayCargo.Orders.Application;
 
 public sealed record OrderView(OrderAccessSnapshot Order, Guid ApplicationId, Money Price, DateTimeOffset UpdatedAt,
-    DateTimeOffset? DeliveredAt, Guid? EvidenceId, bool HasOpenDispute, string? Reason);
+    DateTimeOffset? DeliveredAt, Guid? EvidenceId, bool HasOpenDispute, string? Reason,
+    string? CargoTitle, OrderContact? Contact);
+
+// The other participant, as the viewer sees them. Lists and administrators get none.
+public sealed record OrderContact(string DisplayName, string? Phone);
 
 public sealed class OrderAccess(IOrderStore store, ICurrentActor current, IActorReader actors,
-    ITripSnapshotReader trips, IOrdersScope scope) : IOrderReadService, ITrackingAccessPolicy
+    ITripSnapshotReader trips, IOrdersScope scope, ICargoTitleReader cargo, IContactReader contacts) : IOrderReadService, ITrackingAccessPolicy
 {
     internal Guid? ActorId => current.UserId;
 
     public async Task<OrderAccessSnapshot?> GetAsync(Guid orderId, ReadMode mode, CancellationToken ct) =>
         (await store.ReadOrderAsync(orderId, mode, ct))?.Access();
 
-    public async Task<OrderView> DetailAsync(Guid id, bool administrator, CancellationToken ct) =>
-        View(await RequireVisibleAsync(id, administrator, ct));
+    public async Task<OrderView> DetailAsync(Guid id, bool administrator, CancellationToken ct)
+    {
+        var order = await RequireVisibleAsync(id, administrator, ct);
+        var view = (await ViewsAsync([order], ct))[0];
+        Guid? other = current.UserId == order.DriverId ? order.ShipperId
+            : current.UserId == order.ShipperId ? order.DriverId : null;
+        if (other is not { } userId || await contacts.GetAsync(userId, ct) is not { } contact) return view;
+        // The phone is for arranging the delivery, so it is hidden again once the order ends.
+        bool ended = order.State is OrderState.Closed or OrderState.Cancelled;
+        return view with { Contact = new(contact.DisplayName, ended ? null : contact.Phone) };
+    }
 
     public async Task<ImmutableArray<OrderView>> ListAsync(Guid? after, int limit, CancellationToken ct)
     {
         var actor = await CurrentAsync(ReadMode.Snapshot, ct);
         var rows = await store.ListOrdersAsync(actor.Id, actor.Roles.Contains(BusinessRole.Driver),
             actor.Roles.Contains(BusinessRole.Shipper), false, after, limit, ct);
-        return [.. rows.Select(View)];
+        return await ViewsAsync(rows, ct);
     }
 
     public async Task<ImmutableArray<OrderView>> ListForAdministrationAsync(Guid? after, int limit, CancellationToken ct)
@@ -36,7 +50,7 @@ public sealed class OrderAccess(IOrderStore store, ICurrentActor current, IActor
         var actor = await CurrentAsync(ReadMode.Snapshot, ct);
         if (!actor.Roles.Contains(BusinessRole.Administrator)) throw new ContractFailure(ErrorCodes.Forbidden);
         var rows = await store.ListOrdersAsync(actor.Id, false, false, true, after, limit, ct);
-        return [.. rows.Select(View)];
+        return await ViewsAsync(rows, ct);
     }
 
     public async Task<ImmutableArray<OrderHistoryEntry>> HistoryAsync(Guid id, long after, int limit, bool administrator, CancellationToken ct)
@@ -88,6 +102,11 @@ public sealed class OrderAccess(IOrderStore store, ICurrentActor current, IActor
         return now > order.ConfirmedAt ? new(order.ConfirmedAt, now) : null;
     }
 
-    private static OrderView View(OrderRecord order) => new(order.Access(), order.ApplicationId, order.Price,
-        order.UpdatedAt, order.DeliveredAt, order.EvidenceId, order.HasOpenDispute, order.Reason);
+    private async Task<ImmutableArray<OrderView>> ViewsAsync(ImmutableArray<OrderRecord> orders, CancellationToken ct)
+    {
+        var titles = await cargo.GetAsync([.. orders.Select(order => order.CargoId).Distinct()], ct);
+        return [.. orders.Select(order => new OrderView(order.Access(), order.ApplicationId, order.Price, order.UpdatedAt,
+            order.DeliveredAt, order.EvidenceId, order.HasOpenDispute, order.Reason,
+            titles.GetValueOrDefault(order.CargoId), null))];
+    }
 }

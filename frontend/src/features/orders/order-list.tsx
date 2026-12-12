@@ -8,7 +8,7 @@ import { Button, Card, CursorPagination, EmptyState, ErrorState, Spinner, Status
 import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
 import { defaultTimeZone, timeZoneLabel } from "@/lib/time-zones";
 import { loadLoad, loadOrders } from "./order-api";
-import { isOpen, orderStates, type Order, type OrderLoad, type Side } from "./order-model";
+import { isOpen, orderStates, orderTitle, type Order, type OrderLoad, type Side } from "./order-model";
 
 const PAGE_SIZE = 20;
 
@@ -43,7 +43,7 @@ function Row({ item, side }: { item: Order; side: Side }) {
   const { label, tone } = orderStates[item.order.state];
   const when = (stop?: OrderLoad["pickup"]) => <td>{stop ? <>{formatWindow(stop.window, stop.zone)}<small>{timeZoneLabel(stop.zone)}</small></> : "—"}</td>;
   return <tr>
-    <th scope="row"><Link className="row-link" href={`/${side}/orders/${item.order.id}`}>{load?.title ?? "Заказ"}</Link>
+    <th scope="row"><Link className="row-link" href={`/${side}/orders/${item.order.id}`}>{orderTitle(item)}</Link>
       <small>от {formatDateTime(item.order.confirmedAt, defaultTimeZone)} МСК{load && ` · ${formatDecimal(load.totalMassKg)} кг`}</small></th>
     {when(load?.pickup)}
     {when(load?.delivery)}

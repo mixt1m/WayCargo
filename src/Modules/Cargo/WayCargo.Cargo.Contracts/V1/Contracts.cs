@@ -45,6 +45,11 @@ public interface ICargoReadService
         CancellationToken ct);
 }
 
+public interface ICargoTitleReader
+{
+    Task<ImmutableDictionary<Guid, string>> GetAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct);
+}
+
 public interface ICargoAssignmentPort
 {
     Task AssignAsync(Guid cargoId, long expectedVersion, Guid orderId, CancellationToken ct);

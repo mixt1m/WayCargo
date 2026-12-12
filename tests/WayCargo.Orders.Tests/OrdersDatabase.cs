@@ -44,8 +44,13 @@ internal sealed class TestCurrentActor : ICurrentActor { public Guid? UserId { g
 // the same transaction as Orders. These are not end-to-end tests of the real Cargo/Trips modules.
 internal sealed class SqlPorts(PostgresUnitOfWork scope, Scenario scenario) : IActorReader, ICargoReadService,
     IVehicleReadService, ITripSnapshotReader, IDocumentReader, ICargoAssignmentPort, ITripPlanPort,
-    IRecommendationReader, IRecommendationRevalidator, ITripReplanner, ITripOrderLifecyclePort
+    IRecommendationReader, IRecommendationRevalidator, ITripReplanner, ITripOrderLifecyclePort, ICargoTitleReader, IContactReader
 {
+    public Task<ImmutableDictionary<Guid, string>> GetAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct) =>
+        Task.FromResult(cargoIds.ToImmutableDictionary(id => id, _ => "Synthetic cargo"));
+    Task<UserContact?> IContactReader.GetAsync(Guid userId, CancellationToken ct) =>
+        Task.FromResult<UserContact?>(new(userId == scenario.Shipper ? "Synthetic Shipper" : "Synthetic Driver", "+7 900 000-00-00"));
+
     public async Task<T?> Read<T>(Guid id, ReadMode mode, CancellationToken ct)
     {
         if (mode == ReadMode.ForUpdate) scope.RequireTransaction();
@@ -165,6 +170,8 @@ internal sealed class Scenario : IAsyncDisposable
         services.AddScoped<SqlPorts>();
         services.AddScoped<IActorReader>(sp => sp.GetRequiredService<SqlPorts>());
         services.AddScoped<ICargoReadService>(sp => sp.GetRequiredService<SqlPorts>());
+        services.AddScoped<ICargoTitleReader>(sp => sp.GetRequiredService<SqlPorts>());
+        services.AddScoped<IContactReader>(sp => sp.GetRequiredService<SqlPorts>());
         services.AddScoped<IVehicleReadService>(sp => sp.GetRequiredService<SqlPorts>());
         services.AddScoped<ITripSnapshotReader>(sp => sp.GetRequiredService<SqlPorts>());
         services.AddScoped<IDocumentReader>(sp => sp.GetRequiredService<SqlPorts>());

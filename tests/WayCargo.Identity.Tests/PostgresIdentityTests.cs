@@ -222,6 +222,15 @@ public sealed class PostgresIdentityTests(IdentityDatabase fixture) : IClassFixt
         Assert.Null(await outside.ServiceProvider.GetRequiredService<IActorReader>()
             .GetAsync(Guid.CreateVersion7(), ReadMode.Snapshot, CancellationToken.None));
 
+        var contacts = outside.ServiceProvider.GetRequiredService<IContactReader>();
+        var contact = await contacts.GetAsync(session.UserId, CancellationToken.None);
+        Assert.False(string.IsNullOrWhiteSpace(contact!.DisplayName));
+        Assert.Null(contact.Phone);
+        await Database.ScalarAsync<object>(
+            "UPDATE identity.users SET phone_number = '+7 900 000-00-00' WHERE id = $1", session.UserId);
+        Assert.Equal(contact with { Phone = "+7 900 000-00-00" }, await contacts.GetAsync(session.UserId, CancellationToken.None));
+        Assert.Null(await contacts.GetAsync(Guid.CreateVersion7(), CancellationToken.None));
+
         static Task<bool> Run(AsyncServiceScope scope, Func<IActorReader, CancellationToken, Task<bool>> work) =>
             scope.ServiceProvider.GetRequiredService<PostgresUnitOfWork>().ExecuteAsync(ct =>
                 work(scope.ServiceProvider.GetRequiredService<IActorReader>(), ct), CancellationToken.None);

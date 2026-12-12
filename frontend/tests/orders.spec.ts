@@ -11,6 +11,7 @@ const price = cargo.price;
 type State = Order["order"]["state"];
 const order = (state: State, version = 1, change: Partial<Order> = {}): Order => ({
   applicationId: uuid("a1"), price, updatedAt: "2027-03-01T07:00:00Z", evidenceId: null, hasOpenDispute: false, reason: null,
+  cargoTitle: cargo.title, contact: { displayName: "Борис Второй", phone: state === "Closed" || state === "Cancelled" ? null : "+7 (900) 000-00-00" },
   deliveredAt: state === "Delivered" ? "2027-03-02T07:00:00Z" : null,
   order: { id, version: String(version), cargoId, tripId, vehicleId: uuid("d1"), driverId: profile.id, shipperId: uuid("02"), state,
     confirmedAt: "2027-02-28T07:00:00Z", endedAt: null }, ...change,
@@ -80,6 +81,9 @@ test("a carrier loads, drives and hands over the cargo", async ({ page, context 
     },
   });
   await page.goto(`/carrier/orders/${id}`);
+  await expect(page.getByRole("heading", { name: cargo.title })).toBeVisible();
+  await expect(page.getByText("Борис Второй")).toBeVisible();
+  await expect(page.getByRole("link", { name: "+7 (900) 000-00-00" })).toHaveAttribute("href", "tel:+79000000000");
   await expect(page.getByText("когда пройдены все остановки рейса перед ней")).toBeVisible();
   completed = 1;
   await page.reload();
@@ -143,6 +147,8 @@ test("a shipper accepts the cargo after a concurrent change", async ({ page, con
   await expect(page.getByText("Заказ изменился")).toBeVisible();
   await accept();
   await expect(page.getByText("Завершён")).toBeVisible();
+  await expect(page.getByText("Борис Второй")).toBeVisible();
+  await expect(page.getByText("Телефон")).toHaveCount(0);
   await expect(page.getByText("Что дальше")).toHaveCount(0);
   expect(matches).toEqual(['"4"', '"5"']);
 });
@@ -177,7 +183,7 @@ test("cancelling needs a reason and keeps it after a failure", async ({ page, co
   await expect(dialog.getByText("Заказ остаётся в силе")).toBeVisible();
   await submit.click();
   await expect(page.getByText("Сломалась машина")).toBeVisible();
-  await expect(page.getByRole("heading", { name: /^Заказ от/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: cargo.title })).toBeVisible();
   expect(bodies).toEqual([{ reason: "Сломалась машина" }, { reason: "Сломалась машина" }]);
 });
 
@@ -200,14 +206,12 @@ for (const side of ["carrier", "shipper"] as const) {
       }),
     });
     await page.goto(`/${side}/orders`);
-    const title = side === "carrier" ? `${cargo.pickup.place.displayAddress} — ${cargo.delivery.place.displayAddress}` : cargo.title;
-    await expect(page.getByRole("link", { name: title })).toHaveCount(1);
+    await expect(page.getByRole("link", { name: cargo.title })).toHaveCount(1);
     await checkPage(page);
     await page.getByRole("tab", { name: "Завершённые" }).click();
-    // The trip of this fixture does not carry the second order, so its carrier sees a plain link.
-    await expect(page.getByRole("link", { name: side === "carrier" ? "Заказ" : title, exact: true }).last()).toHaveAttribute("href", `/${side}/orders/${uuid("f9")}`);
+    await expect(page.getByRole("link", { name: cargo.title })).toHaveAttribute("href", `/${side}/orders/${uuid("f9")}`);
     await page.goto(`/${side}/orders/${id}`);
-    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect(page.getByRole("heading", { name: cargo.title })).toBeVisible();
     await expect(page.getByRole("button", { name: side === "carrier" ? "Груз доставлен" : "Принять груз" })).toBeVisible();
     await checkPage(page);
   });

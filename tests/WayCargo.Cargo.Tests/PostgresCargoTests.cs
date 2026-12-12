@@ -45,6 +45,10 @@ public sealed class PostgresCargoTests(CargoDatabase fixture) : IClassFixture<Ca
         Assert.Equal(1L, await Database.ScalarAsync<long>("SELECT count(*) FROM cargo.listings WHERE owner_id = $1",
             shipper));
 
+        var titles = await host.InTransactionAsync((services, ct) =>
+            services.GetRequiredService<ICargoTitleReader>().GetAsync([Json.Id(cargo), Guid.CreateVersion7()], ct));
+        Assert.Equal(cargo.GetProperty("title").GetString(), Assert.Single(titles).Value);
+
         // A cargo in draft is invisible to planning.
         Assert.Null(await host.InTransactionAsync((services, ct) =>
             services.GetRequiredService<ICargoReadService>().GetAsync(Json.Id(cargo), ReadMode.Snapshot, ct)));

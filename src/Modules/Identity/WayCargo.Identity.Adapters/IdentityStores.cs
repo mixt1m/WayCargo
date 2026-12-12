@@ -128,6 +128,20 @@ internal sealed class PostgresActorReader(PostgresUnitOfWork unitOfWork) : IActo
     }
 }
 
+internal sealed class PostgresContactReader(PostgresUnitOfWork unitOfWork) : IContactReader
+{
+    public async Task<UserContact?> GetAsync(Guid userId, CancellationToken ct)
+    {
+        await using var command = unitOfWork.CreateCommand(
+            "SELECT display_name, phone_number FROM identity.users WHERE id = $1");
+        command.Parameters.Add(new NpgsqlParameter { Value = userId });
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new(reader.GetString(0), await reader.IsDBNullAsync(1, ct) ? null : reader.GetString(1))
+            : null;
+    }
+}
+
 // UserId comes only from the validated bearer token, never from a request body.
 internal sealed class HttpCurrentActor(IHttpContextAccessor accessor) : ICurrentActor
 {

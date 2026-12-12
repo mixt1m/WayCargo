@@ -29,6 +29,7 @@ public static class IdentityRegistration
     {
         services.AddPlatformPersistence();
         services.TryAddScoped<IActorReader, PostgresActorReader>();
+        services.TryAddScoped<IContactReader, PostgresContactReader>();
         services.TryAddSingleton<ICurrentActor, NoCurrentActor>();
         return services;
     }
@@ -48,6 +49,7 @@ public static class IdentityRegistration
         services.AddSingleton(settings).AddSingleton(jwt).AddSingleton(web).AddSingleton(smtp);
         services.AddScoped<ICurrentActor, HttpCurrentActor>();
         services.TryAddScoped<IActorReader, PostgresActorReader>();
+        services.TryAddScoped<IContactReader, PostgresContactReader>();
         services.AddDbContext<IdentityStoreContext>((provider, options) =>
             IdentityStoreContext.Configure(options, provider.GetRequiredService<NpgsqlDataSource>()));
 

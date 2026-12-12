@@ -38,6 +38,11 @@ public interface IActorReader {
     Task<ActorSnapshot?> GetAsync(Guid userId, ReadMode mode, CancellationToken ct);
 }
 
+public sealed record UserContact(string DisplayName, string? Phone);
+public interface IContactReader {
+    Task<UserContact?> GetAsync(Guid userId, CancellationToken ct);
+}
+
 public enum Orientation { XYZ, XZY, YXZ, YZX, ZXY, ZYX }
 public sealed record Place(Point Location, string DisplayAddress, string TimeZoneId);
 public sealed record Visit(Place Place, Window Window, long ServiceSeconds);
@@ -53,6 +58,9 @@ public interface ICargoReadService {
     Task<ImmutableArray<CargoSnapshot>> GetPublishedAsync(ImmutableArray<Guid> cargoIds,
         CancellationToken ct);
 }
+public interface ICargoTitleReader {
+    Task<ImmutableDictionary<Guid, string>> GetAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct);
+}
 public interface ICargoAssignmentPort {
     Task AssignAsync(Guid cargoId, long expectedVersion, Guid orderId, CancellationToken ct);
     Task CancelAssignmentAsync(Guid cargoId, long expectedVersion, Guid orderId, CancellationToken ct);
@@ -66,6 +74,8 @@ Identity определяет UserId из проверенной сессии, n
 |---|---|---|
 | ICurrentActor | Presentation и Application всех модулей, без I/O | Подача использует UserId сессии; иной driverId в теле не меняет владельца. null → 401 на защищённом API |
 | IActorReader | Orders, Trips, Tracking, Documents; авторизованный сценарий, Snapshot/ForUpdate | Блокировка водителя между расчётом и выбором → Forbidden после повторного чтения; несколько пользователей блокируются в порядке UUID |
+| IContactReader | Только Orders, после проверки участника заказа | Участник видит имя второй стороны, а телефон — пока заказ не Closed/Cancelled. В списках и у администратора контакта нет |
+| ICargoTitleReader | Orders; названия грузов для страницы заказов | Отсутствующий груз пропускается в словаре |
 | ICargoReadService | Matching и Orders; доверенное внутреннее чтение по заданию/отклику | GetPublishedAsync пачкой до 200 уникальных ID возвращает только актуальные Published, доступные по сроку, в порядке входа; отсутствующие пропускает. Тест: проекция ещё содержит Assigned |
 | ICargoAssignmentPort | Только координатор Orders в общей транзакции, после проверки участников и версии | Published v7 → Assigned v8 с orderId; отмена до погрузки проверяет тот же orderId, выбирает Published/Expired по часам БД; завершение → Completed. Чужой заказ, повтор с другой версией или гонка → StateConflict/StaleVersion и rollback |
 

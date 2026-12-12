@@ -77,12 +77,25 @@ public sealed class ApplicationHttpTests(OrdersDatabase fixture) : IClassFixture
         using var detail = await Send(HttpMethod.Get, location, scenario.Shipper);
         Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
         Assert.Equal("\"1\"", detail.Headers.ETag!.Tag);
+        Assert.Equal(("Synthetic cargo", "Synthetic Driver", "+7 900 000-00-00"), await Contact(detail));
+        using var driverDetail = await Send(HttpMethod.Get, location, recommendation.Terms.DriverId);
+        Assert.Equal(("Synthetic cargo", "Synthetic Shipper", "+7 900 000-00-00"), await Contact(driverDetail));
+        static async Task<(string?, string?, string?)> Contact(HttpResponseMessage response)
+        {
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var contact = json.RootElement.GetProperty("contact");
+            return (json.RootElement.GetProperty("cargoTitle").GetString(),
+                contact.GetProperty("displayName").GetString(), contact.GetProperty("phone").GetString());
+        }
         using var foreignOrder = await Send(HttpMethod.Get, location, scenario.Second.Terms.DriverId);
         Assert.Equal(HttpStatusCode.NotFound, foreignOrder.StatusCode);
         using var history = await Send(HttpMethod.Get, location + "/history?limit=1", recommendation.Terms.DriverId);
         Assert.Equal(HttpStatusCode.OK, history.StatusCode);
         using var mine = await Send(HttpMethod.Get, "/api/v1/orders/mine?limit=1", scenario.Shipper);
         Assert.Equal(HttpStatusCode.OK, mine.StatusCode);
+        var mineText = await mine.Content.ReadAsStringAsync();
+        Assert.Contains("Synthetic cargo", mineText);
+        Assert.DoesNotContain("+7 900", mineText);
         using var missingOrderVersion = await Send(HttpMethod.Post, location + "/cancel", scenario.Shipper,
             new { reason = "Changed plans" }, "cancel");
         Assert.Equal((HttpStatusCode)428, missingOrderVersion.StatusCode);
@@ -90,6 +103,8 @@ public sealed class ApplicationHttpTests(OrdersDatabase fixture) : IClassFixture
             new { reason = "Changed plans" }, "cancel", "\"1\"");
         Assert.Equal(HttpStatusCode.OK, cancelled.StatusCode);
         Assert.Equal("\"2\"", cancelled.Headers.ETag!.Tag);
+        using var ended = await Send(HttpMethod.Get, location, recommendation.Terms.DriverId);
+        Assert.Equal(("Synthetic cargo", "Synthetic Shipper", null), await Contact(ended));
         using var firstPage = await Send(HttpMethod.Get, location + "/history?limit=1", scenario.Shipper);
         using var firstPageJson = JsonDocument.Parse(await firstPage.Content.ReadAsStringAsync());
         var next = firstPageJson.RootElement.GetProperty("nextCursor").GetString();
