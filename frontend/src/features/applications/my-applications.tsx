@@ -56,7 +56,8 @@ function Row({ item, decision, onChange }: { item: Application; decision: Decisi
   return <tr>
     <th scope="row"><strong>{cargo?.title ?? (failure ? "Груз больше не опубликован" : "Груз")}</strong>
       {cargo && <small>{cargo.pickup.locality} <ArrowRight size={12} aria-label="—" /> {cargo.delivery.locality}</small>}
-      <small><Link href={`/carrier/trips/${item.tripId}`}>Открыть рейс</Link></small></th>
+      <small>{item.orderId ? <Link href={`/carrier/orders/${item.orderId}`}>Открыть заказ</Link>
+        : <Link href={`/carrier/trips/${item.tripId}`}>Открыть рейс</Link>}</small></th>
     {when(item.pickup, cargo?.pickupZone)}
     {when(item.delivery, cargo?.deliveryZone)}
     <td className="no-wrap"><strong>{formatRubles(item.price)}</strong></td>
@@ -66,6 +67,6 @@ function Row({ item, decision, onChange }: { item: Application; decision: Decisi
     <td>{item.state === "Pending" && <ConfirmDialog trigger={<Button variant="secondary">Отозвать</Button>} title="Отозвать отклик?"
       description="Отправитель больше не сможет его принять. Откликнуться снова можно из подбора." confirmLabel="Отозвать" cancelLabel="Не отзывать"
       busy={decision.busy} error={decision.failureOf(item)}
-      onConfirm={() => void decision.decide(item, "withdraw", key => withdraw(item, key)).then(done => { if (done) onChange(); })} />}</td>
+      onConfirm={() => void decision.decide(item, "withdraw", async key => { await withdraw(item, key); onChange(); })} />}</td>
   </tr>;
 }

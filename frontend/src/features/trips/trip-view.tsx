@@ -188,7 +188,8 @@ function Stops({ trip: { plan, input, state } }: { trip: Trip }) {
       <p>{stop.actualAt ? `Отмечено ${formatDateTime(stop.actualAt, zone)}`
         : arrival === departure ? formatDateTime(arrival, zone) : formatWindow({ start: arrival, end: departure }, zone)} <span className="muted">· {timeZoneLabel(zone)}</span></p>
       {leg && <p className="muted text-small">Дальше свободно {formatDecimal(leg.remainingKg)} кг</p>}
-      {index === next && stop.orderId && <p className="text-small">Эта остановка отмечается в заказе, когда груз погружен или выгружен.</p>}
+      {stop.orderId && <p className="text-small">{index === next && "Эта остановка отмечается в заказе, когда груз погружен или выгружен. "}
+        <Link href={`/carrier/orders/${stop.orderId}`}>Открыть заказ</Link></p>}
     </li>;
   })}</ol>;
 }

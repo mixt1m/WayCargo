@@ -4,6 +4,17 @@ import type { components, paths } from "./generated/waycargo-v1";
 type ProblemDetails = components["schemas"]["ProblemDetails"];
 export type CursorPage<T> = { items: T[]; nextCursor: string | null };
 
+export async function readAllPages<T>(page: (cursor?: string) => Promise<CursorPage<T>>): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: string | undefined;
+  do {
+    const next = await page(cursor);
+    items.push(...next.items);
+    cursor = next.nextCursor ?? undefined;
+  } while (cursor);
+  return items;
+}
+
 export class HttpError extends Error {
   constructor(public readonly status: number, public readonly problem?: ProblemDetails, public readonly retryAfter?: string) {
     super(`Запрос завершился с кодом HTTP ${status}.`);

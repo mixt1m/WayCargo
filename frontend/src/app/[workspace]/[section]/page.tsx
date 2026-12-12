@@ -11,6 +11,7 @@ import { MyApplications } from "@/features/applications/my-applications";
 import { CargoList } from "@/features/cargo/cargo-list";
 import { FleetList } from "@/features/fleet/fleet-list";
 import { MatchingView } from "@/features/matching/matching-view";
+import { OrderList } from "@/features/orders/order-list";
 import { AccountOverview } from "@/features/profile/account-overview";
 import { ProfileForm } from "@/features/profile/profile-form";
 import { TripList } from "@/features/trips/trip-list";
@@ -44,6 +45,7 @@ export default async function SectionPage(props: Props) {
       : found.id === "trips" ? <TripList />
       : found.id === "matching" ? <MatchingView />
       : found.id === "applications" ? (found.workspace === "carrier" ? <MyApplications /> : <ShipperApplications />)
+      : found.id === "orders" && found.workspace !== "admin" ? <OrderList side={found.workspace} />
       : <Card><EmptyState title="Раздел в разработке"><p>Он появится в одном из следующих обновлений.</p></EmptyState></Card>}
   </WorkspaceShell>;
 }

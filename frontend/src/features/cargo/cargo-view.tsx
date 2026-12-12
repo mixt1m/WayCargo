@@ -58,6 +58,7 @@ export function CargoView({ id }: { id: string }) {
             <dt>{cargo.state === "Published" ? "Виден до" : "Был виден до"}</dt>
             <dd>{formatDateTime(cargo.expiresAt, cargo.pickup.place.timeZoneId)}</dd></div>}
         </dl>
+        {cargo.assignedOrderId && <Link className="button primary matching-link" href={`/shipper/orders/${cargo.assignedOrderId}`}>Открыть заказ</Link>}
         {cargo.description && <p className="description">{cargo.description}</p>}
       </Card>
     </div>

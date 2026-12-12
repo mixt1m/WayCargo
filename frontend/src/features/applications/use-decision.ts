@@ -24,13 +24,12 @@ export function useDecision(refresh: () => void) {
   const [failure, setFailure] = useState<{ id: string; text: string }>();
   const [notice, setNotice] = useState<string>();
 
-  async function decide(item: Application, action: string, send: (key: string) => Promise<void>): Promise<boolean> {
+  async function decide<T>(item: Application, action: string, send: (key: string) => Promise<T>): Promise<T | undefined> {
     setBusy(true);
     setFailure(undefined);
     setNotice(undefined);
     try {
-      await send(commandKey({ id: item.id, version: item.version, action }));
-      return true;
+      return await send(commandKey({ id: item.id, version: item.version, action }));
     } catch (error) {
       const text = messages[errorCode(error) ?? ""] ?? errorMessage(error);
       if (error instanceof HttpError && [404, 409, 412].includes(error.status)) {
@@ -39,7 +38,7 @@ export function useDecision(refresh: () => void) {
       } else {
         setFailure({ id: item.id, text });
       }
-      return false;
+      return undefined;
     } finally {
       setBusy(false);
     }

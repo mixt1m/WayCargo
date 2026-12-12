@@ -253,6 +253,10 @@ h2 .row-link { font-size: 17px; }
 .offer-price { font-size: 20px; font-weight: 650; letter-spacing: -.03em; white-space: nowrap; }
 .offer svg { display: inline; margin: 0 4px; vertical-align: middle; color: var(--muted); }
 .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.order-actions { margin-top: 14px; }
+.order-actions:empty { display: none; }
+.details dd { text-align: right; }
+.details dd small { display: block; font-weight: 400; }
 .reason { max-width: 280px; overflow-wrap: anywhere; }
 .rating { display: inline-flex; align-items: center; gap: 6px; }
 .rating svg { color: var(--primary); fill: currentColor; }

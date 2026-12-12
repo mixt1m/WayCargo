@@ -1,4 +1,4 @@
-import { readApiResponse } from "@/api/client";
+import { readAllPages, readApiResponse } from "@/api/client";
 import { errorCode, errorMessage } from "@/api/errors";
 import { api } from "@/session/session";
 import type { Trip, TripListItem } from "./trip-model";
@@ -30,12 +30,7 @@ export const tripFailure = (error: unknown, overrides: Record<string, string> = 
 
 // Trips that can take cargo. The API has no filter by state and returns the oldest first, so every page is read.
 export async function loadOpenTrips(signal: AbortSignal): Promise<TripListItem[]> {
-  const open: TripListItem[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = readApiResponse(await api.GET("/api/v1/trips/mine", { params: { query: { cursor, limit: 100 } }, signal })).data!;
-    open.push(...page.items.filter(trip => trip.state === "Planned" || trip.state === "Active"));
-    cursor = page.nextCursor ?? undefined;
-  } while (cursor);
-  return open.sort((a, b) => a.departure.localeCompare(b.departure));
+  const trips = await readAllPages(async cursor =>
+    readApiResponse(await api.GET("/api/v1/trips/mine", { params: { query: { cursor, limit: 100 } }, signal })).data!);
+  return trips.filter(trip => trip.state === "Planned" || trip.state === "Active").sort((a, b) => a.departure.localeCompare(b.departure));
 }
