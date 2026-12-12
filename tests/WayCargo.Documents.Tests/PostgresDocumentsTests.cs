@@ -144,9 +144,14 @@ public sealed class PostgresDocumentsTests(DocumentsDatabase fixture) : IClassFi
 
         using var queue = await host.SendAsync(HttpMethod.Get, "/api/v1/admin/documents?limit=100", admin);
         var pending = (await DocumentsHost.ReadAsync(queue, HttpStatusCode.OK)).GetProperty("items").EnumerateArray()
-            .Select(item => item.GetProperty("id").GetGuid()).ToArray();
-        Assert.Contains(licence.GetProperty("id").GetGuid(), pending);
-        Assert.Contains(registration.GetProperty("id").GetGuid(), pending);
+            .ToDictionary(item => item.GetProperty("id").GetGuid());
+        var licenceItem = pending[licence.GetProperty("id").GetGuid()];
+        Assert.Equal($"Водитель {driver:N}", licenceItem.GetProperty("ownerName").GetString());
+        Assert.Equal(JsonValueKind.Null, licenceItem.GetProperty("vehicle").ValueKind);
+        Assert.False(licenceItem.TryGetProperty("phone", out _));
+        var vehicleItem = pending[registration.GetProperty("id").GetGuid()].GetProperty("vehicle");
+        Assert.Equal("Фургон", vehicleItem.GetProperty("bodyKind").GetString());
+        Assert.Equal("1000", vehicleItem.GetProperty("maxPayloadKg").GetString());
         using var notAdmin = await host.SendAsync(HttpMethod.Get, "/api/v1/admin/documents", driver);
         Assert.Equal(HttpStatusCode.Forbidden, notAdmin.StatusCode);
         using var selfApproval = await host.SendAsync(HttpMethod.Post,

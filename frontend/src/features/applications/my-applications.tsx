@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { ArrowRight } from "lucide-react";
+import { useDecision } from "@/api/use-decision";
 import { useResource } from "@/api/use-resource";
 import { ConfirmDialog, Tabs } from "@/components/ui/interactive";
 import { Button, Card, CursorPagination, EmptyState, ErrorState, Spinner, StatusBadge, Table } from "@/components/ui/primitives";
@@ -10,15 +11,14 @@ import { useCargo } from "@/features/matching/use-cargo";
 import { formatDateTime, formatRubles, formatWindow } from "@/lib/format";
 import { defaultTimeZone, timeZoneLabel } from "@/lib/time-zones";
 import { loadMine, withdraw } from "./application-api";
-import { applicationStates, reasonText, type Application } from "./application-model";
-import { useDecision } from "./use-decision";
+import { applicationStates, decisionMessages, reasonText, type Application } from "./application-model";
 
 const PAGE_SIZE = 20;
 type Decision = ReturnType<typeof useDecision>;
 
 export function MyApplications() {
   const { data, failure, reload } = useResource(loadMine);
-  const decision = useDecision(reload);
+  const decision = useDecision(reload, decisionMessages);
   if (failure) return <Card><ErrorState title="Отклики не загрузились"><p>{failure}</p><Button onClick={reload}>Повторить</Button></ErrorState></Card>;
   if (!data) return <Card className="panel"><Spinner /></Card>;
   const list = (items: Application[], empty: string) => items.length

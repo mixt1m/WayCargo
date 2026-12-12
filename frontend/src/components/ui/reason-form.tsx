@@ -4,16 +4,15 @@ import { useState, type FormEvent } from "react";
 import { FormField, Textarea } from "./fields";
 import { Button } from "./primitives";
 
-// Rejections and cancellations need a written reason of up to 1000 characters.
-export function ReasonForm({ busy, failure, submitLabel, onSubmit }: {
-  busy: boolean; failure?: string; submitLabel: string; onSubmit: (reason: string) => void;
+export function ReasonForm({ busy, failure, submitLabel, maxLength = 1000, onSubmit }: {
+  busy: boolean; failure?: string; maxLength?: number; submitLabel: string; onSubmit: (reason: string) => void;
 }) {
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string>();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const valid = !!reason.trim() && reason.trim().length <= 1000;
-    setError(valid ? undefined : "Напишите причину, до 1000 символов.");
+    const valid = !!reason.trim() && reason.trim().length <= maxLength;
+    setError(valid ? undefined : `Напишите причину, до ${maxLength} символов.`);
     if (valid) onSubmit(reason.trim());
   }
   return <form className="form" onSubmit={submit} noValidate>

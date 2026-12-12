@@ -17,6 +17,7 @@ using WayCargo.Documents.Application;
 using WayCargo.Documents.Infrastructure;
 using WayCargo.Documents.Presentation;
 using WayCargo.Fleet.Contracts.V1;
+using WayCargo.Identity.Contracts.V1;
 using WayCargo.Orders.Contracts.V1;
 using WayCargo.TestKit;
 
@@ -69,7 +70,7 @@ internal sealed class MemoryObjects : IDocumentObjectStore
         CancellationToken ct) => Task.FromResult(new Uri($"https://objects.test/{objectKey}?name={fileName}"));
 }
 
-// Fleet and Orders stand-ins with the owners and parties the tests set up.
+// Fleet, Identity and Orders stand-ins with the owners and parties the tests set up.
 internal sealed class Vehicles : IVehicleReadService
 {
     public ConcurrentDictionary<Guid, VehicleSpecSnapshot> Items { get; } = new();
@@ -83,6 +84,12 @@ internal sealed class Vehicles : IVehicleReadService
 
     public Task<VehicleSpecSnapshot?> GetAsync(Guid vehicleId, ReadMode mode, CancellationToken ct) =>
         Task.FromResult(Items.GetValueOrDefault(vehicleId));
+}
+
+internal sealed class Contacts : IContactReader
+{
+    public Task<UserContact?> GetAsync(Guid userId, CancellationToken ct) =>
+        Task.FromResult<UserContact?>(new($"Водитель {userId:N}", "+70000000000"));
 }
 
 internal sealed class Orders : IOrderReadService
@@ -146,6 +153,7 @@ internal sealed class DocumentsHost : IAsyncDisposable
             builder.Configuration["Documents:DownloadUrlLifetime"] = "00:00:08";
         }
         builder.Services.AddSingleton<IVehicleReadService>(vehicles);
+        builder.Services.AddSingleton<IContactReader, Contacts>();
         builder.Services.AddSingleton<IOrderReadService>(orders);
         builder.Services.AddDocumentsModule(builder.Configuration);
         builder.Services.AddAdministrationModule();

@@ -2135,11 +2135,13 @@ export interface components {
             id: string;
             /** Format: uuid */
             ownerId: string;
+            ownerName: null | string;
             purpose: components["schemas"]["DocumentPurpose"];
             /** Format: int32 */
             sizeBytes: number;
             /** Format: uuid */
             subjectId: string;
+            vehicle: null | components["schemas"]["ReviewVehicle"];
             version: string;
         };
         ReviewModerationResult: {
@@ -2169,6 +2171,10 @@ export interface components {
             comment?: null | string;
             /** Format: int32 */
             rating: number;
+        };
+        ReviewVehicle: {
+            bodyKind: string;
+            maxPayloadKg: string;
         };
         RoutePlanSnapshot: {
             capacity: components["schemas"]["ImmutableArrayOfLegCapacity"];

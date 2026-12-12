@@ -150,6 +150,6 @@ export function vehicleGaps(vehicle: Vehicle): { route: string[]; load: string[]
 
 const metres = (millimetres: number) => formatDecimal(String(millimetres / 1000));
 export const formatSize = (size: Size) => `${metres(size.lengthMm)} × ${metres(size.widthMm)} × ${metres(size.heightMm)} м`;
-export const bodyLabel = (vehicle: Vehicle) => vehicle.bodyKind === box ? "Фургон" : vehicle.bodyKind;
-export const vehicleTitle = (vehicle: Vehicle) => `${bodyLabel(vehicle)}, ${formatDecimal(vehicle.maxPayloadKg)} кг`;
+export const bodyLabel = (vehicle: Pick<Vehicle, "bodyKind">) => vehicle.bodyKind === box ? "Фургон" : vehicle.bodyKind;
+export const vehicleTitle = (vehicle: Pick<Vehicle, "bodyKind" | "maxPayloadKg">) => `${bodyLabel(vehicle)}, ${formatDecimal(vehicle.maxPayloadKg)} кг`;
 export const bodyVolume = (size: Size) => formatDecimal((size.lengthMm * size.widthMm * size.heightMm / 1e9).toFixed(1));

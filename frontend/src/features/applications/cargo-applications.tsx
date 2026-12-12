@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { readApiResponse } from "@/api/client";
+import { useDecision } from "@/api/use-decision";
 import { useCursorPages, useResource } from "@/api/use-resource";
 import { ConfirmDialog, Dialog } from "@/components/ui/interactive";
 import { Button, Card, CursorPagination, EmptyState, ErrorState, Spinner, StatusBadge, Table } from "@/components/ui/primitives";
@@ -12,9 +13,8 @@ import { formatDateTime, formatRubles, formatWindow } from "@/lib/format";
 import { defaultTimeZone } from "@/lib/time-zones";
 import { api } from "@/session/session";
 import { approve, loadForCargo, reject } from "./application-api";
-import { applicationStates, reasonText } from "./application-model";
+import { applicationStates, decisionMessages, reasonText } from "./application-model";
 import { DriverRating } from "./driver-rating";
-import { useDecision } from "./use-decision";
 
 const loadPublishedMine = async (cursor: string | undefined, signal: AbortSignal) =>
   readApiResponse(await api.GET("/api/v1/cargo/mine", { params: { query: { state: "Published", cursor, limit: 10 } }, signal })).data!;
@@ -42,7 +42,7 @@ export function CargoApplications({ cargoId, cargoTitle, pendingOnly, onApproved
   cargoId: string; cargoTitle: string; pendingOnly?: boolean; onApproved: (orderId: string) => void;
 }) {
   const { data, failure, reload } = useResource(useCallback((signal: AbortSignal) => loadForCargo(cargoId, signal), [cargoId]));
-  const { busy, notice, decide, failureOf } = useDecision(reload);
+  const { busy, notice, decide, failureOf } = useDecision(reload, decisionMessages);
   const items = data?.filter(item => !pendingOnly || item.state === "Pending");
   return <>
     {notice && <p className="notice tone-warning table-note" role="alert">{notice}</p>}

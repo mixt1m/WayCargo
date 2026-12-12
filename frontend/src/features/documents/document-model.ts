@@ -23,7 +23,7 @@ const formats: Record<Schemas["FileFormat"], string> = { Pdf: "PDF", Jpeg: "JPEG
 export const documentStatus = (document: DocumentDetails | undefined): { label: string; tone: Tone } =>
   !document ? { label: "Не загружен", tone: "neutral" } : document.current ? states[document.state] : { label: "Заменён", tone: "neutral" };
 
-export const documentFile = ({ format, sizeBytes, createdAt }: DocumentDetails) =>
+export const documentFile = ({ format, sizeBytes, createdAt }: Pick<DocumentDetails, "format" | "sizeBytes" | "createdAt">) =>
   `${formats[format]}, ${formatBytes(sizeBytes)} · загружен ${formatDateTime(createdAt, defaultTimeZone)} МСК`;
 
 // Only the latest file of a driver or a vehicle counts, earlier ones stay in the history.

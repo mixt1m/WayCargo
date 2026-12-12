@@ -1,6 +1,7 @@
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.Documents.Contracts.V1;
 using WayCargo.Documents.Domain;
+using WayCargo.Fleet.Contracts.V1;
 using WayCargo.Identity.Contracts.V1;
 
 namespace WayCargo.Documents.Application;
@@ -12,7 +13,8 @@ public sealed record ListMyDocuments(Guid? After, int Limit) : IQuery<Result<Pag
 public sealed record ListDocumentsForReview(Guid? After, int Limit) : IQuery<Result<Page<ReviewItem>>>;
 
 public sealed class DocumentQueries(ICurrentActor currentActor, IActorReader actors, DocumentAccess access,
-    IDocumentStore store, IDocumentObjectStore objects, IDocumentTransaction transaction, DocumentSettings settings)
+    IDocumentStore store, IDocumentObjectStore objects, IDocumentTransaction transaction, DocumentSettings settings,
+    IContactReader contacts, IVehicleReadService vehicles)
     : IQueryHandler<GetDownloadLink, Result<DownloadLink>>,
       IQueryHandler<ListMyDocuments, Result<Page<DocumentDetails>>>,
       IQueryHandler<ListDocumentsForReview, Result<Page<ReviewItem>>>
@@ -77,9 +79,19 @@ public sealed class DocumentQueries(ICurrentActor currentActor, IActorReader act
 
         var rows = await store.ListForReviewAsync(query.After, query.Limit + 1, ct);
         var items = rows.Take(query.Limit).ToArray();
-        return Result<Page<ReviewItem>>.Success(new([.. items.Select(document => new ReviewItem(document.Id,
-            document.Version, document.OwnerId, document.Purpose, document.SubjectId, document.Format,
-            document.SizeBytes, document.CreatedAt))], rows.Length > query.Limit ? items[^1].Id : null));
+        var review = new List<ReviewItem>(items.Length);
+        foreach (var document in items)
+        {
+            var owner = await contacts.GetAsync(document.OwnerId, ct);
+            var vehicle = document.Purpose == DocumentPurpose.VehicleDocument
+                ? await vehicles.GetAsync(document.SubjectId, ReadMode.Snapshot, ct)
+                : null;
+            review.Add(new(document.Id, document.Version, document.OwnerId, document.Purpose, document.SubjectId,
+                document.Format, document.SizeBytes, document.CreatedAt, owner?.DisplayName,
+                vehicle is null ? null : new(vehicle.BodyKind, vehicle.MaxPayloadKg)));
+        }
+
+        return Result<Page<ReviewItem>>.Success(new([.. review], rows.Length > query.Limit ? items[^1].Id : null));
     }
 
     private bool IsLimit(int limit) => limit >= 1 && limit <= settings.MaxPageSize;

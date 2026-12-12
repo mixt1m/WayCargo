@@ -100,9 +100,11 @@ public sealed record DocumentDetails(Guid Id, long Version, DocumentPurpose Purp
         current, document.ReviewedAt, document.RejectionReason);
 }
 
-// What the administrator needs to decide; owner ID lets the screen group documents by person.
+// What the administrator needs to compare the file with: its owner and, for a vehicle document, the vehicle.
 public sealed record ReviewItem(Guid Id, long Version, Guid OwnerId, DocumentPurpose Purpose, Guid SubjectId,
-    FileFormat Format, int SizeBytes, DateTimeOffset CreatedAt);
+    FileFormat Format, int SizeBytes, DateTimeOffset CreatedAt, string? OwnerName, ReviewVehicle? Vehicle);
+
+public sealed record ReviewVehicle(string BodyKind, decimal MaxPayloadKg);
 
 public sealed record DownloadLink(Uri Url, DateTimeOffset ExpiresAt);
 

@@ -35,3 +35,13 @@ export function reasonText({ state, reason }: Pick<Application, "state" | "reaso
 
 // Identifiers grow with time and the API returns the oldest first.
 export const newestFirst = (items: readonly Application[]) => items.toSorted((a, b) => b.id.localeCompare(a.id));
+
+export const decisionMessages = {
+  TermsChanged: "Условия изменились, поэтому отклик закрыт. Причина указана в списке.",
+  Expired: "Срок отклика закончился.",
+  StaleVersion: "Груз, рейс или машина изменились во время проверки. Повторите.",
+  StateConflict: "Решение уже принято или груз недоступен. Список обновлён.",
+  PreconditionFailed: "Отклик изменился. Список обновлён, проверьте его и повторите.",
+  ProviderUnavailable: "Маршрут сейчас не пересчитать: сервис недоступен. Отклик остаётся в силе, повторите позже.",
+  QuotaExceeded: "Лимит расчёта маршрутов на сегодня исчерпан. Отклик остаётся в силе до своего срока.",
+};
