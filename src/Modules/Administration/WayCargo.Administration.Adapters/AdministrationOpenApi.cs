@@ -14,7 +14,7 @@ public static class AdministrationOpenApi
 
     private static readonly HashSet<string> ProtectedReads =
     [
-        "NotificationsList", "DisputeGet", "AdminDisputes", "AdministrativeAudit", "AdminOrders", "AdminUsers",
+        "NotificationsList", "DisputeGet", "OrderDisputes", "AdminDispute", "AdminDisputes", "AdministrativeAudit", "AdminOrders", "AdminUsers",
         "AdminReview", "DocumentsListForReview"
     ];
 
@@ -60,7 +60,7 @@ public static class AdministrationOpenApi
             {
                 Pagination(operation);
             }
-            if (Mutations.Contains(name) || name is "DisputeGet" or "AdminReview")
+            if (Mutations.Contains(name) || name is "DisputeGet" or "AdminDispute" or "AdminReview")
             {
                 bool created = name is "OpenDispute" or "ReviewCreate";
                 if (operation.Responses?.TryGetValue(created ? "201" : "200", out var response) == true &&

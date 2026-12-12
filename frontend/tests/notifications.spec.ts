@@ -12,7 +12,7 @@ test("events have a text and a page to open", () => {
   expect(notificationTitle(item("a1", "document.reviewed.v1", { outcome: "Rejected" }))).toBe("Документ отклонён");
   expect(notificationTitle(item("a1", "something.new.v1"))).toBe("Новое событие");
   expect(["cargo.expired.v1", "application.submitted.v1", "order.loaded.v1", "document.reviewed.v1", "dispute.opened.v1"].map(type => notificationHref(item("a1", type), "carrier")))
-    .toEqual([`/shipper/cargo/${uuid("f0")}`, "/carrier/applications", `/carrier/orders/${uuid("f0")}`, "/carrier/documents", undefined]);
+    .toEqual([`/shipper/cargo/${uuid("f0")}`, "/carrier/applications", `/carrier/orders/${uuid("f0")}`, "/carrier/documents", `/carrier/disputes/${uuid("f0")}`]);
 });
 
 test("notifications are read one by one, together and by opening", async ({ page, context }) => {

@@ -65,13 +65,24 @@ public sealed class AdministrationStore(PostgresUnitOfWork unitOfWork) : IDisput
         await command.ExecuteNonQueryAsync(ct);
     }
 
-    internal Task<AdministrativePage<Dispute>> ListAsync(int limit, TimestampCursor? after, CancellationToken ct) =>
-        PageAsync($"SELECT {Columns} FROM administration.disputes", "opened_at", Read,
+    internal async Task<IReadOnlyList<Dispute>> ListForOrderAsync(Guid order, int limit, CancellationToken ct)
+    {
+        await using var command = Command($"""
+            SELECT {Columns} FROM administration.disputes WHERE order_id=$1 ORDER BY opened_at DESC,id DESC LIMIT $2
+            """, order, limit);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        List<Dispute> rows = [];
+        while (await reader.ReadAsync(ct)) rows.Add(Read(reader));
+        return rows;
+    }
+
+    internal Task<AdministrativePage<Dispute>> ListAsync(bool openOnly, int limit, TimestampCursor? after, CancellationToken ct) =>
+        PageAsync($"SELECT {Columns} FROM administration.disputes WHERE {(openOnly ? "resolved_at IS NULL" : "true")}", "opened_at", Read,
             dispute => new(dispute.OpenedAt, dispute.Id), limit, after, ct);
 
     internal Task<AdministrativePage<AdministrativeAudit>> ListAuditAsync(int limit, TimestampCursor? after,
         CancellationToken ct) => PageAsync("""
-            SELECT id,actor_id,operation,resource_id,reason,correlation_id,occurred_at FROM administration.audit
+            SELECT id,actor_id,operation,resource_id,reason,correlation_id,occurred_at FROM administration.audit WHERE true
             """, "occurred_at", reader => new AdministrativeAudit(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2),
                 reader.GetGuid(3), reader.GetString(4), reader.GetGuid(5), reader.GetFieldValue<DateTimeOffset>(6)),
             audit => new(audit.OccurredAt, audit.Id), limit, after, ct);
@@ -82,7 +93,7 @@ public sealed class AdministrationStore(PostgresUnitOfWork unitOfWork) : IDisput
         string order = $" ORDER BY {time} DESC,id DESC LIMIT $1";
         await using var command = after is null
             ? Command(sql + order, limit + 1)
-            : Command(sql + $" WHERE ({time},id) < ($2,$3)" + order, limit + 1, after.At, after.Id);
+            : Command(sql + $" AND ({time},id) < ($2,$3)" + order, limit + 1, after.At, after.Id);
         await using var reader = await command.ExecuteReaderAsync(ct);
         List<T> rows = [];
         while (await reader.ReadAsync(ct)) rows.Add(read(reader));

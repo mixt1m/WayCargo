@@ -34,12 +34,13 @@ export function notificationTitle({ type, outcome }: Notification): string {
   return titles[type] ?? "Новое событие";
 }
 
-// Disputes and reviews name only themselves, not their order, so they have no page to open.
+// A review names only itself, not its order, so it has no page to open.
 export function notificationHref({ type, resourceId }: Notification, workspace: Workspace): string | undefined {
   switch (type.split(".")[0]) {
     case "cargo": return `/shipper/cargo/${resourceId}`;
     case "application": return `/${workspace}/applications`;
     case "order": return `/${workspace}/orders/${resourceId}`;
+    case "dispute": return `/${workspace}/disputes/${resourceId}`;
     case "document": return "/carrier/documents";
     default: return undefined;
   }

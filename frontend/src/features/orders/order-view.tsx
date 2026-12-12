@@ -7,15 +7,17 @@ import { ArrowLeft } from "lucide-react";
 import { useResource } from "@/api/use-resource";
 import { PageHeader } from "@/components/layout/app-shell";
 import { Button, Card, ErrorState, Spinner, StatusBadge } from "@/components/ui/primitives";
+import { OrderDisputes } from "@/features/disputes/order-disputes";
 import { DownloadButton } from "@/features/documents/download-button";
 import { DriverRating } from "@/features/reviews/driver-rating";
 import { OrderReview } from "@/features/reviews/order-review";
 import { OrderPosition } from "@/features/tracking/order-position";
-import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
-import { defaultTimeZone, timeZoneLabel } from "@/lib/time-zones";
+import { formatDecimal, formatRubles, formatWindow } from "@/lib/format";
+import { timeZoneLabel } from "@/lib/time-zones";
 import { OrderActions } from "./order-actions";
 import { loadOrder, OtherSideError, type LoadedOrder } from "./order-api";
-import { isOpen, orderStates, orderSteps, orderTitle, type OrderLoad, type Side } from "./order-model";
+import { isOpen, orderStates, orderTitle, type OrderLoad, type Side } from "./order-model";
+import { OrderTimeline } from "./order-timeline";
 
 export function OrderPage({ id, side }: { id: string; side: Side }) {
   const router = useRouter();
@@ -50,17 +52,13 @@ function OrderDetails({ loaded, side, refresh }: { loaded: LoadedOrder; side: Si
       <div className="stack">
         <OrderActions loaded={loaded} side={side} refresh={refresh} />
         {side === "shipper" && order.state === "Closed" && <OrderReview orderId={order.id} />}
+        {order.state !== "Confirmed" && order.state !== "Cancelled" && <OrderDisputes view={view} etag={loaded.etag} side={side} refresh={refresh} />}
         {side === "shipper" && load && isOpen(view) &&
           <OrderPosition orderId={order.id} confirmed={order.state === "Confirmed"} pickup={load.pickup.point} delivery={load.delivery.point} />}
         {load && <Card className="panel"><h2>Маршрут груза</h2><ol className="timeline">
           <Stop title="Погрузка" stop={load.pickup} /><Stop title="Выгрузка" stop={load.delivery} />
         </ol></Card>}
-        <Card className="panel"><h2>Ход заказа</h2><ol className="timeline">{orderSteps(history).map((step, index) =>
-          <li key={index} className={step.at ? "done" : undefined} aria-current={index === history.length - 1 ? "step" : undefined}>
-            <strong>{step.label}</strong>
-            {step.at ? <p>{formatDateTime(step.at, defaultTimeZone)} МСК</p> : <p className="muted">Впереди</p>}
-            {step.note && <p className="description">{step.note}</p>}
-          </li>)}</ol></Card>
+        <OrderTimeline history={history} />
       </div>
       <Card className="panel summary">
         <StatusBadge tone={tone}>{label}</StatusBadge>

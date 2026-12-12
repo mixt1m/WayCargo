@@ -8,11 +8,15 @@ using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Infrastructure;
 using WayCargo.BuildingBlocks.Presentation;
 using WayCargo.Identity.Contracts.V1;
+using WayCargo.Orders.Contracts.V1;
 
 namespace WayCargo.Administration.Presentation;
 
 public sealed record OpenDisputeRequest(string Reason, Guid[]? EvidenceIds = null);
 public sealed record ResolveDisputeRequest(string Resolution);
+
+// Only an administrator gets the contacts of both participants.
+public sealed record DisputeCase(Dispute Dispute, UserContact? Shipper, UserContact? Driver);
 
 public static class AdministrationEndpoints
 {
@@ -24,12 +28,17 @@ public static class AdministrationEndpoints
         group.MapGet("/disputes/{id:guid}", Get).WithName("DisputeGet").Produces<Dispute>()
             .ProducesProblem(401).ProducesProblem(403).ProducesProblem(404);
 
+        group.MapGet("/orders/{id:guid}/disputes", ListForOrder).WithName("OrderDisputes").Produces<IReadOnlyList<Dispute>>()
+            .ProducesProblem(401).ProducesProblem(403).ProducesProblem(404);
+
         var admin = endpoints.MapGroup("/api/v1/admin").WithTags("Administration")
             .RequireAuthorization(policy => policy.RequireRole(nameof(BusinessRole.Administrator)));
         Mutation(admin.MapPost("/disputes/{id:guid}/resolve", Resolve).WithName("ResolveDispute")
             .Accepts<ResolveDisputeRequest>("application/json").Produces<Dispute>());
         admin.MapGet("/disputes", List).WithName("AdminDisputes").Produces<AdministrativePage<Dispute>>()
             .ProducesProblem(400).ProducesProblem(401).ProducesProblem(403);
+        admin.MapGet("/disputes/{id:guid}", Case).WithName("AdminDispute").Produces<DisputeCase>()
+            .ProducesProblem(401).ProducesProblem(403).ProducesProblem(404);
         admin.MapGet("/audit", Audit).WithName("AdministrativeAudit").Produces<AdministrativePage<AdministrativeAudit>>()
             .ProducesProblem(400).ProducesProblem(401).ProducesProblem(403);
         return endpoints;
@@ -76,12 +85,32 @@ public static class AdministrationEndpoints
         return TypedResults.Ok(dispute);
     });
 
+    private static Task<IResult> ListForOrder(Guid id, HttpContext http, ICurrentActor current, DisputeCommands commands,
+        IOrderReadService orders, AdministrationStore store, CancellationToken ct) => VersionedRequest.HandleAsync(http, async () =>
+    {
+        var actor = await commands.RequireActorAsync(UserId(current), false, ReadMode.Snapshot, ct);
+        var order = await orders.GetAsync(id, ReadMode.Snapshot, ct);
+        if (order is null || !DisputeRules.IsParticipant(actor, order.ShipperId, order.DriverId))
+            throw new ContractFailure(ErrorCodes.NotFound);
+        return TypedResults.Ok(await store.ListForOrderAsync(id, 20, ct));
+    });
+
+    private static Task<IResult> Case(Guid id, HttpContext http, ICurrentActor current, DisputeCommands commands,
+        IContactReader contacts, AdministrationStore store, CancellationToken ct) => VersionedRequest.HandleAsync(http, async () =>
+    {
+        await commands.RequireActorAsync(UserId(current), true, ReadMode.Snapshot, ct);
+        var dispute = await store.GetAsync(id, false, ct) ?? throw new ContractFailure(ErrorCodes.NotFound);
+        http.Response.Headers.ETag = VersionETag.Format(dispute.Version);
+        return TypedResults.Ok(new DisputeCase(dispute, await contacts.GetAsync(dispute.ShipperId, ct),
+            await contacts.GetAsync(dispute.DriverId, ct)));
+    });
+
     private static Task<IResult> List(HttpContext http, ICurrentActor current, DisputeCommands commands,
-        AdministrationStore store, CancellationToken ct) => VersionedRequest.HandleAsync(http, async () =>
+        AdministrationStore store, CancellationToken ct, bool open = false) => VersionedRequest.HandleAsync(http, async () =>
     {
         await commands.RequireActorAsync(UserId(current), true, ReadMode.Snapshot, ct);
         var (limit, after) = TimestampCursor.Read(http.Request.Query);
-        return TypedResults.Ok(await store.ListAsync(limit, after, ct));
+        return TypedResults.Ok(await store.ListAsync(open, limit, after, ct));
     });
 
     private static Task<IResult> Audit(HttpContext http, ICurrentActor current, DisputeCommands commands,

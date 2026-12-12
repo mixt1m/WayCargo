@@ -9,6 +9,7 @@ import { Card, EmptyState } from "@/components/ui/primitives";
 import { ShipperApplications } from "@/features/applications/cargo-applications";
 import { MyApplications } from "@/features/applications/my-applications";
 import { CargoList } from "@/features/cargo/cargo-list";
+import { DisputeList } from "@/features/disputes/dispute-list";
 import { DocumentReview } from "@/features/documents/document-review";
 import { DocumentsView } from "@/features/documents/documents-view";
 import { FleetList } from "@/features/fleet/fleet-list";
@@ -53,6 +54,7 @@ export default async function SectionPage(props: Props) {
       : found.id === "orders" && found.workspace !== "admin" ? <OrderList side={found.workspace} />
       : found.id === "documents" && found.workspace === "carrier" ? <DocumentsView />
       : found.id === "documents" ? <DocumentReview />
+      : found.id === "disputes" ? <DisputeList />
       : <Card><EmptyState title="Раздел в разработке"><p>Он появится в одном из следующих обновлений.</p></EmptyState></Card>}
   </WorkspaceShell>;
 }

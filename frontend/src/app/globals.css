@@ -297,6 +297,11 @@ h2 .row-link { font-size: 17px; }
 .rating-choice strong { font-size: 18px; }
 .rating-choice input:checked + span { border-color: var(--primary); background: var(--accent-bg); }
 .rating-choice input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+.dispute { display: grid; gap: 8px; font-size: 14px; }
+.dispute + .dispute, .dispute + .table-note { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.dispute .description { margin: 0; }
+.resolution { display: grid; gap: 4px; padding: 12px 14px; border-radius: var(--radius-md); background: var(--canvas); }
+.dispute-reason { display: -webkit-box; overflow: hidden; max-width: 460px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .offers + .button { margin-top: 12px; }
 .legend { display: flex; gap: 20px; margin-top: 10px; color: var(--muted); font-size: 12px; }
 .legend span::before { content: ""; display: inline-block; width: 22px; margin-right: 8px; border-top: 4px solid var(--primary); vertical-align: middle; }

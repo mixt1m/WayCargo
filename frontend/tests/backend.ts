@@ -10,8 +10,8 @@ export function problem(route: Route, status: number, code: string, headers: Rec
   return route.fulfill({ status, headers, contentType: "application/problem+json", body: JSON.stringify({ status, code }) });
 }
 
-export async function backend(context: BrowserContext, { signedIn = true, roles = profile.roles, unread = "0", handle }: {
-  signedIn?: boolean; roles?: string[]; unread?: string; handle?: (route: Route, call: string) => Promise<void> | undefined;
+export async function backend(context: BrowserContext, { signedIn = true, roles = profile.roles, unread = "0", disputes = () => [], handle }: {
+  signedIn?: boolean; roles?: string[]; unread?: string; disputes?: () => unknown[]; handle?: (route: Route, call: string) => Promise<void> | undefined;
 } = {}) {
   const calls: string[] = [];
   const state = { active: 0, overlapped: false, issued: 0, revoked: 0 };
@@ -26,6 +26,7 @@ export async function backend(context: BrowserContext, { signedIn = true, roles 
     const path = new URL(request.url()).pathname.replace("/api/v1", "");
     // The number in the menu is asked on every page, so only the tests about notifications see the request.
     if (path === "/notifications" && request.url().endsWith("limit=1")) return route.fulfill({ json: { items: [], nextCursor: null, unreadCount: unread } });
+    if (request.method() === "GET" && /^\/orders\/[^/]+\/disputes$/.test(path)) return route.fulfill({ json: disputes() });
     calls.push(`${request.method()} ${path}`);
     if (path === "/auth/refresh") {
       state.overlapped ||= state.active++ > 0;

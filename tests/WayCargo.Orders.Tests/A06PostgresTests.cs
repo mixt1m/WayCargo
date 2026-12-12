@@ -7,6 +7,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 using WayCargo.Administration.Application;
+using WayCargo.Administration.Infrastructure;
+using WayCargo.Administration.Presentation;
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Infrastructure;
 using WayCargo.BuildingBlocks.Persistence.Messaging;
@@ -201,6 +203,20 @@ public sealed class A06PostgresTests(A06Database fixture) : IClassFixture<A06Dat
         using var hidden = await host.SendAsync(HttpMethod.Get, created.Headers.Location!.ToString(), outsider);
         Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
 
+        using var ofOrder = await host.SendAsync(HttpMethod.Get, path, driver);
+        Assert.Equal(dispute.Id, Assert.Single(await Read<Dispute[]>(ofOrder)).Id);
+        using var foreignList = await host.SendAsync(HttpMethod.Get, path, outsider);
+        Assert.Equal(HttpStatusCode.NotFound, foreignList.StatusCode);
+        string caseOf = $"/api/v1/admin/disputes/{dispute.Id}";
+        using var caseDenied = await host.SendAsync(HttpMethod.Get, caseOf, shipper);
+        Assert.Equal(HttpStatusCode.Forbidden, caseDenied.StatusCode);
+        using var caseRead = await host.SendAsync(HttpMethod.Get, caseOf, admin.Token);
+        var details = await Read<DisputeCase>(caseRead);
+        Assert.Equal(dispute.Id, details.Dispute.Id);
+        Assert.NotNull(details.Shipper);
+        Assert.NotNull(details.Driver);
+        Assert.Contains(dispute.Id, await OpenDisputesAsync());
+
         string resolve = $"/api/v1/admin/disputes/{dispute.Id}/resolve";
         var resolution = new { resolution = "Evidence reviewed" };
         using var notAdmin = await host.SendAsync(HttpMethod.Post, resolve, driver, resolution, "resolve", 1);
@@ -209,6 +225,7 @@ public sealed class A06PostgresTests(A06Database fixture) : IClassFixture<A06Dat
         var outcome = await Read<Dispute>(resolved);
         Assert.False(outcome.IsOpen);
         Assert.Equal(admin.Id, outcome.ResolvedBy);
+        Assert.DoesNotContain(dispute.Id, await OpenDisputesAsync());
         using var replay = await host.SendAsync(HttpMethod.Post, resolve, admin.Token, resolution, "resolve", 1);
         Assert.Equal(outcome.Id, (await Read<Dispute>(replay)).Id);
         Assert.False(await fixture.Database.ScalarAsync<bool>("SELECT has_open_dispute FROM orders.orders WHERE id=$1", order.Id));
@@ -218,6 +235,12 @@ public sealed class A06PostgresTests(A06Database fixture) : IClassFixture<A06Dat
             """, dispute.Id, admin.Id, resolution.resolution));
         await Assert.ThrowsAsync<PostgresException>(() => fixture.Database.ScalarAsync<object>(
             "DELETE FROM administration.audit WHERE resource_id=$1", dispute.Id));
+
+        async Task<Guid[]> OpenDisputesAsync()
+        {
+            using var queue = await host.SendAsync(HttpMethod.Get, "/api/v1/admin/disputes?open=true&limit=100", admin.Token);
+            return [.. (await Read<AdministrativePage<Dispute>>(queue)).Items.Select(item => item.Id)];
+        }
     }
 
     [PostgresFact]
