@@ -59,7 +59,10 @@ test("keyboard navigation, workspace switch and dialog focus", async ({ page }) 
   await switcher.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("menu")).toBeVisible();
+  // The menu moves focus to its first item after opening.
+  await expect(page.getByRole("menuitemradio", { name: "Перевозчик" })).toBeFocused();
   await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitemradio", { name: "Отправитель" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Мои грузы" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Обзор" })).toHaveAttribute("aria-current", "page");

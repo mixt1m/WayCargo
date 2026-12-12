@@ -80,3 +80,20 @@ export function Tooltip({ label, children }: { label: string; children: ReactEle
     </Tip.Root>
   </Tip.Provider>;
 }
+
+export function ActionMenu({ trigger, label, items }: {
+  trigger: ReactElement;
+  label: string;
+  items: readonly { label: string; icon?: ReactNode; onSelect: () => void }[];
+}) {
+  return <Menu.Root>
+    <Menu.Trigger asChild>{trigger}</Menu.Trigger>
+    <Menu.Portal>
+      <Menu.Content className="dropdown" align="end" side="top" sideOffset={8} aria-label={label}>
+        {items.map(item => <Menu.Item className="menu-item" key={item.label} onSelect={item.onSelect}>
+          {item.label}{item.icon}
+        </Menu.Item>)}
+      </Menu.Content>
+    </Menu.Portal>
+  </Menu.Root>;
+}

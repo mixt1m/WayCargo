@@ -29,6 +29,7 @@ public sealed class IdentityWebOptions
 {
     public const string LoginPolicy = "identity-login";
     public const string MailPolicy = "identity-mail";
+    public const string RefreshPolicy = "identity-refresh";
 
     public string RefreshCookie { get; set; } = "__Secure-wc-refresh";
     public string CsrfCookie { get; set; } = "wc-csrf";
@@ -36,6 +37,8 @@ public sealed class IdentityWebOptions
     // Origins of the web application. Empty means same origin as the API request.
     public string[] AllowedOrigins { get; set; } = [];
     public int LoginPermitsPerMinute { get; set; } = 10;
+    // Every page load restores the session, so refresh has its own budget and never spends login attempts.
+    public int RefreshPermitsPerMinute { get; set; } = 120;
     public int MailPermitsPerMinute { get; set; } = 5;
 }
 
@@ -54,7 +57,7 @@ public static class IdentityEndpoints
         auth.MapPost("/login", LoginAsync).WithName("IdentityLogin").RequireRateLimiting(IdentityWebOptions.LoginPolicy)
             .Accepts<LoginRequest>("application/json").Produces<SessionResponse>()
             .ProducesProblem(400).ProducesProblem(401).ProducesProblem(403).ProducesProblem(429);
-        auth.MapPost("/refresh", RefreshAsync).WithName("IdentityRefresh").RequireRateLimiting(IdentityWebOptions.LoginPolicy)
+        auth.MapPost("/refresh", RefreshAsync).WithName("IdentityRefresh").RequireRateLimiting(IdentityWebOptions.RefreshPolicy)
             .Produces<SessionResponse>().ProducesProblem(401).ProducesProblem(403);
         auth.MapPost("/logout", LogoutAsync).WithName("IdentityLogout").Produces(204).ProducesProblem(403);
         auth.MapPost("/password-reset/request", RequestResetAsync).WithName("IdentityRequestPasswordReset")

@@ -112,6 +112,7 @@ public static class IdentityRegistration
                     .ExecuteAsync(context.HttpContext);
             };
             options.AddPolicy(IdentityWebOptions.LoginPolicy, context => PerClient(context, web.LoginPermitsPerMinute));
+            options.AddPolicy(IdentityWebOptions.RefreshPolicy, context => PerClient(context, web.RefreshPermitsPerMinute));
             options.AddPolicy(IdentityWebOptions.MailPolicy, context => PerClient(context, web.MailPermitsPerMinute));
         });
         return services;

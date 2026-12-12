@@ -39,7 +39,7 @@ docker compose @compose down       # Удалить контейнеры про�
 | Grafana | `grafana/grafana:12.3.0`, источник данных Prometheus |
 | Frontend | Профиль `frontend` собирает Next.js standalone из `frontend/Dockerfile` |
 
-После настройки `.env.local` запустите `docker compose @compose --profile frontend up -d --build --wait --wait-timeout 180`. Frontend доступен на `127.0.0.1:3000` по умолчанию, готовность проверяется через `/health/live`. Публичный ключ тайлов задаётся через `GEOAPIFY_TILES_KEY`. Для F01 понадобится общий HTTPS-origin для веб-приложения, REST и SignalR. [Архитектура frontend](frontend/architecture.md)
+После настройки `.env.local` запустите `docker compose @compose --profile frontend up -d --build --wait --wait-timeout 180`. Frontend доступен на `127.0.0.1:3000` по умолчанию, готовность проверяется через `/health/live`. Публичный ключ тайлов задаётся через `GEOAPIFY_TILES_KEY`. Приложение открывайте по адресу из `WAYCARGO_PUBLIC_URL`, по умолчанию `http://localhost:3000`: другой адрес, включая `127.0.0.1`, API не примет при входе. При смене порта меняйте обе переменные. Вместе с frontend запускается Mailpit, письма подтверждения и сброса пароля открываются на `http://localhost:8025`. [Архитектура frontend](frontend/architecture.md)
 
 CI проверяет Next.js, desktop-прототип и production-контейнер. Отдельная проверка собирает React-компоненты Tracking через Vite и проверяет восстановление соединения и отзыв доступа через Playwright.
 
@@ -78,7 +78,7 @@ services:
 
 Подключите override через `-f compose.yaml -f <локальный override>`. Перед демонстрацией проверьте доступность подписанного S3 URL по отдельному HTTPS-адресу из браузера. S3-прокси должен сохранять Host и путь запроса, участвующие в подписи.
 
-Для SMTP настройте `Identity__Smtp__Host`, `Identity__Smtp__Port`, `Identity__Smtp__EnableSsl`, `Identity__Smtp__From`, `Identity__Smtp__PublicBaseUrl` и при необходимости `Identity__Smtp__UserName` и `Identity__Smtp__Password` в окружении API. В Compose передайте их через локальный override. Адрес сервера должен разрешаться из контейнера API, а `PublicBaseUrl` должен указывать на браузерный HTTPS-адрес будущего интерфейса. Для закрытой демонстрации используйте выделенный почтовый приёмник и синтетические адреса. Проверьте ссылки подтверждения и сброса пароля в полученных письмах. Для общего origin оставьте `Identity:Web:AllowedOrigins` пустым, для отдельного перечислите точные HTTPS-origins.
+Для SMTP настройте `Identity__Smtp__Host`, `Identity__Smtp__Port`, `Identity__Smtp__EnableSsl`, `Identity__Smtp__From`, `Identity__Smtp__PublicBaseUrl` и при необходимости `Identity__Smtp__UserName` и `Identity__Smtp__Password` в окружении API. Compose направляет почту в Mailpit; для другого сервера используйте локальный override. Адрес сервера должен разрешаться из контейнера API, а `PublicBaseUrl` должен указывать на браузерный HTTPS-адрес будущего интерфейса. Для закрытой демонстрации используйте выделенный почтовый приёмник и синтетические адреса. Проверьте ссылки подтверждения и сброса пароля в полученных письмах. Для общего origin оставьте `Identity:Web:AllowedOrigins` пустым, для отдельного перечислите точные HTTPS-origins.
 
 После миграции создайте отдельную административную учётную запись в приватном интерактивном терминале.
 

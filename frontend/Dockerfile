@@ -4,6 +4,8 @@ ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
+ARG WAYCARGO_API_URL=http://api:8080
+ENV WAYCARGO_API_URL=$WAYCARGO_API_URL
 RUN npm run build
 
 FROM node:24-bookworm-slim AS runtime

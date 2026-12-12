@@ -316,6 +316,10 @@ public sealed class PostgresIdentityTests(IdentityDatabase fixture) : IClassFixt
         using var limited = await host.PostAsync("/api/v1/auth/login", Login(Email(), "x"));
         await AssertProblemAsync(limited, HttpStatusCode.TooManyRequests, ErrorCodes.QuotaExceeded);
         Assert.NotNull(limited.Headers.RetryAfter);
+
+        // Restoring a session has its own budget: it still answers when login attempts are spent.
+        using var refresh = await host.PostAsync("/api/v1/auth/refresh", null);
+        Assert.Equal(HttpStatusCode.Forbidden, refresh.StatusCode);
     }
 
     private static async Task<HttpResponseMessage> PatchAsync(IdentityHost host, BrowserSession session, string json,

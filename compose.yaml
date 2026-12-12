@@ -131,6 +131,11 @@ services:
       ASPNETCORE_HTTP_PORTS: 8080
       WayCargo__RedirectToHttps: "false"
       Identity__Jwt__SigningKey: "${JWT_SIGNING_KEY:-}"
+      # The browser reaches the API through the web application, so its origin is the only allowed one.
+      Identity__Web__AllowedOrigins__0: "${WAYCARGO_PUBLIC_URL:-http://localhost:3000}"
+      Identity__Smtp__Host: mail
+      Identity__Smtp__Port: 1025
+      Identity__Smtp__PublicBaseUrl: "${WAYCARGO_PUBLIC_URL:-http://localhost:3000}"
     depends_on:
       migrator: {condition: service_completed_successfully}
     ports: ["127.0.0.1:${WAYCARGO_API_PORT:-8080}:8080"]
@@ -156,12 +161,21 @@ services:
       <<: *health
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/health/ready"]
 
+  # Catches every message of the closed demo; nothing leaves the host.
+  mail:
+    <<: *service
+    profiles: [frontend]
+    image: axllent/mailpit:v1.27.0
+    ports: ["127.0.0.1:${WAYCARGO_MAIL_PORT:-8025}:8025"]
+    networks: [data, ingress]
+
   frontend:
     <<: *service
     profiles: [frontend]
-    image: "${WAYCARGO_FRONTEND_IMAGE:-waycargo-frontend:f00}"
+    image: "${WAYCARGO_FRONTEND_IMAGE:-waycargo-frontend:local}"
     build:
       context: ./frontend
+      args: {WAYCARGO_API_URL: "http://api:8080"}
     environment:
       GEOAPIFY_TILES_KEY: "${GEOAPIFY_TILES_KEY:-}"
     depends_on:
