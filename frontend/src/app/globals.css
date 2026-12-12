@@ -183,6 +183,7 @@ tbody small { font-size: 11px; margin-top: 2px; }
 .tab-list { margin-bottom: var(--gap); }
 .table-scroll + .pagination { margin-top: 12px; }
 .row-link { color: var(--ink); font-size: 14px; font-weight: 700; text-decoration: none; }
+h2 .row-link { font-size: 17px; }
 .row-link:hover { color: var(--accent-ink); text-decoration: underline; }
 .back-link { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 14px; text-decoration: none; }
 .cargo-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; gap: var(--gap); }
@@ -251,6 +252,10 @@ tbody small { font-size: 11px; margin-top: 2px; }
 .offer-title { font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
 .offer-price { font-size: 20px; font-weight: 650; letter-spacing: -.03em; white-space: nowrap; }
 .offer svg { display: inline; margin: 0 4px; vertical-align: middle; color: var(--muted); }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.reason { max-width: 280px; overflow-wrap: anywhere; }
+.rating { display: inline-flex; align-items: center; gap: 6px; }
+.rating svg { color: var(--primary); fill: currentColor; }
 .offers + .button { margin-top: 12px; }
 .legend { display: flex; gap: 20px; margin-top: 10px; color: var(--muted); font-size: 12px; }
 .legend span::before { content: ""; display: inline-block; width: 22px; margin-right: 8px; border-top: 4px solid var(--primary); vertical-align: middle; }

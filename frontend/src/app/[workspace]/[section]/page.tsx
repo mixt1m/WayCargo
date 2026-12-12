@@ -6,6 +6,8 @@ import { PageHeader } from "@/components/layout/app-shell";
 import { isWorkspace, navigation } from "@/components/layout/navigation";
 import { WorkspaceShell } from "@/components/layout/workspace-shell";
 import { Card, EmptyState } from "@/components/ui/primitives";
+import { ShipperApplications } from "@/features/applications/cargo-applications";
+import { MyApplications } from "@/features/applications/my-applications";
 import { CargoList } from "@/features/cargo/cargo-list";
 import { FleetList } from "@/features/fleet/fleet-list";
 import { MatchingView } from "@/features/matching/matching-view";
@@ -41,6 +43,7 @@ export default async function SectionPage(props: Props) {
       : found.id === "fleet" ? <FleetList />
       : found.id === "trips" ? <TripList />
       : found.id === "matching" ? <MatchingView />
+      : found.id === "applications" ? (found.workspace === "carrier" ? <MyApplications /> : <ShipperApplications />)
       : <Card><EmptyState title="Раздел в разработке"><p>Он появится в одном из следующих обновлений.</p></EmptyState></Card>}
   </WorkspaceShell>;
 }

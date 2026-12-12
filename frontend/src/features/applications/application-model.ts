@@ -1,0 +1,37 @@
+import type { components } from "@/api/generated/waycargo-v1";
+import type { Tone } from "@/components/ui/primitives";
+
+export type Application = components["schemas"]["ApplicationView"];
+type ApplicationState = components["schemas"]["ApplicationState"];
+
+export const applicationStates: Record<ApplicationState, { label: string; tone: Tone }> = {
+  Pending: { label: "Ждёт ответа", tone: "warning" },
+  Approved: { label: "Принят", tone: "success" },
+  Rejected: { label: "Отклонён", tone: "danger" },
+  Withdrawn: { label: "Отозван", tone: "neutral" },
+  Expired: { label: "Срок истёк", tone: "neutral" },
+  Invalidated: { label: "Закрыт", tone: "danger" },
+};
+
+const reasons: Record<string, string> = {
+  AnotherApplicationApproved: "Отправитель выбрал другого перевозчика.",
+  EligibilityChanged: "Изменился допуск перевозчика или машины.",
+  CargoUnavailable: "Груз больше не доступен.",
+  CargoRevised: "Отправитель изменил груз.",
+  CargoCancelled: "Отправитель отменил груз.",
+  CargoExpired: "Закончился срок публикации груза.",
+  TermsChanged: "Изменились условия перевозки: маршрут, время или расходы.",
+  ProvenInfeasible: "Груз больше не помещается в рейс.",
+  NeedsManualReview: "Автоматически проверить размещение груза не удалось.",
+  StateConflict: "Груз, рейс или машина стали недоступны.",
+};
+
+// A shipper writes the reason of a rejection, every other one is a code.
+export function reasonText({ state, reason }: Pick<Application, "state" | "reason">): string | undefined {
+  if (!reason) return undefined;
+  if (state === "Rejected") return reason;
+  return state === "Invalidated" ? reasons[reason] ?? "Условия изменились." : undefined;
+}
+
+// Identifiers grow with time and the API returns the oldest first.
+export const newestFirst = (items: readonly Application[]) => items.toSorted((a, b) => b.id.localeCompare(a.id));

@@ -110,6 +110,34 @@ test("a search runs, pauses, continues and survives a reload", async ({ page, co
   expect(page.url()).not.toContain("job=");
 });
 
+test("a carrier applies for one of the offers", async ({ page, context }) => {
+  const bodies: unknown[] = [];
+  await backend(context, {
+    handle: (route, call) => {
+      if (call === "POST /transport-applications") {
+        bodies.push(route.request().postDataJSON());
+        return bodies.length === 1 ? problem(route, 409, "StaleVersion") : route.fulfill({ status: 201, json: {}, headers: { ETag: '"1"' } });
+      }
+      return call === `GET /matching-jobs/${jobId}` ? route.fulfill({ json: job(), headers: { ETag: '"1"' } })
+        : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer, second], nextCursor: null } })
+        : basics[call] ? route.fulfill({ json: basics[call], headers: { ETag: '"2"' } }) : problem(route, 404, "NotFound");
+    },
+  });
+  await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
+  const apply = async () => {
+    await page.getByRole("button", { name: "Откликнуться" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Отправить" }).click();
+  };
+  await apply();
+  await expect(page.getByText("Расчёт устарел")).toBeVisible();
+  await apply();
+  await expect(page.getByText("Отклик отправлен")).toBeVisible();
+  expect(bodies).toEqual([{ recommendationId: offer.id }, { recommendationId: offer.id }]);
+  await page.getByRole("button", { name: /Груз больше не опубликован/ }).click();
+  await expect(page.getByText("уже отправлен отклик на другой груз")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Откликнуться" })).toHaveCount(0);
+});
+
 test("an empty list explains itself", async ({ page, context }) => {
   let state = job();
   await backend(context, {

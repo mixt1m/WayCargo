@@ -14,6 +14,7 @@ import { Button, Card, ErrorState, Spinner, StatusBadge, Table } from "@/compone
 import { formatCelsius, formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
 import { fromLocalInput, timeZoneLabel, toLocalInput } from "@/lib/time-zones";
 import { api } from "@/session/session";
+import { CargoApplications } from "@/features/applications/cargo-applications";
 import { loadCargo, type LoadedCargo } from "./cargo-api";
 import { cargoStates, isCancellable, isEditable, isPublishable, type CargoDetails } from "./cargo-model";
 
@@ -42,6 +43,8 @@ export function CargoView({ id }: { id: string }) {
         <Card className="panel"><h2>Маршрут</h2><ol className="timeline">
           <Stop title="Погрузка" visit={cargo.pickup} /><Stop title="Выгрузка" visit={cargo.delivery} />
         </ol></Card>
+        {cargo.state !== "Draft" && <Card className="panel"><h2>Отклики перевозчиков</h2>
+          <CargoApplications key={cargo.version} cargoId={id} cargoTitle={cargo.title} onApproved={reload} /></Card>}
         <Places cargo={cargo} />
       </div>
       <Card className="panel summary">

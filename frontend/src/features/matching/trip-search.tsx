@@ -8,15 +8,17 @@ import { useCommandKey } from "@/api/use-command-key";
 import { useResource } from "@/api/use-resource";
 import { RouteMap } from "@/components/map/route-map";
 import { Button, Card, EmptyState, ErrorState, Spinner, StatusBadge } from "@/components/ui/primitives";
+import { ApplyCard } from "@/features/applications/apply-card";
 import { loadTrip, tripFailure } from "@/features/trips/trip-api";
 import { stopKinds, type Trip } from "@/features/trips/trip-model";
 import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
 import { timeZoneLabel } from "@/lib/time-zones";
-import { changeJob, loadCargo, loadJob, loadRecommendation, loadRecommendations, startJob } from "./matching-api";
+import { changeJob, loadJob, loadRecommendation, loadRecommendations, startJob } from "./matching-api";
 import {
   delay, detour, foundCount, isRunning, jobStates, matchStops, missingCosts, reasonText, rejectionList, routeLines, warningList,
   type Job, type Recommendation,
 } from "./matching-model";
+import { useCargo } from "./use-cargo";
 
 const POLL_MS = 2000;
 const RETRY_MS = 5000;
@@ -72,6 +74,7 @@ export function TripSearch({ tripId, jobId, onStart, children }: {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [selected, setSelected] = useState<string>();
+  const [applied, setApplied] = useState<string>();
   const running = !!job && isRunning(job);
   const current = page?.items.find(item => item.id === selected) ?? page?.items[0];
 
@@ -111,7 +114,7 @@ export function TripSearch({ tripId, jobId, onStart, children }: {
           {page.nextCursor && !running && <Button variant="secondary" loading={busy}
             onClick={() => void run(async () => append(await loadRecommendations(job.id, page.nextCursor!)))}>Показать ещё</Button>}
         </div>
-        <Details key={current.id} jobId={job.id} id={current.id} trip={loaded?.trip} />
+        <Details key={current.id} jobId={job.id} id={current.id} trip={loaded?.trip} applied={applied} onApplied={setApplied} />
       </div>
       : !running && <Card>{foundCount(job) > 0
         ? <EmptyState title="Результаты устарели"><p>Рейс или машина изменились после поиска. Начните новый.</p></EmptyState>
@@ -137,8 +140,6 @@ function JobStatus({ job, busy, onChange }: { job: Job; busy: boolean; onChange:
   </div>;
 }
 
-const useCargo = (id: string) => useResource(useCallback((signal: AbortSignal) => loadCargo(id, signal), [id]));
-
 function Offer({ offer, pressed, onSelect }: { offer: Recommendation; pressed: boolean; onSelect: () => void }) {
   const { data: cargo, failure } = useCargo(offer.cargoId);
   const { extraProfit } = offer.economics;
@@ -151,7 +152,9 @@ function Offer({ offer, pressed, onSelect }: { offer: Recommendation; pressed: b
   </button>;
 }
 
-function Details({ jobId, id, trip }: { jobId: string; id: string; trip?: Trip }) {
+function Details({ jobId, id, trip, applied, onApplied }: {
+  jobId: string; id: string; trip?: Trip; applied?: string; onApplied: (id: string) => void;
+}) {
   const { data, failure, reload } = useResource(useCallback((signal: AbortSignal) => loadRecommendation(jobId, id, signal), [jobId, id]));
   const proposal = useMemo(() => data && routeLines(data), [data]);
   const stops = useMemo(() => trip?.plan?.stops.map(({ stop }) => stop.visit.place.location), [trip]);
@@ -162,6 +165,7 @@ function Details({ jobId, id, trip }: { jobId: string; id: string; trip?: Trip }
   const end = data.stops.at(-1)!;
   const notes = warningList(data.warnings);
   return <div className="stack">
+    <ApplyCard recommendationId={id} price={data.revenue} applied={applied} onApplied={onApplied} />
     <Card className="panel"><h2>Как изменится маршрут</h2>
       <RouteMap label="Карта с новым грузом" stops={stops} lines={trip.plan?.route.lines} proposal={proposal} />
       <p className="legend"><span>сейчас</span><span className="new">с грузом, примерно</span></p>

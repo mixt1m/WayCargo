@@ -40,9 +40,13 @@ export async function changeJob(id: string, action: "continue" | "cancel", comma
 }
 
 // Only what a carrier's card shares with the full details, which the API returns for own cargo.
-type CargoBrief = Pick<CargoCard, "title" | "totalMassKg" | "totalVolumeM3"> & Record<"pickup" | "delivery", { locality: string }>;
-export const loadCargo = async (id: string, signal: AbortSignal): Promise<CargoBrief> =>
-  readApiResponse(await api.GET("/api/v1/cargo/{id}", { params: { path: { id } }, signal })).data!;
+type CargoBrief = Pick<CargoCard, "title" | "totalMassKg" | "totalVolumeM3"> & Record<"pickup" | "delivery", { locality: string }>
+  & Record<"pickupZone" | "deliveryZone", string>;
+export async function loadCargo(id: string, signal: AbortSignal): Promise<CargoBrief> {
+  const cargo = readApiResponse(await api.GET("/api/v1/cargo/{id}", { params: { path: { id } }, signal })).data!;
+  const zone = (visit: typeof cargo.pickup) => "place" in visit ? visit.place.timeZoneId : visit.timeZoneId;
+  return { ...cargo, pickupZone: zone(cargo.pickup), deliveryZone: zone(cargo.delivery) };
+}
 
 export const loadPublished = async (cursor: string | undefined, signal: AbortSignal): Promise<CursorPage<CargoCard>> =>
   readApiResponse(await api.GET("/api/v1/cargo/published", { params: { query: { cursor, limit: 20 } }, signal })).data!;
