@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { commandHeaders, readApiResponse } from "@/api/client";
 import { errorMessage, fieldErrors, isStale } from "@/api/errors";
@@ -11,12 +11,13 @@ import { useResource } from "@/api/use-resource";
 import { Checkbox, FormField, Input, Select, Textarea } from "@/components/ui/fields";
 import { Button, Card, EmptyState, ErrorState, Spinner } from "@/components/ui/primitives";
 import { timeZoneLabel } from "@/lib/time-zones";
+import { useFormErrors, type FormErrors } from "@/lib/use-form-errors";
 import { api } from "@/session/session";
 import { AddressField } from "./address-field";
 import { loadCargo, type LoadedCargo } from "./cargo-api";
 import {
   canTip, emptyCargo, emptyGroup, isEditable, serverErrors, tipping, toBody, toForm, validateCargo,
-  type CargoErrors, type CargoFormValue, type GroupForm, type VisitForm,
+  type GroupForm, type VisitForm,
 } from "./cargo-model";
 
 export function CargoEditor({ id }: { id: string }) {
@@ -34,24 +35,12 @@ export function CargoEditor({ id }: { id: string }) {
 export function CargoForm({ initial }: { initial?: LoadedCargo }) {
   const router = useRouter();
   const commandKey = useCommandKey();
-  const formRef = useRef<HTMLFormElement>(null);
   const [form, setForm] = useState(() => initial ? toForm(initial.cargo) : emptyCargo());
+  const { formRef, errors, hasInvalid, check, reject } = useFormErrors(form, validateCargo);
   const [etag, setEtag] = useState(initial?.etag);
-  const [checked, setChecked] = useState(false);
-  const [rejected, setRejected] = useState<{ form: CargoFormValue; errors: CargoErrors }>();
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
   const id = initial?.cargo.id;
-  // After the first attempt messages follow the input; a server answer applies only to the values it was given for.
-  const invalid = checked ? validateCargo(form) : {};
-  const errors = { ...(rejected?.form === form && rejected.errors), ...invalid };
-  const hasInvalid = Object.keys(invalid).length > 0;
-
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (attempt) formRef.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
-  }, [attempt]);
-
   const setVisit = (name: "pickup" | "delivery") => (change: Partial<VisitForm>) =>
     setForm(current => ({ ...current, [name]: { ...current[name], ...change } }));
   const setGroup = (key: string, change: Partial<GroupForm>) =>
@@ -59,12 +48,8 @@ export function CargoForm({ initial }: { initial?: LoadedCargo }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setChecked(true);
     setFailure(undefined);
-    if (Object.keys(validateCargo(form)).length) {
-      setAttempt(value => value + 1);
-      return;
-    }
+    if (!check()) return;
 
     setBusy(true);
     try {
@@ -83,8 +68,7 @@ export function CargoForm({ initial }: { initial?: LoadedCargo }) {
           setFailure(errorMessage(reload));
         }
       } else {
-        setRejected({ form, errors: serverErrors(fieldErrors(error)) });
-        setAttempt(value => value + 1);
+        reject(serverErrors(fieldErrors(error)));
         setFailure(errorMessage(error));
       }
     }
@@ -126,7 +110,7 @@ export function CargoForm({ initial }: { initial?: LoadedCargo }) {
 }
 
 function VisitFields({ title, path, value, errors, onChange }: {
-  title: string; path: "pickup" | "delivery"; value: VisitForm; errors: CargoErrors; onChange: (change: Partial<VisitForm>) => void;
+  title: string; path: "pickup" | "delivery"; value: VisitForm; errors: FormErrors; onChange: (change: Partial<VisitForm>) => void;
 }) {
   const windowError = errors[`${path}.window`];
   return <Card className="panel form" role="group" aria-labelledby={`${path}-title`}>
@@ -151,7 +135,7 @@ function VisitFields({ title, path, value, errors, onChange }: {
 }
 
 function GroupFields({ index, value, errors, onChange, onRemove }: {
-  index: number; value: GroupForm; errors: CargoErrors; onChange: (change: Partial<GroupForm>) => void; onRemove?: () => void;
+  index: number; value: GroupForm; errors: FormErrors; onChange: (change: Partial<GroupForm>) => void; onRemove?: () => void;
 }) {
   const path = `groups[${index}]`;
   const error = (field: string) => errors[`${path}.${field}`];

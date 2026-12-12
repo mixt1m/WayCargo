@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { ArrowRight } from "lucide-react";
 import { readApiResponse } from "@/api/client";
-import { useResource } from "@/api/use-resource";
+import { useCursorPages } from "@/api/use-resource";
 import { Tabs } from "@/components/ui/interactive";
 import { Button, Card, CursorPagination, EmptyState, ErrorState, Spinner, StatusBadge, Table } from "@/components/ui/primitives";
 import { formatDecimal, formatRubles, formatWindow } from "@/lib/format";
@@ -24,16 +24,13 @@ export function CargoList() {
 }
 
 function CargoPage({ state }: { state?: CargoState }) {
-  // Cursors of the pages opened so far; the API only moves forward.
-  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
-  const cursor = cursors.at(-1);
-  const { data, failure, reload } = useResource(useCallback(async (signal: AbortSignal) =>
-    readApiResponse(await api.GET("/api/v1/cargo/mine", { params: { query: { state, cursor, limit: 20 } }, signal })).data!, [state, cursor]));
+  const { data, failure, reload, isFirst, onPrevious, onNext } = useCursorPages(useCallback(async (cursor: string | undefined, signal: AbortSignal) =>
+    readApiResponse(await api.GET("/api/v1/cargo/mine", { params: { query: { state, cursor, limit: 20 } }, signal })).data!, [state]));
 
   if (failure) return <Card><ErrorState title="Грузы не загрузились"><p>{failure}</p><Button onClick={reload}>Повторить</Button></ErrorState></Card>;
   if (!data) return <Card className="panel"><Spinner /></Card>;
-  const { items, nextCursor } = data;
-  if (!items.length && cursors.length === 1) {
+  const { items } = data;
+  if (!items.length && isFirst) {
     return <Card><EmptyState title={state ? "Здесь пока пусто" : "У вас пока нет грузов"}>
       {!state && <Link className="button primary" href="/shipper/cargo/new">Создать груз</Link>}
     </EmptyState></Card>;
@@ -53,8 +50,6 @@ function CargoPage({ state }: { state?: CargoState }) {
         <td><StatusBadge tone={cargoStates[cargo.state].tone}>{cargoStates[cargo.state].label}</StatusBadge></td>
       </tr>)}</tbody>
     </Table>
-    {(cursors.length > 1 || nextCursor) && <CursorPagination
-      onPrevious={cursors.length > 1 ? () => setCursors(cursors.slice(0, -1)) : undefined}
-      onNext={nextCursor ? () => setCursors([...cursors, nextCursor]) : undefined} />}
+    {(onPrevious || onNext) && <CursorPagination onPrevious={onPrevious} onNext={onNext} />}
   </Card>;
 }

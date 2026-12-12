@@ -140,7 +140,7 @@ tbody small { font-size: 11px; margin-top: 2px; }
 .auth-form { display: grid; gap: 18px; width: min(400px, 100%); }
 .auth-form > p { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .auth-links { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; }
-.form { display: grid; gap: 16px; }
+.form { display: grid; align-content: start; gap: 16px; }
 .form .control, .form > .button { min-height: 42px; }
 .form-narrow { max-width: 560px; padding: 24px; }
 .form-narrow .form > .button { justify-self: start; }
@@ -188,6 +188,30 @@ tbody small { font-size: 11px; margin-top: 2px; }
 .timeline li:not(:last-child)::after { content: ""; position: absolute; left: 9px; top: 20px; bottom: -22px; width: 2px; background: var(--accent-border); }
 .timeline strong { font-size: 16px; font-weight: 650; }
 .dialog-form { margin-top: 16px; }
+
+.vehicle-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: var(--gap); margin: 0; padding: 0; list-style: none; }
+.vehicle-grid + .pagination { margin-top: var(--gap); }
+.vehicle-card { position: relative; height: 100%; padding: 20px 24px; }
+.vehicle-card:hover { box-shadow: var(--popover-shadow); }
+.vehicle-card h2 { font-size: 17px; font-weight: 650; overflow-wrap: anywhere; }
+.card-link { color: inherit; text-decoration: none; }
+.card-link::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-lg); }
+.card-link:focus-visible { outline: none; }
+.card-link:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 3px; }
+.vehicle-body { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-top: 16px; }
+.vehicle-body dl { display: grid; gap: 10px; font-size: 14px; }
+.vehicle-body dt { color: var(--muted); font-size: 12px; }
+.vehicle-body dd { font-weight: 600; }
+.truck-figure { flex: 0 0 auto; width: 168px; }
+.summary .details + p { margin-top: 10px; }
+.summary .truck-figure { display: block; width: 100%; max-width: 240px; margin: 20px auto 8px; }
+.truck-body { fill: var(--accent-bg); stroke: var(--primary); stroke-width: 2; }
+.truck-cab { fill: var(--surface); stroke: var(--neutral-icon); stroke-width: 2; }
+.truck-window { fill: var(--neutral-bg); }
+.truck-frame, .truck-wheel { fill: var(--neutral-icon); }
+.truck-hub { fill: var(--surface); }
+.inactive .truck-body { fill: var(--disabled-bg); stroke: var(--control-line); }
+.inactive h2, .inactive dd { color: var(--muted); }
 
 .field { display: grid; gap: 5px; font-size: 14px; }
 .field > label { font-weight: 700; }

@@ -1,9 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import type { CursorPage } from "./client";
 import { errorMessage } from "./errors";
 
 type State<T> = { load: (signal: AbortSignal) => Promise<T>; attempt: number; data?: T; failure?: string };
+
+// Keeps the cursors of the pages opened so far, because the API only moves forward. `load` must be stable.
+export function useCursorPages<T>(load: (cursor: string | undefined, signal: AbortSignal) => Promise<CursorPage<T>>) {
+  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
+  const cursor = cursors.at(-1);
+  const { data, failure, reload } = useResource(useCallback((signal: AbortSignal) => load(cursor, signal), [load, cursor]));
+  const next = data?.nextCursor;
+  return {
+    data, failure, reload,
+    isFirst: cursors.length === 1,
+    onPrevious: cursors.length > 1 ? () => setCursors(cursors.slice(0, -1)) : undefined,
+    onNext: next ? () => setCursors([...cursors, next]) : undefined,
+  };
+}
 
 // Loads data for the current `load`, which callers keep stable with useCallback. A late answer is dropped.
 export function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {

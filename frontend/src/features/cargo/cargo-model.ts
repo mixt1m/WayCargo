@@ -1,5 +1,7 @@
 import type { components } from "@/api/generated/waycargo-v1";
 import type { Tone } from "@/components/ui/primitives";
+import { decimal, decimalInput, integer, normalize, splitTags } from "@/lib/decimal-input";
+import type { FormErrors } from "@/lib/use-form-errors";
 import { defaultTimeZone, fromLocalInput, toLocalInput } from "@/lib/time-zones";
 
 type Schemas = components["schemas"];
@@ -41,9 +43,6 @@ export type CargoFormValue = {
   title: string; description: string; price: string; pickup: VisitForm; delivery: VisitForm; groups: GroupForm[];
 };
 
-// Keys are the field paths of the API, so client and server messages land on the same inputs.
-export type CargoErrors = Record<string, string>;
-
 const emptyVisit: VisitForm = {
   address: "", locality: "", latitude: "", longitude: "", timeZoneId: defaultTimeZone, start: "", end: "", serviceMinutes: "30",
 };
@@ -57,9 +56,6 @@ export const emptyGroup = (): GroupForm => ({
 export const emptyCargo = (): CargoFormValue => ({
   title: "", description: "", price: "", pickup: emptyVisit, delivery: emptyVisit, groups: [emptyGroup()],
 });
-
-const decimalInput = (value: string | null | undefined) =>
-  value ? (value.includes(".") ? value.replace(/\.?0+$/, "") : value).replace(".", ",") : "";
 
 function visitInput({ place, locality, window, serviceSeconds }: Schemas["CargoVisit"]): VisitForm {
   return {
@@ -88,20 +84,9 @@ export function toForm(cargo: CargoDetails): CargoFormValue {
   };
 }
 
-const normalize = (value: string) => value.replace(/\s/g, "").replace(",", ".");
-
-// Returns the exact decimal text; numbers are used only to compare with limits.
-function decimal(value: string, scale: number, min: number, max: number): string | undefined {
-  const text = normalize(value);
-  const match = /^-?\d{1,12}(?:\.(\d+))?$/.exec(text);
-  return match && (match[1]?.length ?? 0) <= scale && Number(text) >= min && Number(text) <= max ? text : undefined;
-}
-
-const integer = (value: string, min: number, max: number) => decimal(value, 0, min, max);
-const splitTags = (value: string) => value.split(",").map(tag => tag.trim()).filter(Boolean);
 const validTags = (value: string) => splitTags(value).length <= 16 && splitTags(value).every(tag => tag.length <= 50);
 
-function checkVisit(visit: VisitForm, path: "pickup" | "delivery", errors: CargoErrors) {
+function checkVisit(visit: VisitForm, path: "pickup" | "delivery", errors: FormErrors) {
   const placed = decimal(visit.latitude, 20, -90, 90) && decimal(visit.longitude, 20, -180, 180);
   if (!visit.address.trim() || visit.address.length > 300) errors[`${path}.place.displayAddress`] = "Укажите полный адрес.";
   else if (!placed) errors[`${path}.place.displayAddress`] = "Выберите адрес из списка или укажите координаты.";
@@ -113,8 +98,8 @@ function checkVisit(visit: VisitForm, path: "pickup" | "delivery", errors: Cargo
   if (!integer(visit.serviceMinutes, 0, 1440)) errors[`${path}.serviceSeconds`] = "Целое число минут, до 1440.";
 }
 
-export function validateCargo(form: CargoFormValue): CargoErrors {
-  const errors: CargoErrors = {};
+export function validateCargo(form: CargoFormValue): FormErrors {
+  const errors: FormErrors = {};
   if (!form.title.trim() || form.title.length > 120) errors.title = "Укажите название, до 120 символов.";
   if (form.description.length > 2000) errors.description = "Не больше 2000 символов.";
   if (!decimal(form.price, 2, 0.01, 1e9)) errors.price = "Укажите цену в рублях больше нуля.";
@@ -188,7 +173,7 @@ export function toBody(form: CargoFormValue) {
   };
 }
 
-export function serverErrors(fields: string[]): CargoErrors {
+export function serverErrors(fields: string[]): FormErrors {
   return Object.fromEntries(fields.map(field => [field, field === "pickup.window"
     ? "Окно погрузки уже закончилось или заполнено неверно." : "Сервер не принял это значение."]));
 }

@@ -1,10 +1,13 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Plus } from "lucide-react";
 import { PageHeader } from "@/components/layout/app-shell";
 import { isWorkspace, navigation } from "@/components/layout/navigation";
 import { WorkspaceShell } from "@/components/layout/workspace-shell";
 import { Card, EmptyState } from "@/components/ui/primitives";
 import { CargoList } from "@/features/cargo/cargo-list";
+import { FleetList } from "@/features/fleet/fleet-list";
 import { AccountOverview } from "@/features/profile/account-overview";
 import { ProfileForm } from "@/features/profile/profile-form";
 
@@ -27,10 +30,13 @@ export default async function SectionPage(props: Props) {
   if (!found) notFound();
 
   return <WorkspaceShell workspace={found.workspace} section={found.id}>
-    <PageHeader title={found.label} />
+    <PageHeader title={found.label}>
+      {found.id === "fleet" && <Link className="button primary" href="/carrier/fleet/new"><Plus size={18} aria-hidden />Добавить автомобиль</Link>}
+    </PageHeader>
     {found.id === "profile" ? <ProfileForm />
       : found.id === "overview" ? <AccountOverview workspace={found.workspace} />
       : found.id === "cargo" ? <CargoList />
+      : found.id === "fleet" ? <FleetList />
       : <Card><EmptyState title="Раздел в разработке"><p>Он появится в одном из следующих обновлений.</p></EmptyState></Card>}
   </WorkspaceShell>;
 }

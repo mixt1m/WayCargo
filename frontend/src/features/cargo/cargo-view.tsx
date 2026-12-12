@@ -11,7 +11,7 @@ import { PageHeader } from "@/components/layout/app-shell";
 import { FormField, Input } from "@/components/ui/fields";
 import { ConfirmDialog, Dialog } from "@/components/ui/interactive";
 import { Button, Card, ErrorState, Spinner, StatusBadge, Table } from "@/components/ui/primitives";
-import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
+import { formatCelsius, formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
 import { fromLocalInput, timeZoneLabel, toLocalInput } from "@/lib/time-zones";
 import { api } from "@/session/session";
 import { loadCargo, type LoadedCargo } from "./cargo-api";
@@ -68,8 +68,6 @@ function Stop({ title, visit }: { title: string; visit: CargoDetails["pickup"] }
     <p>{formatWindow(visit.window, zone)} <span className="muted">· {timeZoneLabel(zone)}</span></p></li>;
 }
 
-const celsius = (value: string) => value.replace(/\.0+$/, "").replace(".", ",").replace("-", "−");
-
 function Places({ cargo }: { cargo: CargoDetails }) {
   return <Card className="panel"><h2>Места</h2><Table label="Места груза">
     <thead><tr><th scope="col">Количество</th><th scope="col">Размеры, мм</th><th scope="col">Вес места</th><th scope="col">Условия</th></tr></thead>
@@ -77,7 +75,7 @@ function Places({ cargo }: { cargo: CargoDetails }) {
       const conditions = [
         group.allowedOrientations.length === 6 ? "можно на бок" : "не класть на бок",
         group.stackable ? `сверху до ${formatDecimal(group.maxTopMassKg ?? "0")} кг` : "ничего не ставить сверху",
-        group.requiredTemperature && `от ${celsius(group.requiredTemperature.minCelsius)} до ${celsius(group.requiredTemperature.maxCelsius)} °C`,
+        group.requiredTemperature && `от ${formatCelsius(group.requiredTemperature.minCelsius)} до ${formatCelsius(group.requiredTemperature.maxCelsius)} °C`,
         group.tags.length > 0 && group.tags.join(", "),
         group.incompatibleTags.length > 0 && `не вместе с: ${group.incompatibleTags.join(", ")}`,
         !group.uniformMass && "вес распределён неравномерно",

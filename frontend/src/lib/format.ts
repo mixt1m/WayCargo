@@ -11,6 +11,8 @@ export function formatDecimal(value: string): string {
   return `${new Intl.NumberFormat(dateLocale).format(BigInt(whole))}${digits && `,${digits}`}`;
 }
 
+export const formatCelsius = (value: string) => value.replace(/\.0+$/, "").replace(".", ",").replace("-", "−");
+
 export function formatWindow(window: { start: string; end: string }, timeZone: string): string {
   const day = new Intl.DateTimeFormat(dateLocale, { day: "numeric", month: "short", timeZone });
   const time = new Intl.DateTimeFormat(dateLocale, { hour: "2-digit", minute: "2-digit", timeZone });
