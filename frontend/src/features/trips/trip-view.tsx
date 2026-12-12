@@ -1,0 +1,206 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useMemo, useState } from "react";
+import { ArrowLeft, LocateFixed, Pencil } from "lucide-react";
+import { commandHeaders, readApiResponse } from "@/api/client";
+import { errorMessage, isStale } from "@/api/errors";
+import { useCommandKey } from "@/api/use-command-key";
+import { useResource } from "@/api/use-resource";
+import { PageHeader } from "@/components/layout/app-shell";
+import { RouteMap } from "@/components/map/route-map";
+import { ConfirmDialog } from "@/components/ui/interactive";
+import { Button, Card, ErrorState, Spinner, StatusBadge } from "@/components/ui/primitives";
+import { loadVehicle, type LoadedVehicle } from "@/features/fleet/fleet-api";
+import { loadTone, TruckFigure } from "@/features/fleet/truck-figure";
+import { vehicleGaps, vehicleTitle } from "@/features/fleet/vehicle-model";
+import { formatDateTime, formatDecimal, formatDuration, formatKilometres, formatWindow } from "@/lib/format";
+import type { Point } from "@/lib/place";
+import { timeZoneLabel } from "@/lib/time-zones";
+import { api } from "@/session/session";
+import { loadTrip, tripFailure, type LoadedTrip } from "./trip-api";
+import { completedStops, isChangeable, nextStop, stopKinds, tripLoad, tripStates, type Trip } from "./trip-model";
+
+type Transition = "plan" | "activate" | "replan" | "finish" | "cancel";
+type Position = { location: Point; at: string };
+type Command = { action: Transition; base?: Position } | { stopId: string };
+
+const conflicts: Partial<Record<Transition | "complete", string>> = {
+  plan: "Маршрут не построен: машина занята другим рейсом в это время или отключена.",
+  activate: "Рейс не начать: срок вышел, машина занята другим рейсом или её данные изменились. Если изменились данные, пересчитайте маршрут.",
+  complete: "Остановку пока нельзя отметить. Проверьте, наступило ли время выезда.",
+};
+
+export function TripView({ id }: { id: string }) {
+  const { data, failure, reload, replace } = useResource(useCallback((signal: AbortSignal) => loadTrip(id, signal), [id]));
+  const back = <Link className="back-link" href="/carrier/trips"><ArrowLeft size={16} aria-hidden />Мои рейсы</Link>;
+  if (failure) return <>{back}<Card><ErrorState title="Рейс не загрузился"><p>{failure}</p><Button onClick={reload}>Повторить</Button></ErrorState></Card></>;
+  if (!data) return <>{back}<Card className="panel"><Spinner /></Card></>;
+  return <>{back}<TripPage loaded={data} onChange={replace} /></>;
+}
+
+function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded: LoadedTrip) => void }) {
+  const { trip, etag } = loaded;
+  const { id, state, input, plan } = trip;
+  const commandKey = useCommandKey();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  const [locating, setLocating] = useState(false);
+  const [position, setPosition] = useState<Position>();
+  const vehicle = useResource(useCallback((signal: AbortSignal) => loadVehicle(input.vehicleId, signal), [input.vehicleId])).data;
+  const stops = useMemo(() => (plan?.stops.map(({ stop }) => stop) ?? input.stops).map(stop => stop.visit.place.location), [plan, input]);
+  const next = nextStop(trip);
+
+  async function run(command: Command) {
+    setBusy(true);
+    setFailure(undefined);
+    const header = { ...commandHeaders(commandKey({ command, etag })), "If-Match": etag };
+    try {
+      const response = readApiResponse("stopId" in command
+        ? await api.POST("/api/v1/trips/{id}/stops/{stopId}/complete", { params: { path: { id, stopId: command.stopId }, header } })
+        : command.action === "replan"
+          ? await api.POST("/api/v1/trips/{id}/replan", { params: { path: { id }, header }, body: { base: command.base ?? null } })
+          : await api.POST(`/api/v1/trips/{id}/${command.action}`, { params: { path: { id }, header } }));
+      onChange({ trip: response.data!, etag: response.etag! });
+      setLocating(false);
+      setPosition(undefined);
+    } catch (error) {
+      if (isStale(error)) {
+        try {
+          onChange(await loadTrip(id));
+          setFailure("Рейс изменили в другом окне. Показаны новые данные, проверьте их и повторите.");
+        } catch (reload) {
+          setFailure(errorMessage(reload));
+        }
+      } else {
+        const conflict = conflicts["stopId" in command ? "complete" : command.action];
+        setFailure(tripFailure(error, { ...(conflict && { StateConflict: conflict }),
+          ...("base" in command && command.base && { InvalidInput: "Место принимается только после времени выезда и до конца рейса." }) }));
+      }
+    }
+    setBusy(false);
+  }
+
+  // The server accepts only a position newer than the last confirmed one and never from the future.
+  function place(location: Point) {
+    // Server times have microseconds, which Date cuts off, hence the extra millisecond.
+    const since = Date.parse(trip.base?.at ?? input.departure) + 1;
+    setFailure(undefined);
+    setPosition({ location, at: new Date(Math.max(since, Date.now() - 5000)).toISOString() });
+  }
+  const locate = () => navigator.geolocation.getCurrentPosition(
+    ({ coords }) => place({ latitude: coords.latitude, longitude: coords.longitude }),
+    () => setFailure("Не удалось определить местоположение. Отметьте его на карте."), { timeout: 10_000, enableHighAccuracy: true });
+
+  const start = input.stops[0].visit.place;
+  const { label, tone } = tripStates[state];
+  return <>
+    <PageHeader title={`Рейс ${formatDateTime(input.departure, start.timeZoneId)}`}><div className="header-actions">
+      {isChangeable(trip) && <>
+        <ConfirmDialog closeOnConfirm trigger={<Button variant="secondary" disabled={busy}>Отменить рейс</Button>} title="Отменить рейс?"
+          description="Вернуть отменённый рейс нельзя." confirmLabel="Отменить рейс" cancelLabel="Не отменять" onConfirm={() => void run({ action: "cancel" })} />
+        <Link className="button secondary" href={`/carrier/trips/${id}/edit`}><Pencil size={16} aria-hidden />Изменить</Link>
+      </>}
+      {state === "Draft" && <Button loading={busy} onClick={() => void run({ action: "plan" })}>Построить маршрут</Button>}
+      {state === "Planned" && <>
+        <Button variant="secondary" disabled={busy} onClick={() => void run({ action: "replan" })}>Пересчитать</Button>
+        <ConfirmDialog closeOnConfirm trigger={<Button loading={busy}>Начать рейс</Button>} title="Начать рейс?"
+          description="После старта рейс нельзя изменить или отменить, только пройти все остановки и завершить."
+          confirmLabel="Начать" onConfirm={() => void run({ action: "activate" })} />
+      </>}
+      {state === "Active" && next && <Button variant="secondary" disabled={busy || locating} onClick={() => setLocating(true)}><LocateFixed size={16} aria-hidden />Я в другом месте</Button>}
+      {state === "Active" && next && !next.stop.orderId && <ConfirmDialog closeOnConfirm trigger={<Button loading={busy}>Отметить остановку</Button>}
+        title={`${stopKinds[next.stop.kind]}: готово?`} description={`${next.stop.visit.place.displayAddress}. Отметку нельзя снять.`}
+        confirmLabel="Готово" onConfirm={() => void run({ stopId: next.stop.id })} />}
+      {state === "Active" && !next && <Button loading={busy} onClick={() => void run({ action: "finish" })}>Завершить рейс</Button>}
+    </div></PageHeader>
+    {failure && <p className="notice tone-danger page-notice" role="alert">{failure}</p>}
+    {(state === "Draft" || state === "Planned") && vehicle && <Readiness loaded={vehicle} />}
+    <div className="cargo-layout">
+      <div className="stack">
+        <Card className="panel">
+          {locating && <div className="locating" role="group" aria-label="Текущее место">
+            <p>{position ? "Место отмечено." : "Нажмите на карте, где вы сейчас."}</p>
+            <Button variant="secondary" onClick={locate}>Определить автоматически</Button>
+            <Button disabled={!position} loading={busy} onClick={() => void run({ action: "replan", base: position })}>Пересчитать отсюда</Button>
+            <Button variant="ghost" onClick={() => { setLocating(false); setPosition(undefined); }}>Отмена</Button>
+          </div>}
+          <RouteMap label="Карта рейса" stops={stops} lines={plan?.route.lines} completed={completedStops(trip)}
+            pin={position?.location ?? (state === "Active" ? trip.base?.location : undefined)} onPick={locating ? place : undefined} />
+          {!plan && <p className="muted text-small map-note">Линия маршрута и время прибытия появятся после расчёта.</p>}
+        </Card>
+        <Card className="panel"><h2>Остановки</h2><Stops trip={trip} /></Card>
+      </div>
+      <Card className="panel summary">
+        <StatusBadge tone={tone}>{label}</StatusBadge>
+        {vehicle && <Load trip={trip} loaded={vehicle} />}
+        <dl className="details">
+          {vehicle && <div><dt>Автомобиль</dt><dd><Link href={`/carrier/fleet/${input.vehicleId}`}>{vehicleTitle(vehicle.vehicle)}</Link></dd></div>}
+          {plan && <>
+            <div><dt>Расстояние</dt><dd>{formatKilometres(plan.route.total.distanceMeters)}</dd></div>
+            <div><dt>За рулём</dt><dd>{formatDuration(plan.route.total.drivingSeconds)}</dd></div>
+          </>}
+          <div><dt>Закончить до</dt><dd>{formatDateTime(input.latestEnd, input.stops.at(-1)!.visit.place.timeZoneId)}</dd></div>
+          <div><dt>Крюк ради груза</dt><dd>до {formatKilometres(input.maxExtraMeters)}, {formatDuration(input.maxExtraSeconds)}</dd></div>
+        </dl>
+        {plan && <RouteNotes route={plan.route} />}
+      </Card>
+    </div>
+  </>;
+}
+
+function Readiness({ loaded: { vehicle, eligible } }: { loaded: LoadedVehicle }) {
+  const { route } = vehicleGaps(vehicle);
+  if (vehicle.active && eligible && !route.length) return null;
+  return <div className="notice tone-warning page-notice" role="note">
+    {!vehicle.active && <p>Автомобиль отключён. Выберите в рейсе другой.</p>}
+    {vehicle.active && route.length > 0 && <p>Маршрут для этой машины не построится. Нужно: {route.join(", ")}.</p>}
+    {vehicle.active && !eligible && <p>Маршрут построится после допуска: администратор должен одобрить водительское удостоверение и документ на машину.</p>}
+  </div>;
+}
+
+function Load({ trip, loaded: { vehicle } }: { trip: Trip; loaded: LoadedVehicle }) {
+  const load = tripLoad(trip, vehicle);
+  return <>
+    <TruckFigure load={load?.percent} />
+    {load && <div className="truck-percent">
+      <strong className={load.percent ? `tone-${loadTone(load.percent)}` : undefined}>{load.percent}%</strong>
+      <p>{load.percent ? trip.state === "Active" ? "занято сейчас" : "занято на самом полном участке" : "машина пустая"}</p>
+      <p>Свободно {formatDecimal(load.freeKg)} кг{load.freeM3 && `, ${formatDecimal(Number(load.freeM3).toFixed(1))} м³`}</p>
+    </div>}
+  </>;
+}
+
+function Stops({ trip: { plan, input, state } }: { trip: Trip }) {
+  if (!plan) {
+    return <ol className="timeline">{input.stops.map(({ id, kind, visit }) => <li key={id}>
+      <small>{stopKinds[kind]}{stay(visit.serviceSeconds)}</small><strong>{visit.place.displayAddress}</strong>
+      <p>{formatWindow(visit.window, visit.place.timeZoneId)} <span className="muted">· {timeZoneLabel(visit.place.timeZoneId)}</span></p>
+    </li>)}</ol>;
+  }
+  const next = state === "Active" ? plan.stops.findIndex(({ stop }) => stop.state !== "Completed") : -1;
+  return <ol className="timeline">{plan.stops.map(({ stop, arrival, departure }, index) => {
+    const zone = stop.visit.place.timeZoneId;
+    const leg = plan.capacity.at(index);
+    return <li key={stop.id} className={stop.state === "Completed" ? "done" : undefined} aria-current={index === next ? "step" : undefined}>
+      <small>{stopKinds[stop.kind]}{stay(stop.visit.serviceSeconds)}</small><strong>{stop.visit.place.displayAddress}</strong>
+      <p>{stop.actualAt ? `Отмечено ${formatDateTime(stop.actualAt, zone)}`
+        : arrival === departure ? formatDateTime(arrival, zone) : formatWindow({ start: arrival, end: departure }, zone)} <span className="muted">· {timeZoneLabel(zone)}</span></p>
+      {leg && <p className="muted text-small">Дальше свободно {formatDecimal(leg.remainingKg)} кг</p>}
+      {index === next && stop.orderId && <p className="text-small">Эта остановка отмечается в заказе, когда груз погружен или выгружен.</p>}
+    </li>;
+  })}</ol>;
+}
+
+const stay = (seconds: string) => Number(seconds) > 0 ? ` · ${formatDuration(seconds)}` : "";
+
+function RouteNotes({ route }: { route: NonNullable<Trip["plan"]>["route"] }) {
+  const notes = [
+    route.territory === "ForeignDetected" && "Маршрут заходит в другую страну.",
+    route.territory === "Unknown" && "Не подтверждено, что маршрут целиком идёт по России.",
+    route.hasFerry && "На маршруте есть паром.",
+    route.hasToll && "Есть платные участки.",
+    route.warnings.includes("TruckLengthAndWidthNotVerified") && "Ограничения по длине и ширине машины сервис маршрутов не проверял.",
+  ].filter(Boolean);
+  return notes.length > 0 && <ul className="route-notes">{notes.map(note => <li key={String(note)}>{note}</li>)}</ul>;
+}

@@ -64,8 +64,9 @@ export function WorkspaceShell({ workspace, section, children }: { workspace: Wo
     </ErrorState></main>;
   }
 
-  const action = workspace === "shipper" &&
-    <Link className="button primary" href="/shipper/cargo/new"><Plus size={18} aria-hidden />Создать груз</Link>;
+  const action = workspace === "shipper"
+    ? <Link className="button primary" href="/shipper/cargo/new"><Plus size={18} aria-hidden />Создать груз</Link>
+    : workspace === "carrier" && <Link className="button primary" href="/carrier/trips/new"><Plus size={18} aria-hidden />Создать рейс</Link>;
 
   const sidebar = <Sidebar action={action} footer={<div className="profile">
     <span className="avatar"><UserRound size={18} aria-hidden /></span>

@@ -1,26 +1,29 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { MapPin } from "lucide-react";
+import { MapPin, MapPinned } from "lucide-react";
 import { readApiResponse } from "@/api/client";
 import { errorMessage } from "@/api/errors";
 import type { components } from "@/api/generated/waycargo-v1";
 import { FormField, Input, Select } from "@/components/ui/fields";
 import { Button } from "@/components/ui/primitives";
+import { MAX_ADDRESS, placePoint, type PlaceForm, type Point } from "@/lib/place";
 import { timeZoneLabel, timeZones } from "@/lib/time-zones";
 import { api } from "@/session/session";
-import type { VisitForm } from "./cargo-model";
+import { RouteMap } from "./route-map";
 
 type Candidate = components["schemas"]["GeocodeCandidate"];
 
-export function AddressField({ path, value, error, onChange }: {
-  path: string; value: VisitForm; error?: string; onChange: (change: Partial<VisitForm>) => void;
+// Answers arrive later than the typing, so onChange must merge into the current form state.
+export function AddressField({ path, description, value, error, onChange }: {
+  path: string; description?: string; value: PlaceForm; error?: string; onChange: (change: Partial<PlaceForm>) => void;
 }) {
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [status, setStatus] = useState<string>();
   const [manual, setManual] = useState(false);
-  const pending = useRef<{ timer: ReturnType<typeof setTimeout>; controller: AbortController }>(undefined);
-  const placed = value.latitude !== "" && value.longitude !== "";
+  const [mapOpen, setMapOpen] = useState(false);
+  const pending = useRef<{ timer?: ReturnType<typeof setTimeout>; controller: AbortController }>(undefined);
+  const point = placePoint(value);
   const zones = timeZones.includes(value.timeZoneId) ? timeZones : [value.timeZoneId, ...timeZones];
 
   function cancel() {
@@ -65,9 +68,35 @@ export function AddressField({ path, value, error, onChange }: {
     });
   }
 
+  async function pick({ latitude, longitude }: Point) {
+    cancel();
+    const controller = new AbortController();
+    const { signal } = controller;
+    pending.current = { controller };
+    setCandidates([]);
+    setStatus("Определяем адрес точки…");
+    onChange({ latitude: String(latitude), longitude: String(longitude) });
+    let problem = "Адрес этой точки не найден.";
+    try {
+      const { data } = readApiResponse(await api.GET("/api/v1/geo/reverse", { params: { query: { lat: latitude, lon: longitude } }, signal }));
+      if (signal.aborted) return;
+      if (data) {
+        onChange({ address: data.label, ...(data.timeZoneId && { timeZoneId: data.timeZoneId }) });
+        if (!data.timeZoneId) setManual(true);
+        setStatus(undefined);
+        return;
+      }
+    } catch (failure) {
+      if (signal.aborted) return;
+      problem = `Адрес точки не определился. ${errorMessage(failure)}`;
+    }
+    setStatus(`${problem} Точка сохранена, впишите адрес и проверьте часовой пояс.`);
+    setManual(true);
+  }
+
   return <div className="address">
-    <FormField id={`${path}.place.displayAddress`} label="Адрес" description="Полный адрес увидит только выбранный перевозчик" error={error}>
-      {props => <Input {...props} value={value.address} maxLength={300} autoComplete="off" onChange={event => type(event.target.value)} />}
+    <FormField id={`${path}.place.displayAddress`} label="Адрес" description={description} error={error}>
+      {props => <Input {...props} value={value.address} maxLength={MAX_ADDRESS} autoComplete="off" onChange={event => type(event.target.value)} />}
     </FormField>
     {candidates.length > 0 && <ul className="suggestions" aria-label="Найденные адреса">
       {candidates.map((candidate, index) => <li key={candidate.providerPlaceId ?? index}>
@@ -77,8 +106,9 @@ export function AddressField({ path, value, error, onChange }: {
       </li>)}
     </ul>}
     <p role="status" className="muted text-small">{status
-      ?? (placed && !manual ? `Точка ${value.latitude}, ${value.longitude} · время местное, ${timeZoneLabel(value.timeZoneId)}` : null)}</p>
-    {manual ? <div className="form-row">
+      ?? (point && !manual ? `Точка ${value.latitude}, ${value.longitude} · время местное, ${timeZoneLabel(value.timeZoneId)}` : null)}</p>
+    {mapOpen && <RouteMap label="Выбор точки на карте" pin={point} onPick={picked => void pick(picked)} />}
+    {manual && <div className="form-row">
       <FormField id={`${path}.latitude`} label="Широта">
         {props => <Input {...props} value={value.latitude} inputMode="decimal" placeholder="55,7558" onChange={event => onChange({ latitude: event.target.value })} />}
       </FormField>
@@ -90,7 +120,12 @@ export function AddressField({ path, value, error, onChange }: {
           {zones.map(zone => <option key={zone} value={zone}>{timeZoneLabel(zone)}</option>)}
         </Select>}
       </FormField>
-    </div> : <Button variant="ghost" className="text-button" onClick={() => { cancel(); setCandidates([]); setStatus(undefined); setManual(true); }}>
-      Указать координаты вручную</Button>}
+    </div>}
+    <div className="address-actions">
+      <Button variant="ghost" className="text-button" aria-expanded={mapOpen} onClick={() => setMapOpen(!mapOpen)}>
+        <MapPinned size={16} aria-hidden />{mapOpen ? "Скрыть карту" : "Указать на карте"}</Button>
+      {!manual && <Button variant="ghost" className="text-button" onClick={() => { cancel(); setCandidates([]); setStatus(undefined); setManual(true); }}>
+        Указать координаты вручную</Button>}
+    </div>
   </div>;
 }

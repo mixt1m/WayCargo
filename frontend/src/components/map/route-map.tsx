@@ -1,0 +1,17 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import type { Point } from "@/lib/place";
+
+export type RouteMapProps = {
+  label: string;
+  // Callers keep the arrays stable: a new array makes the map fit the route again.
+  stops?: readonly Point[];
+  lines?: readonly (readonly Point[])[];
+  completed?: number;
+  pin?: Point;
+  onPick?: (point: Point) => void;
+};
+
+// Leaflet needs the browser, so its code and styles load only together with a visible map.
+export const RouteMap = dynamic(() => import("./leaflet-map"), { ssr: false, loading: () => <div className="map" /> });

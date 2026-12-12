@@ -61,14 +61,16 @@ export function Dialog({ trigger, title, description, children }: {
   </Modal.Root>;
 }
 
-export function ConfirmDialog({ onConfirm, confirmLabel, cancelLabel = "Отмена", busy, error, ...props }: Omit<ComponentProps<typeof Dialog>, "children"> & {
-  onConfirm: () => void; confirmLabel: string; cancelLabel?: string; busy?: boolean; error?: string;
+// closeOnConfirm suits pages that show progress and failures themselves.
+export function ConfirmDialog({ onConfirm, confirmLabel, cancelLabel = "Отмена", busy, error, closeOnConfirm, ...props }: Omit<ComponentProps<typeof Dialog>, "children"> & {
+  onConfirm: () => void; confirmLabel: string; cancelLabel?: string; busy?: boolean; error?: string; closeOnConfirm?: boolean;
 }) {
+  const confirm = <Button loading={busy} onClick={onConfirm}>{confirmLabel}</Button>;
   return <Dialog {...props}>
     {error && <p className="notice tone-danger" role="alert">{error}</p>}
     <div className="dialog-actions">
       <Modal.Close asChild><Button variant="secondary">{cancelLabel}</Button></Modal.Close>
-      <Button loading={busy} onClick={onConfirm}>{confirmLabel}</Button>
+      {closeOnConfirm ? <Modal.Close asChild>{confirm}</Modal.Close> : confirm}
     </div>
   </Dialog>;
 }

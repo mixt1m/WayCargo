@@ -161,11 +161,18 @@ tbody small { font-size: 11px; margin-top: 2px; }
 .two-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
 .form-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: start; gap: 12px; }
 .form-row.wide-first { grid-auto-columns: auto; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); }
-.form-row .checkbox { align-self: center; font-size: 14px; }
+.form-row .checkbox { align-self: center; }
+.form .checkbox { font-size: 14px; }
+.panel.form > .button { justify-self: start; }
 .form-actions { display: flex; gap: 8px; }
 .form .control.short { width: 120px; }
 .address { display: grid; gap: 6px; }
-.address > .button { justify-self: start; }
+.address-actions { display: flex; gap: 8px; }
+.form .control.date { width: 240px; }
+.rest-row { display: grid; grid-template-columns: minmax(0, 560px) auto; align-items: end; gap: 8px; }
+.rest-row .icon-button { min-height: 42px; }
+.cost-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 12px; }
+.stop-number { display: inline-grid; width: 26px; height: 26px; margin-right: 10px; place-items: center; border-radius: 50%; color: var(--surface); background: var(--primary); font-size: 13px; font-weight: 700; letter-spacing: 0; }
 .suggestions { margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line); border-radius: var(--radius-md); }
 .suggestions button { display: flex; align-items: start; gap: 8px; width: 100%; padding: 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font-size: 14px; text-align: left; }
 .suggestions button:hover, .suggestions button:focus-visible { background: var(--accent-bg); }
@@ -187,7 +194,28 @@ tbody small { font-size: 11px; margin-top: 2px; }
 .timeline li::before { content: ""; box-sizing: border-box; position: absolute; left: 3px; top: 4px; width: 14px; height: 14px; border: 3px solid var(--primary); border-radius: 50%; background: var(--surface); }
 .timeline li:not(:last-child)::after { content: ""; position: absolute; left: 9px; top: 20px; bottom: -22px; width: 2px; background: var(--accent-border); }
 .timeline strong { font-size: 16px; font-weight: 650; }
+.timeline .done::before { background: var(--primary); }
+.timeline [aria-current]::before { box-shadow: 0 0 0 4px var(--accent-border); }
 .dialog-form { margin-top: 16px; }
+.page-notice { margin-bottom: var(--gap); }
+
+.map { position: relative; isolation: isolate; height: 380px; overflow: hidden; border-radius: var(--radius-md); background: var(--neutral-bg); }
+.address .map { height: 300px; }
+.map .leaflet-container { height: 100%; background: var(--neutral-bg); font: inherit; font-size: 11px; }
+.map .leaflet-container a { color: var(--accent-ink); }
+.map.picking .leaflet-container { cursor: crosshair; }
+.map-status { position: absolute; z-index: 1000; top: 10px; right: 10px; padding: 5px 10px; border-radius: var(--radius-sm); background: var(--surface); font-size: 12px; }
+.map .map-stop { display: grid; place-items: center; border: 2px solid var(--surface); border-radius: 50%; color: var(--surface); background: var(--primary); box-shadow: var(--popover-shadow); font-size: 12px; font-weight: 700; }
+.map .map-stop.done { color: var(--accent-ink); background: var(--accent-border); }
+.map-line { stroke: var(--primary); stroke-width: 5; }
+.map-line.done { stroke: var(--control-line); }
+.map-pin { fill: var(--danger); fill-opacity: 1; stroke: var(--surface); stroke-width: 3; }
+.map-note { margin-top: 10px; }
+.locating { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 14px; }
+.locating p { flex: 1; }
+.route-notes { display: grid; gap: 4px; margin: 14px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 12px; }
+.vehicle-card .trip-route { margin-top: 16px; }
+.trip-route strong { display: block; font-size: 14px; overflow-wrap: anywhere; }
 
 .vehicle-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: var(--gap); margin: 0; padding: 0; list-style: none; }
 .vehicle-grid + .pagination { margin-top: var(--gap); }
@@ -206,6 +234,10 @@ tbody small { font-size: 11px; margin-top: 2px; }
 .summary .details + p { margin-top: 10px; }
 .summary .truck-figure { display: block; width: 100%; max-width: 240px; margin: 20px auto 8px; }
 .truck-body { fill: var(--accent-bg); stroke: var(--primary); stroke-width: 2; }
+.truck-load { fill: var(--tone-fill); }
+.truck-percent { text-align: center; font-size: 13px; }
+.truck-percent strong { color: var(--tone-ink, var(--muted)); font-size: 32px; font-weight: 650; letter-spacing: -.03em; line-height: 1.2; }
+.truck-percent p { color: var(--muted); }
 .truck-cab { fill: var(--surface); stroke: var(--neutral-icon); stroke-width: 2; }
 .truck-window { fill: var(--neutral-bg); }
 .truck-frame, .truck-wheel { fill: var(--neutral-icon); }

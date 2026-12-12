@@ -8,12 +8,12 @@ import { commandHeaders, readApiResponse } from "@/api/client";
 import { errorMessage, fieldErrors, isStale } from "@/api/errors";
 import { useCommandKey } from "@/api/use-command-key";
 import { useResource } from "@/api/use-resource";
+import { AddressField } from "@/components/map/address-field";
 import { Checkbox, FormField, Input, Select, Textarea } from "@/components/ui/fields";
 import { Button, Card, EmptyState, ErrorState, Spinner } from "@/components/ui/primitives";
 import { timeZoneLabel } from "@/lib/time-zones";
 import { useFormErrors, type FormErrors } from "@/lib/use-form-errors";
 import { api } from "@/session/session";
-import { AddressField } from "./address-field";
 import { loadCargo, type LoadedCargo } from "./cargo-api";
 import {
   canTip, emptyCargo, emptyGroup, isEditable, serverErrors, tipping, toBody, toForm, validateCargo,
@@ -115,7 +115,7 @@ function VisitFields({ title, path, value, errors, onChange }: {
   const windowError = errors[`${path}.window`];
   return <Card className="panel form" role="group" aria-labelledby={`${path}-title`}>
     <h2 id={`${path}-title`}>{title}</h2>
-    <AddressField path={path} value={value} error={errors[`${path}.place.displayAddress`]} onChange={onChange} />
+    <AddressField path={path} description="Полный адрес увидит только выбранный перевозчик" value={value} error={errors[`${path}.place.displayAddress`]} onChange={onChange} />
     <FormField id={`${path}.locality`} label="Город или посёлок" description="Видно всем перевозчикам" error={errors[`${path}.locality`]}>
       {props => <Input {...props} value={value.locality} maxLength={100} onChange={event => onChange({ locality: event.target.value })} />}
     </FormField>

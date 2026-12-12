@@ -29,3 +29,12 @@ export function formatRubles(money: { amount: string; currency: "RUB" }): string
   const integer = new Intl.NumberFormat(dateLocale).format(BigInt(whole));
   return `${sign ? "−" : ""}${integer},${cents}\u00a0₽`;
 }
+
+export const formatKilometres = (meters: string) =>
+  `${new Intl.NumberFormat(dateLocale, { maximumFractionDigits: Number(meters) < 10_000 ? 1 : 0 }).format(Number(meters) / 1000)} км`;
+
+export function formatDuration(seconds: string): string {
+  const minutes = Math.round(Number(seconds) / 60);
+  const hours = Math.floor(minutes / 60);
+  return [hours > 0 && `${hours} ч`, (minutes % 60 > 0 || !hours) && `${minutes % 60} мин`].filter(Boolean).join(" ");
+}

@@ -1,8 +1,9 @@
 import type { components } from "@/api/generated/waycargo-v1";
 import type { Tone } from "@/components/ui/primitives";
+import { emptyPlace, placeError, toPlace, toPlaceForm, type PlaceForm } from "@/lib/place";
 import { decimal, decimalInput, integer, normalize, splitTags } from "@/lib/decimal-input";
 import type { FormErrors } from "@/lib/use-form-errors";
-import { defaultTimeZone, fromLocalInput, toLocalInput } from "@/lib/time-zones";
+import { fromLocalInput, toLocalInput } from "@/lib/time-zones";
 
 type Schemas = components["schemas"];
 export type CargoDetails = Schemas["CargoDetails"];
@@ -28,10 +29,7 @@ const anySide: Orientation[] = ["XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX"];
 export const canTip = (group: GroupForm) => group.orientations.length === anySide.length;
 export const tipping = (allowed: boolean) => allowed ? anySide : upright;
 
-export type VisitForm = {
-  address: string; locality: string; latitude: string; longitude: string; timeZoneId: string;
-  start: string; end: string; serviceMinutes: string;
-};
+export type VisitForm = PlaceForm & { locality: string; start: string; end: string; serviceMinutes: string };
 
 export type GroupForm = {
   key: string; id?: string; quantity: string; box: boolean; shape: string; length: string; width: string; height: string;
@@ -43,9 +41,7 @@ export type CargoFormValue = {
   title: string; description: string; price: string; pickup: VisitForm; delivery: VisitForm; groups: GroupForm[];
 };
 
-const emptyVisit: VisitForm = {
-  address: "", locality: "", latitude: "", longitude: "", timeZoneId: defaultTimeZone, start: "", end: "", serviceMinutes: "30",
-};
+const emptyVisit: VisitForm = { ...emptyPlace, locality: "", start: "", end: "", serviceMinutes: "30" };
 
 export const emptyGroup = (): GroupForm => ({
   key: crypto.randomUUID(), quantity: "1", box: true, shape: "", length: "", width: "", height: "", volume: "", massKg: "",
@@ -59,8 +55,7 @@ export const emptyCargo = (): CargoFormValue => ({
 
 function visitInput({ place, locality, window, serviceSeconds }: Schemas["CargoVisit"]): VisitForm {
   return {
-    address: place.displayAddress, locality, latitude: String(place.location.latitude), longitude: String(place.location.longitude),
-    timeZoneId: place.timeZoneId, start: toLocalInput(window.start, place.timeZoneId), end: toLocalInput(window.end, place.timeZoneId),
+    ...toPlaceForm(place), locality, start: toLocalInput(window.start, place.timeZoneId), end: toLocalInput(window.end, place.timeZoneId),
     serviceMinutes: String(Math.round(Number(serviceSeconds) / 60)),
   };
 }
@@ -87,9 +82,8 @@ export function toForm(cargo: CargoDetails): CargoFormValue {
 const validTags = (value: string) => splitTags(value).length <= 16 && splitTags(value).every(tag => tag.length <= 50);
 
 function checkVisit(visit: VisitForm, path: "pickup" | "delivery", errors: FormErrors) {
-  const placed = decimal(visit.latitude, 20, -90, 90) && decimal(visit.longitude, 20, -180, 180);
-  if (!visit.address.trim() || visit.address.length > 300) errors[`${path}.place.displayAddress`] = "Укажите полный адрес.";
-  else if (!placed) errors[`${path}.place.displayAddress`] = "Выберите адрес из списка или укажите координаты.";
+  const address = placeError(visit);
+  if (address) errors[`${path}.place.displayAddress`] = address;
   if (!visit.locality.trim() || visit.locality.length > 100) errors[`${path}.locality`] = "Укажите город или посёлок.";
   const start = fromLocalInput(visit.start, visit.timeZoneId);
   const end = fromLocalInput(visit.end, visit.timeZoneId);
@@ -140,10 +134,7 @@ export function validateCargo(form: CargoFormValue): FormErrors {
 
 function visitBody(visit: VisitForm): Schemas["CargoVisit"] {
   return {
-    place: {
-      displayAddress: visit.address.trim(), timeZoneId: visit.timeZoneId,
-      location: { latitude: Number(normalize(visit.latitude)), longitude: Number(normalize(visit.longitude)) },
-    },
+    place: toPlace(visit),
     locality: visit.locality.trim(),
     window: { start: fromLocalInput(visit.start, visit.timeZoneId)!, end: fromLocalInput(visit.end, visit.timeZoneId)! },
     serviceSeconds: String(Number(normalize(visit.serviceMinutes)) * 60),

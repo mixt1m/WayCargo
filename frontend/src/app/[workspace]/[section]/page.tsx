@@ -10,6 +10,7 @@ import { CargoList } from "@/features/cargo/cargo-list";
 import { FleetList } from "@/features/fleet/fleet-list";
 import { AccountOverview } from "@/features/profile/account-overview";
 import { ProfileForm } from "@/features/profile/profile-form";
+import { TripList } from "@/features/trips/trip-list";
 
 type Props = { params: Promise<{ workspace: string; section: string }> };
 
@@ -37,6 +38,7 @@ export default async function SectionPage(props: Props) {
       : found.id === "overview" ? <AccountOverview workspace={found.workspace} />
       : found.id === "cargo" ? <CargoList />
       : found.id === "fleet" ? <FleetList />
+      : found.id === "trips" ? <TripList />
       : <Card><EmptyState title="Раздел в разработке"><p>Он появится в одном из следующих обновлений.</p></EmptyState></Card>}
   </WorkspaceShell>;
 }

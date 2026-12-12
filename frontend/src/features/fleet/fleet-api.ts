@@ -12,3 +12,7 @@ export async function loadVehicle(id: string, signal?: AbortSignal): Promise<Loa
 
 export const vehicleFailure = (error: unknown) => errorCode(error) === "StateConflict"
   ? "Автомобиль уже отключён или везёт подтверждённые грузы. Изменить его можно после завершения рейса." : errorMessage(error);
+
+// One page of 100 is the API maximum and covers any real driver.
+export const loadVehicles = async (signal?: AbortSignal): Promise<Vehicle[]> =>
+  readApiResponse(await api.GET("/api/v1/vehicles/mine", { params: { query: { limit: 100 } }, signal })).data!.items;
