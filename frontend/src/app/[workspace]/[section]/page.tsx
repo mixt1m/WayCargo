@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/layout/app-shell";
 import { isWorkspace, navigation } from "@/components/layout/navigation";
 import { WorkspaceShell } from "@/components/layout/workspace-shell";
 import { Card, EmptyState } from "@/components/ui/primitives";
+import { CargoList } from "@/features/cargo/cargo-list";
 import { AccountOverview } from "@/features/profile/account-overview";
 import { ProfileForm } from "@/features/profile/profile-form";
 
@@ -29,6 +30,7 @@ export default async function SectionPage(props: Props) {
     <PageHeader title={found.label} />
     {found.id === "profile" ? <ProfileForm />
       : found.id === "overview" ? <AccountOverview workspace={found.workspace} />
+      : found.id === "cargo" ? <CargoList />
       : <Card><EmptyState title="Раздел в разработке"><p>Он появится в одном из следующих обновлений.</p></EmptyState></Card>}
   </WorkspaceShell>;
 }

@@ -26,6 +26,10 @@ export function errorMessage(error: unknown): string {
   return messages[error.problem?.code ?? ""] ?? "Не удалось выполнить запрос. Повторите позже.";
 }
 
+export function isStale(error: unknown): boolean {
+  return error instanceof HttpError && error.status === 412;
+}
+
 export function fieldErrors(error: unknown): string[] {
   return error instanceof HttpError ? Object.keys(error.problem?.errors ?? {}) : [];
 }

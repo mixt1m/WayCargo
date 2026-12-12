@@ -61,12 +61,13 @@ export function Dialog({ trigger, title, description, children }: {
   </Modal.Root>;
 }
 
-export function ConfirmDialog({ onConfirm, confirmLabel, busy, ...props }: Omit<ComponentProps<typeof Dialog>, "children"> & {
-  onConfirm: () => void; confirmLabel: string; busy?: boolean;
+export function ConfirmDialog({ onConfirm, confirmLabel, cancelLabel = "Отмена", busy, error, ...props }: Omit<ComponentProps<typeof Dialog>, "children"> & {
+  onConfirm: () => void; confirmLabel: string; cancelLabel?: string; busy?: boolean; error?: string;
 }) {
   return <Dialog {...props}>
+    {error && <p className="notice tone-danger" role="alert">{error}</p>}
     <div className="dialog-actions">
-      <Modal.Close asChild><Button variant="secondary">Отмена</Button></Modal.Close>
+      <Modal.Close asChild><Button variant="secondary">{cancelLabel}</Button></Modal.Close>
       <Button loading={busy} onClick={onConfirm}>{confirmLabel}</Button>
     </div>
   </Dialog>;

@@ -1,0 +1,28 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { errorMessage } from "./errors";
+
+type State<T> = { load: (signal: AbortSignal) => Promise<T>; attempt: number; data?: T; failure?: string };
+
+// Loads data for the current `load`, which callers keep stable with useCallback. A late answer is dropped.
+export function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<State<T>>();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    load(controller.signal).then(
+      data => { if (!controller.signal.aborted) setState({ load, attempt, data }); },
+      (error: unknown) => { if (!controller.signal.aborted) setState({ load, attempt, failure: errorMessage(error) }); });
+    return () => controller.abort();
+  }, [load, attempt]);
+
+  const current = state?.load === load && state.attempt === attempt ? state : undefined;
+  return {
+    data: current?.data,
+    failure: current?.failure,
+    reload: useCallback(() => setAttempt(value => value + 1), []),
+    replace: useCallback((data: T) => setState({ load, attempt, data }), [load, attempt]),
+  };
+}

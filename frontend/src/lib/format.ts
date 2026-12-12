@@ -4,6 +4,21 @@ export function formatDateTime(isoUtc: string, timeZone: string): string {
   return new Intl.DateTimeFormat(dateLocale, { dateStyle: "medium", timeStyle: "short", timeZone }).format(new Date(isoUtc));
 }
 
+// Wire decimals stay strings: "1240.500" becomes "1 240,5".
+export function formatDecimal(value: string): string {
+  const [whole, fraction = ""] = value.split(".");
+  const digits = fraction.replace(/0+$/, "");
+  return `${new Intl.NumberFormat(dateLocale).format(BigInt(whole))}${digits && `,${digits}`}`;
+}
+
+export function formatWindow(window: { start: string; end: string }, timeZone: string): string {
+  const day = new Intl.DateTimeFormat(dateLocale, { day: "numeric", month: "short", timeZone });
+  const time = new Intl.DateTimeFormat(dateLocale, { hour: "2-digit", minute: "2-digit", timeZone });
+  const [start, end] = [new Date(window.start), new Date(window.end)];
+  const sameDay = day.format(start) === day.format(end) && end.getTime() - start.getTime() < 86_400_000;
+  return `${day.format(start)}, ${time.format(start)} – ${sameDay ? "" : `${day.format(end)}, `}${time.format(end)}`;
+}
+
 export function formatRubles(money: { amount: string; currency: "RUB" }): string {
   const match = /^(-?)(\d+)\.(\d{2})$/.exec(money.amount);
   if (!match) throw new RangeError("Ожидалась денежная строка с двумя десятичными знаками.");

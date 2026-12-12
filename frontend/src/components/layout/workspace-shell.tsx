@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDown, Ellipsis, LogOut, UserRound } from "lucide-react";
+import { ChevronDown, Ellipsis, LogOut, Plus, UserRound } from "lucide-react";
 import { errorMessage } from "@/api/errors";
 import { ActionMenu, DropdownMenu } from "@/components/ui/interactive";
 import { Button, ErrorState, IconButton, Spinner } from "@/components/ui/primitives";
@@ -64,7 +64,10 @@ export function WorkspaceShell({ workspace, section, children }: { workspace: Wo
     </ErrorState></main>;
   }
 
-  const sidebar = <Sidebar footer={<div className="profile">
+  const action = workspace === "shipper" &&
+    <Link className="button primary" href="/shipper/cargo/new"><Plus size={18} aria-hidden />Создать груз</Link>;
+
+  const sidebar = <Sidebar action={action} footer={<div className="profile">
     <span className="avatar"><UserRound size={18} aria-hidden /></span>
     <div><strong title={profile.displayName}>{profile.displayName}</strong><small>{label}</small></div>
     <ActionMenu label="Аккаунт" trigger={<IconButton label="Меню аккаунта"><Ellipsis size={18} aria-hidden /></IconButton>} items={[
