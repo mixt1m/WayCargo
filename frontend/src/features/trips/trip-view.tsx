@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
-import { ArrowLeft, LocateFixed, Pencil } from "lucide-react";
+import { ArrowLeft, LocateFixed, PackageSearch, Pencil } from "lucide-react";
 import { commandHeaders, readApiResponse } from "@/api/client";
 import { errorMessage, isStale } from "@/api/errors";
 import { useCommandKey } from "@/api/use-command-key";
@@ -144,6 +144,7 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
           <div><dt>Крюк ради груза</dt><dd>до {formatKilometres(input.maxExtraMeters)}, {formatDuration(input.maxExtraSeconds)}</dd></div>
         </dl>
         {plan && <RouteNotes route={plan.route} />}
+        {(state === "Planned" || state === "Active" && next) && <Link className="button primary matching-link" href={`/carrier/matching?trip=${id}`}><PackageSearch size={16} aria-hidden />Подобрать грузы</Link>}
       </Card>
     </div>
   </>;

@@ -1,0 +1,48 @@
+import { commandHeaders, readApiResponse, type CursorPage } from "@/api/client";
+import { isStale } from "@/api/errors";
+import { api } from "@/session/session";
+import type { CargoCard, Job, Recommendation, RecommendationDetail } from "./matching-model";
+
+const PAGE_SIZE = 10;
+
+export async function loadJob(id: string, signal?: AbortSignal): Promise<{ job: Job; etag: string }> {
+  const { data, etag } = readApiResponse(await api.GET("/api/v1/matching-jobs/{id}", { params: { path: { id } }, signal }));
+  return { job: data!, etag: etag! };
+}
+
+export const loadRecommendations = async (id: string, cursor?: string, signal?: AbortSignal): Promise<CursorPage<Recommendation>> =>
+  readApiResponse(await api.GET("/api/v1/matching-jobs/{id}/recommendations", {
+    params: { path: { id }, query: { cursor, limit: PAGE_SIZE } }, signal,
+  })).data!;
+
+export const loadRecommendation = async (id: string, recommendationId: string, signal: AbortSignal): Promise<RecommendationDetail> =>
+  readApiResponse(await api.GET("/api/v1/matching-jobs/{id}/recommendations/{recommendationId}", {
+    params: { path: { id, recommendationId } }, signal,
+  })).data!;
+
+export const startJob = async (tripId: string, key: string): Promise<Job> =>
+  readApiResponse(await api.POST("/api/v1/trips/{id}/matching-jobs", { params: { path: { id: tripId }, header: commandHeaders(key) } })).data!;
+
+// The version grows with every checked cargo, so a running job needs a fresh one and a few attempts.
+export async function changeJob(id: string, action: "continue" | "cancel", commandKey: (payload: unknown) => string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    const { etag } = await loadJob(id);
+    const params = { path: { id }, header: { ...commandHeaders(commandKey({ id, action, etag })), "If-Match": etag } };
+    try {
+      readApiResponse(action === "cancel"
+        ? await api.POST("/api/v1/matching-jobs/{id}/cancel", { params })
+        : await api.POST("/api/v1/matching-jobs/{id}/continue", { params }));
+      return;
+    } catch (error) {
+      if (!isStale(error) || attempt === 5) throw error;
+    }
+  }
+}
+
+// Only what a carrier's card shares with the full details, which the API returns for own cargo.
+type CargoBrief = Pick<CargoCard, "title" | "totalMassKg" | "totalVolumeM3"> & Record<"pickup" | "delivery", { locality: string }>;
+export const loadCargo = async (id: string, signal: AbortSignal): Promise<CargoBrief> =>
+  readApiResponse(await api.GET("/api/v1/cargo/{id}", { params: { path: { id } }, signal })).data!;
+
+export const loadPublished = async (cursor: string | undefined, signal: AbortSignal): Promise<CursorPage<CargoCard>> =>
+  readApiResponse(await api.GET("/api/v1/cargo/published", { params: { query: { cursor, limit: 20 } }, signal })).data!;

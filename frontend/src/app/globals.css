@@ -186,7 +186,7 @@ tbody small { font-size: 11px; margin-top: 2px; }
 .row-link:hover { color: var(--accent-ink); text-decoration: underline; }
 .back-link { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 14px; text-decoration: none; }
 .cargo-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; gap: var(--gap); }
-.cargo-layout h2 { margin-bottom: 12px; }
+.cargo-layout h2, .matching-layout h2 { margin-bottom: 12px; }
 .price { margin-top: 12px; font-size: 25px; font-weight: 650; letter-spacing: -.03em; }
 .description { margin-top: 14px; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .timeline { display: grid; gap: 20px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
@@ -209,6 +209,7 @@ tbody small { font-size: 11px; margin-top: 2px; }
 .map .map-stop.done { color: var(--accent-ink); background: var(--accent-border); }
 .map-line { stroke: var(--primary); stroke-width: 5; }
 .map-line.done { stroke: var(--control-line); }
+.map-line.proposal { stroke: var(--success); stroke-dasharray: 10 8; }
 .map-pin { fill: var(--danger); fill-opacity: 1; stroke: var(--surface); stroke-width: 3; }
 .map-note { margin-top: 10px; }
 .locating { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 14px; }
@@ -235,6 +236,26 @@ tbody small { font-size: 11px; margin-top: 2px; }
 .summary .truck-figure { display: block; width: 100%; max-width: 240px; margin: 20px auto 8px; }
 .truck-body { fill: var(--accent-bg); stroke: var(--primary); stroke-width: 2; }
 .truck-load { fill: var(--tone-fill); }
+.table-note { margin-bottom: 10px; }
+.matching-link { width: 100%; margin-top: 16px; }
+.search-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; }
+.search-bar .button { min-height: 42px; }
+.search-status { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 14px; }
+.search-status > p { flex: 1; min-width: 200px; }
+.rejections { display: grid; gap: 4px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 14px; }
+.matching-layout { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; gap: var(--gap); }
+.offers { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.offer { display: grid; gap: 6px; width: 100%; padding: 18px 20px; border: 2px solid transparent; border-radius: var(--radius-lg); background: var(--surface); color: var(--ink); font-size: 14px; text-align: left; }
+.offer:hover { border-color: var(--accent-border); }
+.offer[aria-pressed="true"] { border-color: var(--primary); }
+.offer-title { font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
+.offer-price { font-size: 20px; font-weight: 650; letter-spacing: -.03em; white-space: nowrap; }
+.offer svg { display: inline; margin: 0 4px; vertical-align: middle; color: var(--muted); }
+.offers + .button { margin-top: 12px; }
+.legend { display: flex; gap: 20px; margin-top: 10px; color: var(--muted); font-size: 12px; }
+.legend span::before { content: ""; display: inline-block; width: 22px; margin-right: 8px; border-top: 4px solid var(--primary); vertical-align: middle; }
+.legend .new::before { border-top: 4px dashed var(--success); }
+.timeline .added::before { border-color: var(--success); }
 .truck-percent { text-align: center; font-size: 13px; }
 .truck-percent strong { color: var(--tone-ink, var(--muted)); font-size: 32px; font-weight: 650; letter-spacing: -.03em; line-height: 1.2; }
 .truck-percent p { color: var(--muted); }

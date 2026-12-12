@@ -8,6 +8,7 @@ import type { FormErrors } from "@/lib/use-form-errors";
 
 type Schemas = components["schemas"];
 export type Trip = Schemas["Trip"];
+export type TripListItem = Schemas["TripListItem"];
 export type TripState = Schemas["TripState"];
 export type StopKind = Schemas["StopKind"];
 type CostName = keyof Schemas["CostProfile"];

@@ -8,6 +8,7 @@ import { WorkspaceShell } from "@/components/layout/workspace-shell";
 import { Card, EmptyState } from "@/components/ui/primitives";
 import { CargoList } from "@/features/cargo/cargo-list";
 import { FleetList } from "@/features/fleet/fleet-list";
+import { MatchingView } from "@/features/matching/matching-view";
 import { AccountOverview } from "@/features/profile/account-overview";
 import { ProfileForm } from "@/features/profile/profile-form";
 import { TripList } from "@/features/trips/trip-list";
@@ -39,6 +40,7 @@ export default async function SectionPage(props: Props) {
       : found.id === "cargo" ? <CargoList />
       : found.id === "fleet" ? <FleetList />
       : found.id === "trips" ? <TripList />
+      : found.id === "matching" ? <MatchingView />
       : <Card><EmptyState title="Раздел в разработке"><p>Он появится в одном из следующих обновлений.</p></EmptyState></Card>}
   </WorkspaceShell>;
 }

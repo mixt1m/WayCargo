@@ -24,7 +24,7 @@ function loadTilesKey() {
   return tilesKey;
 }
 
-function View({ stops, lines, pin, onPick }: RouteMapProps) {
+function View({ stops, lines, proposal, pin, onPick }: RouteMapProps) {
   const map = useMap();
   useMapEvents({
     click: event => {
@@ -33,9 +33,9 @@ function View({ stops, lines, pin, onPick }: RouteMapProps) {
     },
   });
   useEffect(() => {
-    const bounds = latLngBounds([...stops ?? [], ...lines?.flat() ?? []].map(latLng));
+    const bounds = latLngBounds([...stops ?? [], ...lines?.flat() ?? [], ...proposal?.flat() ?? []].map(latLng));
     if (bounds.isValid()) map.fitBounds(bounds, { padding: [32, 32], maxZoom: 14 });
-  }, [map, stops, lines]);
+  }, [map, stops, lines, proposal]);
   const [latitude, longitude] = [pin?.latitude, pin?.longitude];
   useEffect(() => {
     if (latitude === undefined || longitude === undefined || map.getBounds().contains([latitude, longitude])) return;
@@ -45,7 +45,7 @@ function View({ stops, lines, pin, onPick }: RouteMapProps) {
 }
 
 export default function LeafletMap(props: RouteMapProps) {
-  const { label, stops, lines, completed = 0, pin, onPick } = props;
+  const { label, stops, lines, proposal, completed = 0, pin, onPick } = props;
   const [key, setKey] = useState<string | null>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -67,6 +67,7 @@ export default function LeafletMap(props: RouteMapProps) {
         const name = index < completed - 1 ? "map-line done" : "map-line";
         return <Polyline key={`${index} ${name}`} className={name} positions={line.map(latLng)} interactive={false} />;
       })}
+      {proposal?.map((line, index) => <Polyline key={`proposal ${index}`} className="map-line proposal" positions={line.map(latLng)} interactive={false} />)}
       {stops?.map((stop, index) => <Marker key={index} position={latLng(stop)} interactive={false} keyboard={false}
         icon={divIcon({ className: index < completed ? "map-stop done" : "map-stop", html: String(index + 1), iconSize: [26, 26] })} />)}
       {pin && <CircleMarker center={latLng(pin)} radius={9} interactive={false} className="map-pin" />}
