@@ -10,6 +10,9 @@ import { useResource } from "@/api/use-resource";
 import { PageHeader } from "@/components/layout/app-shell";
 import { ConfirmDialog } from "@/components/ui/interactive";
 import { Button, Card, ErrorState, Spinner, StatusBadge, Table } from "@/components/ui/primitives";
+import { loadDocuments } from "@/features/documents/document-api";
+import { currentDocument } from "@/features/documents/document-model";
+import { DocumentSlot } from "@/features/documents/document-slot";
 import { formatCelsius, formatDecimal } from "@/lib/format";
 import { api } from "@/session/session";
 import { loadVehicle, vehicleFailure, type LoadedVehicle } from "./fleet-api";
@@ -44,6 +47,7 @@ export function VehicleView({ id }: { id: string }) {
             ? `от ${formatCelsius(operatingRange.minCelsius)} до ${formatCelsius(operatingRange.maxCelsius)} °C` : "не указана"}</dd></div>
           {vehicle.tags.length > 0 && <div><dt>Свойства</dt><dd>{vehicle.tags.join(", ")}</dd></div>}
         </dl></Card>
+        {vehicle.active && <VehicleDocuments loaded={data} onChange={replace} />}
         {vehicle.supports.length > 0 && <Card className="panel"><h2>Оси</h2><Table label="Нагрузка на оси">
           <thead><tr><th scope="col">От передней стенки отсека</th><th scope="col">Пустая машина</th><th scope="col">Предел</th></tr></thead>
           <tbody>{vehicle.supports.map(axle => <tr key={axle.xmm}><td>{axle.xmm} мм</td>
@@ -59,10 +63,33 @@ export function VehicleView({ id }: { id: string }) {
           <div><dt>Пустая машина</dt><dd>{vehicle.tareKg ? `${formatDecimal(vehicle.tareKg)} кг` : "не указано"}</dd></div>
           <div><dt>Допуск</dt><dd><StatusBadge tone={eligible ? "success" : "warning"}>{eligible ? "Подтверждён" : "Нет"}</StatusBadge></dd></div>
         </dl>
-        {!eligible && vehicle.active && <p className="muted text-small">Чтобы брать грузы, нужны одобренные администратором водительское удостоверение и документ на эту машину.</p>}
       </Card>
     </div>
   </>;
+}
+
+function VehicleDocuments({ loaded, onChange }: { loaded: LoadedVehicle; onChange: (loaded: LoadedVehicle) => void }) {
+  const { id, driverId } = loaded.vehicle;
+  const { data, failure, reload, replace } = useResource(loadDocuments);
+  // A new file cancels the admission of the vehicle, so both are read again.
+  const refresh = async () => {
+    try {
+      const [documents, vehicle] = await Promise.all([loadDocuments(), loadVehicle(id)]);
+      replace(documents);
+      onChange(vehicle);
+    } catch {
+      reload();
+    }
+  };
+  return <Card className="panel"><h2>Документы для допуска</h2>
+    {!loaded.eligible && <p>Чтобы строить маршруты и брать грузы, нужны оба одобренных документа. Их проверяет администратор.</p>}
+    {failure ? <ErrorState title="Документы не загрузились"><p>{failure}</p><Button onClick={reload}>Повторить</Button></ErrorState>
+      : !data ? <Spinner />
+      : <div className="document-slots">
+        <DocumentSlot purpose="VehicleDocument" subjectId={id} document={currentDocument(data, "VehicleDocument", id)} onUploaded={refresh} />
+        <DocumentSlot purpose="DriverLicense" subjectId={driverId} document={currentDocument(data, "DriverLicense", driverId)} onUploaded={refresh} />
+      </div>}
+  </Card>;
 }
 
 function Gaps({ vehicle }: { vehicle: Vehicle }) {

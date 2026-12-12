@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState } from "react";
 import { HttpError } from "@/api/client";
 import { useCommandKey } from "@/api/use-command-key";
-import { FormField, Input } from "@/components/ui/fields";
 import { ConfirmDialog, Dialog } from "@/components/ui/interactive";
 import { Button, Card } from "@/components/ui/primitives";
 import { ReasonForm } from "@/components/ui/reason-form";
-import { acceptedFiles, fileError, fileHint, fileRefusal, uploadDocument } from "@/features/documents/document-api";
+import { fileRefusal, uploadDocument } from "@/features/documents/document-api";
+import { FileForm } from "@/features/documents/file-form";
 import { tripFailure } from "@/features/trips/trip-api";
 import { formatDateTime } from "@/lib/format";
 import { defaultTimeZone } from "@/lib/time-zones";
@@ -84,8 +84,6 @@ export function OrderActions({ loaded: { view, etag, trip }, side, refresh }: { 
 
 function DeliveryForm({ orderId, busy, onSubmit }: { orderId: string; busy: boolean; onSubmit: (upload: () => Promise<string>) => void }) {
   const commandKey = useCommandKey();
-  const [file, setFile] = useState<File>();
-  const [error, setError] = useState<string>();
   // A stored file is not sent again when only the second step failed.
   const stored = useRef<{ file: File; id: string }>(undefined);
 
@@ -95,16 +93,5 @@ function DeliveryForm({ orderId, busy, onSubmit }: { orderId: string; busy: bool
     }
     return stored.current.id;
   }
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const problem = fileError(file);
-    setError(problem);
-    if (file && !problem) onSubmit(() => upload(file));
-  }
-  return <form className="form" onSubmit={submit} noValidate>
-    <FormField id="evidence" label="Фото или документ о вручении" description={fileHint} error={error}>
-      {props => <Input {...props} type="file" accept={acceptedFiles} onChange={event => { setFile(event.target.files?.[0]); setError(undefined); }} />}
-    </FormField>
-    <Button type="submit" loading={busy}>Груз доставлен</Button>
-  </form>;
+  return <FileForm id="evidence" label="Фото или документ о вручении" submitLabel="Груз доставлен" busy={busy} onSubmit={file => onSubmit(() => upload(file))} />;
 }

@@ -16,7 +16,7 @@ export function ReasonForm({ busy, failure, submitLabel, onSubmit }: {
     setError(valid ? undefined : "Напишите причину, до 1000 символов.");
     if (valid) onSubmit(reason.trim());
   }
-  return <form className="form dialog-form" onSubmit={submit} noValidate>
+  return <form className="form" onSubmit={submit} noValidate>
     <FormField id="reason" label="Причина" error={error}>
       {props => <Textarea {...props} rows={3} value={reason} onChange={event => setReason(event.target.value)} />}
     </FormField>

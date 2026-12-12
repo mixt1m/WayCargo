@@ -1,9 +1,8 @@
-import { commandHeaders, readApiResponse } from "@/api/client";
+import { commandHeaders, readAllPages, readApiResponse } from "@/api/client";
 import { errorCode } from "@/api/errors";
-import type { components } from "@/api/generated/waycargo-v1";
 import { api } from "@/session/session";
+import type { DocumentDetails, DocumentPurpose } from "./document-model";
 
-type Purpose = components["schemas"]["DocumentPurpose"];
 export const acceptedFiles = ".pdf,.jpg,.jpeg,.png";
 export const fileHint = "PDF, JPEG или PNG, до 10 МБ (10 000 000 байт).";
 
@@ -14,7 +13,11 @@ export function fileError(file: File | undefined): string | undefined {
   return file.size > 10_000_000 ? "Файл больше 10 МБ." : undefined;
 }
 
-export async function uploadDocument(purpose: Purpose, subjectId: string, file: File, key: string): Promise<string> {
+// Newest first, with the files of orders among them.
+export const loadDocuments = (signal?: AbortSignal): Promise<DocumentDetails[]> => readAllPages(async cursor =>
+  readApiResponse(await api.GET("/api/v1/documents/mine", { params: { query: { cursor, limit: 100 } }, signal })).data!);
+
+export async function uploadDocument(purpose: DocumentPurpose, subjectId: string, file: File, key: string): Promise<string> {
   const { data } = readApiResponse(await api.POST("/api/v1/documents", {
     params: { header: commandHeaders(key) },
     // The schema describes a binary field as a string.

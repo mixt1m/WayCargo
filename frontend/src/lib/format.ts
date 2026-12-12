@@ -36,6 +36,11 @@ export function formatRubles(money: { amount: string; currency: "RUB" }): string
 export const formatKilometres = (meters: string) =>
   `${new Intl.NumberFormat(dateLocale, { maximumFractionDigits: Number(meters) < 10_000 ? 1 : 0 }).format(Number(meters) / 1000)} км`;
 
+export const formatBytes = (bytes: number) => {
+  const [value, unit] = bytes < 100_000 ? [bytes / 1000, "КБ"] : [bytes / 1_000_000, "МБ"];
+  return `${new Intl.NumberFormat(dateLocale, { maximumFractionDigits: 1 }).format(Math.max(value, 0.1))} ${unit}`;
+};
+
 export function formatDuration(seconds: string): string {
   const minutes = Math.round(Number(seconds) / 60);
   const hours = Math.floor(minutes / 60);

@@ -1,14 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useState } from "react";
-import { ArrowLeft, FileText } from "lucide-react";
-import { errorMessage } from "@/api/errors";
+import { useCallback } from "react";
+import { ArrowLeft } from "lucide-react";
 import { useResource } from "@/api/use-resource";
 import { PageHeader } from "@/components/layout/app-shell";
 import { Button, Card, ErrorState, Spinner, StatusBadge } from "@/components/ui/primitives";
 import { DriverRating } from "@/features/applications/driver-rating";
-import { documentLink } from "@/features/documents/document-api";
+import { DownloadButton } from "@/features/documents/download-button";
 import { OrderPosition } from "@/features/tracking/order-position";
 import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
 import { defaultTimeZone, timeZoneLabel } from "@/lib/time-zones";
@@ -76,7 +75,7 @@ function OrderDetails({ loaded, side, refresh }: { loaded: LoadedOrder; side: Si
           {isOpen(view) && <div><dt>Телефон</dt><dd>{contact?.phone ? <a href={`tel:${contact.phone.replace(/[^+\d]/g, "")}`}>{contact.phone}</a> : "не указан"}</dd></div>}
         </dl>
         {hasOpenDispute && <p className="notice tone-warning">По заказу открыт спор. Пока его не решит администратор, заказ не закроется.</p>}
-        {evidenceId && <Evidence id={evidenceId} />}
+        {evidenceId && <DownloadButton id={evidenceId} label="Подтверждение доставки" className="matching-link" />}
       </Card>
     </div>
   </>;
@@ -85,24 +84,4 @@ function OrderDetails({ loaded, side, refresh }: { loaded: LoadedOrder; side: Si
 function Stop({ title, stop }: { title: string; stop: OrderLoad["pickup"] }) {
   return <li><small>{title}</small><strong>{stop.address}</strong>
     <p>{formatWindow(stop.window, stop.zone)} <span className="muted">· {timeZoneLabel(stop.zone)}</span></p></li>;
-}
-
-function Evidence({ id }: { id: string }) {
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string>();
-  async function open() {
-    setBusy(true);
-    setFailure(undefined);
-    try {
-      // The storage answers with an attachment, so the browser saves the file and stays on the page.
-      window.location.assign(await documentLink(id));
-    } catch (error) {
-      setFailure(errorMessage(error));
-    }
-    setBusy(false);
-  }
-  return <>
-    <Button variant="secondary" className="matching-link" loading={busy} onClick={() => void open()}><FileText size={16} aria-hidden />Подтверждение доставки</Button>
-    {failure && <p className="notice tone-danger" role="alert">{failure}</p>}
-  </>;
 }

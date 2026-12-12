@@ -197,7 +197,7 @@ h2 .row-link { font-size: 17px; }
 .timeline strong { font-size: 16px; font-weight: 650; }
 .timeline .done::before { background: var(--primary); }
 .timeline [aria-current]::before { box-shadow: 0 0 0 4px var(--accent-border); }
-.dialog-form { margin-top: 16px; }
+.dialog .form { margin-top: 16px; }
 .page-notice { margin-bottom: var(--gap); }
 
 .map { position: relative; isolation: isolate; height: 380px; overflow: hidden; border-radius: var(--radius-md); background: var(--neutral-bg); }
@@ -245,6 +245,12 @@ h2 .row-link { font-size: 17px; }
 .truck-body { fill: var(--accent-bg); stroke: var(--primary); stroke-width: 2; }
 .truck-load { fill: var(--tone-fill); }
 .table-note { margin-bottom: 10px; }
+.document-slots { margin-top: 12px; }
+.document-slot { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 16px 0; border-top: 1px solid var(--line); }
+.document-slot:last-child { padding-bottom: 0; }
+.document-slot .row-actions { flex: none; }
+.document-title { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.document-title h3 { font-size: 15px; font-weight: 650; }
 .matching-link { width: 100%; margin-top: 16px; }
 .search-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; }
 .search-bar .button { min-height: 42px; }

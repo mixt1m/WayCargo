@@ -162,7 +162,7 @@ function Readiness({ loaded: { vehicle, eligible } }: { loaded: LoadedVehicle })
   return <div className="notice tone-warning page-notice" role="note">
     {!vehicle.active && <p>Автомобиль отключён. Выберите в рейсе другой.</p>}
     {vehicle.active && route.length > 0 && <p>Маршрут для этой машины не построится. Нужно: {route.join(", ")}.</p>}
-    {vehicle.active && !eligible && <p>Маршрут построится после допуска: администратор должен одобрить водительское удостоверение и документ на машину.</p>}
+    {vehicle.active && !eligible && <p>Маршрут построится после допуска: администратор должен одобрить водительское удостоверение и документ на машину. <Link href="/carrier/documents">Открыть документы</Link></p>}
   </div>;
 }
 

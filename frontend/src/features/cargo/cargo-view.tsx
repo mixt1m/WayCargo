@@ -164,7 +164,7 @@ function PublishForm({ loaded: { cargo, etag }, onChange }: ActionProps) {
     }
   }
 
-  return <form className="form dialog-form" onSubmit={submit} noValidate>
+  return <form className="form" onSubmit={submit} noValidate>
     <FormField id="expiresAt" label="Показывать до" description={`Время погрузки: ${timeZoneLabel(zone)}`} error={error}>
       {props => <Input {...props} type="datetime-local" value={until} onChange={event => setUntil(event.target.value)} />}
     </FormField>
