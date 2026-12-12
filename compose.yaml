@@ -161,6 +161,22 @@ services:
       <<: *health
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/health/ready"]
 
+  # Started on demand by "docker compose run" while the Worker is stopped.
+  demo-data:
+    <<: *service
+    profiles: [demo-data]
+    image: waycargo-demo-data:local
+    build:
+      <<: *host-build
+      args: {HOST_PROJECT: WayCargo.DemoData}
+    entrypoint: ["dotnet", "WayCargo.DemoData.dll"]
+    environment:
+      <<: [*runtime, *messaging, *documents, *routing]
+      DemoData__Password: "${WAYCARGO_DEMO_PASSWORD:-}"
+    depends_on:
+      migrator: {condition: service_completed_successfully}
+    networks: [data]
+
   # Catches every message of the closed demo; nothing leaves the host.
   mail:
     <<: *service

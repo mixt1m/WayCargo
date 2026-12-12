@@ -59,6 +59,7 @@ public sealed class ApiCompositionFactAttribute : FactAttribute
     }
 }
 
+[Collection("API composition")]
 public sealed class ApiCompositionTests
 {
     private const string Password = "synthetic-password-42";
@@ -1017,7 +1018,13 @@ public sealed class ApiCompositionTests
 
     private static void ConfigureIntegration(WebApplicationBuilder builder)
     {
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        builder.Configuration.AddInMemoryCollection(IntegrationSettings());
+        builder.Services.PostConfigure<HttpClientFactoryOptions>("WayCargo.Routing.Geoapify", options =>
+            options.HttpMessageHandlerBuilderActions.Add(handler => handler.PrimaryHandler = new Replay()));
+    }
+
+    internal static Dictionary<string, string?> IntegrationSettings() =>
+        new()
         {
             ["ConnectionStrings:Postgres"] = Setting("Postgres"),
             ["ConnectionStrings:Redis"] = Setting("Redis"),
@@ -1039,10 +1046,7 @@ public sealed class ApiCompositionTests
             ["Geoapify:RequestsPerSecond"] = "100",
             ["Geoapify:CacheTtl"] = "00:02:00",
             ["Geoapify:DailyCreditBudget"] = "1000"
-        });
-        builder.Services.PostConfigure<HttpClientFactoryOptions>("WayCargo.Routing.Geoapify", options =>
-            options.HttpMessageHandlerBuilderActions.Add(handler => handler.PrimaryHandler = new Replay()));
-    }
+        };
 
     private static async Task<SessionResponse> RegisterAsync(HttpClient client, Mailbox mail, BusinessRole role)
     {

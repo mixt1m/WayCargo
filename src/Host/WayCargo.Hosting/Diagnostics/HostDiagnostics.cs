@@ -38,6 +38,7 @@ public static class HostDiagnostics
 
         builder.Logging.ClearProviders();
         builder.Services.AddSerilog((_, config) => config
+            .MinimumLevel.Is(builder.Configuration.GetValue("WayCargo:MinimumLogLevel", LogEventLevel.Information))
             .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
             .MinimumLevel.Override("System.Net.Http.HttpClient", LogEventLevel.Warning)
             .Enrich.FromLogContext()

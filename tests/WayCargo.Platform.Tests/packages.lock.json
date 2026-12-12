@@ -591,6 +591,13 @@
           "WayCargo.Cargo.Contracts": "[1.0.0, )"
         }
       },
+      "waycargo.demodata": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.Api": "[1.0.0, )",
+          "WayCargo.Worker": "[1.0.0, )"
+        }
+      },
       "waycargo.documents.adapters": {
         "type": "Project",
         "dependencies": {

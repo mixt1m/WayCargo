@@ -54,8 +54,8 @@ jobs:
           printf 'JWT_SIGNING_KEY=%s\n' "$jwt_signing_key" >> "$GITHUB_ENV"
       - name: Validate Compose and build host images
         run: |
-          docker compose --profile frontend config --quiet
-          for service in migrator api worker; do
+          docker compose --profile frontend --profile demo-data config --quiet
+          for service in migrator api worker demo-data; do
             docker compose build "$service"
           done
       - name: Start infrastructure and migrate

@@ -22,7 +22,7 @@ dotnet run --project src/Host/WayCargo.Api --launch-profile https
 
 Основа frontend находится в `frontend/`. [Запуск и архитектура](docs/frontend/architecture.md) описывают вход, сессию, кабинеты ролей, генерацию типов и проверки. Для новых страниц используйте [дизайн-систему WayCargo](docs/frontend/design-system.md).
 
-В [руководстве по frontend](docs/api/frontend-integration.md) приведены команды генерации TypeScript, порядок работы с браузерной сессией, Matching, документами и SignalR. Следующий этап включает интерфейсы ролей, карту и сквозные браузерные проверки. AB02 охватывает нагрузочные измерения, AB03 — подготовку демонстрационных данных. Для реального Geoapify используйте [отдельный smoke](docs/geo/verification.md#smoke-для-api-и-worker).
+В [руководстве по frontend](docs/api/frontend-integration.md) приведены команды генерации TypeScript, порядок работы с браузерной сессией, Matching, документами и SignalR. Следующий этап включает интерфейсы ролей, карту и сквозные браузерные проверки. AB02 охватывает нагрузочные измерения. Базу для показа заполняет [команда демонстрационных данных](docs/infrastructure.md#демонстрационные-данные). Для реального Geoapify используйте [отдельный smoke](docs/geo/verification.md#smoke-для-api-и-worker).
 
 Для подключения A03 хост передаёт секцию `Mongo` с `ConnectionString`, `Database` и `OperationTimeout` в `AddMongoProjections`. Worker регистрирует `AddRabbitMqMessaging` и `AddMongoProjectionConsumer`. При подключении consumer создаёт индексы и слушает очередь `waycargo.mongo-projections-v1`. Метрики публикуются через `WayCargo.Projections`.
 

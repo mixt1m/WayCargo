@@ -33,7 +33,8 @@ public static class RoutingRegistration
         services.AddSingleton<GeoapifyProvider>();
         services.AddSingleton<IGeocoder>(provider => provider.GetRequiredService<GeoapifyProvider>());
         services.AddSingleton<IAddressAutocompleteProvider>(provider => provider.GetRequiredService<GeoapifyProvider>());
-        services.AddSingleton<IRoutingProvider>(provider => provider.GetRequiredService<GeoapifyProvider>());
+        // The demo data host registers synthetic routes first.
+        services.TryAddSingleton<IRoutingProvider>(provider => provider.GetRequiredService<GeoapifyProvider>());
         services.AddSingleton<PostgisRouteGeometry>();
         return services;
     }
