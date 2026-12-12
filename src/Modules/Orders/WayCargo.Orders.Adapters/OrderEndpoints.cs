@@ -38,6 +38,10 @@ public static class OrderEndpoints
             .RequireAuthorization(policy => policy.RequireRole(nameof(BusinessRole.Administrator)))
             .WithName("AdminOrders").Produces<OrderPage<OrderView>>()
             .ProducesProblem(400).ProducesProblem(401).ProducesProblem(403);
+        endpoints.MapGet("/api/v1/admin/orders/{id:guid}", GetForAdministration).WithTags("Administration")
+            .RequireAuthorization(policy => policy.RequireRole(nameof(BusinessRole.Administrator)))
+            .WithName("AdminOrder").Produces<AdminOrderView>()
+            .ProducesProblem(401).ProducesProblem(403).ProducesProblem(404);
         return endpoints;
     }
 
@@ -81,6 +85,9 @@ public static class OrderEndpoints
             http.Response.Headers.ETag = VersionETag.Format(result.Order.Version);
             return TypedResults.Ok(result);
         });
+
+    private static Task<IResult> GetForAdministration(Guid id, HttpContext http, OrderAccess orders, CancellationToken ct) =>
+        ApplicationEndpoints.Guard(http, async () => TypedResults.Ok(await orders.DetailForAdministrationAsync(id, ct)));
 
     private static Task<IResult> List(HttpContext http, OrderAccess orders, CancellationToken ct) =>
         ListCore(http, orders.ListAsync, ct);

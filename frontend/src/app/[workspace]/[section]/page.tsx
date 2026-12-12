@@ -5,7 +5,10 @@ import { Plus } from "lucide-react";
 import { PageHeader } from "@/components/layout/app-shell";
 import { isWorkspace, navigation } from "@/components/layout/navigation";
 import { WorkspaceShell } from "@/components/layout/workspace-shell";
-import { Card, EmptyState } from "@/components/ui/primitives";
+import { AdminOrderList } from "@/features/administration/admin-order-list";
+import { AuditLog } from "@/features/administration/audit-log";
+import { ReviewModeration } from "@/features/administration/review-moderation";
+import { UserList } from "@/features/administration/user-list";
 import { ShipperApplications } from "@/features/applications/cargo-applications";
 import { MyApplications } from "@/features/applications/my-applications";
 import { CargoList } from "@/features/cargo/cargo-list";
@@ -51,10 +54,12 @@ export default async function SectionPage(props: Props) {
       : found.id === "trips" ? <TripList />
       : found.id === "matching" ? <MatchingView />
       : found.id === "applications" ? (found.workspace === "carrier" ? <MyApplications /> : <ShipperApplications />)
-      : found.id === "orders" && found.workspace !== "admin" ? <OrderList side={found.workspace} />
+      : found.id === "orders" ? (found.workspace === "admin" ? <AdminOrderList /> : <OrderList side={found.workspace} />)
       : found.id === "documents" && found.workspace === "carrier" ? <DocumentsView />
       : found.id === "documents" ? <DocumentReview />
       : found.id === "disputes" ? <DisputeList />
-      : <Card><EmptyState title="Раздел в разработке"><p>Он появится в одном из следующих обновлений.</p></EmptyState></Card>}
+      : found.id === "users" ? <UserList />
+      : found.id === "reviews" ? <ReviewModeration />
+      : <AuditLog />}
   </WorkspaceShell>;
 }

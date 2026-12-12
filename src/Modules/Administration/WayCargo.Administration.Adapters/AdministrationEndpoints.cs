@@ -90,7 +90,8 @@ public static class AdministrationEndpoints
     {
         var actor = await commands.RequireActorAsync(UserId(current), false, ReadMode.Snapshot, ct);
         var order = await orders.GetAsync(id, ReadMode.Snapshot, ct);
-        if (order is null || !DisputeRules.IsParticipant(actor, order.ShipperId, order.DriverId))
+        if (order is null || !DisputeRules.IsParticipant(actor, order.ShipperId, order.DriverId) &&
+            !(http.User.IsInRole(nameof(BusinessRole.Administrator)) && actor.Roles.Contains(BusinessRole.Administrator)))
             throw new ContractFailure(ErrorCodes.NotFound);
         return TypedResults.Ok(await store.ListForOrderAsync(id, 20, ct));
     });
@@ -114,11 +115,29 @@ public static class AdministrationEndpoints
     });
 
     private static Task<IResult> Audit(HttpContext http, ICurrentActor current, DisputeCommands commands,
-        AdministrationStore store, CancellationToken ct) => VersionedRequest.HandleAsync(http, async () =>
+        IContactReader contacts, AdministrationStore store, CancellationToken ct) => VersionedRequest.HandleAsync(http, async () =>
     {
         await commands.RequireActorAsync(UserId(current), true, ReadMode.Snapshot, ct);
         var (limit, after) = TimestampCursor.Read(http.Request.Query);
-        return TypedResults.Ok(await store.ListAuditAsync(limit, after, ct));
+        var page = await store.ListAuditAsync(limit, after, ct);
+        Dictionary<Guid, string?> names = [];
+        List<AdministrativeAudit> items = [];
+        foreach (var item in page.Items)
+        {
+            items.Add(item with
+            {
+                ActorName = await NameAsync(item.ActorId),
+                UserName = item.Operation.StartsWith("user.", StringComparison.Ordinal) ? await NameAsync(item.ResourceId) : null
+            });
+        }
+        return TypedResults.Ok(page with { Items = items });
+
+        async Task<string?> NameAsync(Guid id)
+        {
+            if (!names.TryGetValue(id, out var name))
+                names[id] = name = (await contacts.GetAsync(id, ct))?.DisplayName;
+            return name;
+        }
     });
 
     private static IdempotentRequest Key<T>(HttpContext http, ICurrentActor actor, string operation, Guid id, T request) =>

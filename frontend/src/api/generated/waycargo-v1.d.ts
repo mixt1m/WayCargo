@@ -131,6 +131,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/orders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["AdminOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["AdminReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/reviews/{id}": {
         parameters: {
             query?: never;
@@ -1432,6 +1464,7 @@ export interface components {
         AdministrativeAudit: {
             /** Format: uuid */
             actorId: string;
+            actorName?: null | string;
             /** Format: uuid */
             correlationId: string;
             /** Format: uuid */
@@ -1442,6 +1475,7 @@ export interface components {
             reason: string;
             /** Format: uuid */
             resourceId: string;
+            userName?: null | string;
         };
         AdministrativePageOfAdministrativeAudit: {
             items: components["schemas"]["AdministrativeAudit"][];
@@ -1451,10 +1485,41 @@ export interface components {
             items: components["schemas"]["Dispute"][];
             nextCursor: null | string;
         };
+        AdminOrderView: {
+            driver: null | components["schemas"]["UserContact"];
+            order: components["schemas"]["OrderView"];
+            shipper: null | components["schemas"]["UserContact"];
+        };
+        AdminReview: {
+            comment: null | string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            driverId: string;
+            driverName: null | string;
+            hidden: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            orderId: string;
+            /** Format: int32 */
+            rating: number;
+            version: string;
+        };
+        AdminReviewPage: {
+            items: components["schemas"]["AdminReview"][];
+            nextCursor: null | string;
+        };
         AdminUser: {
             account: components["schemas"]["ActorSnapshot"];
             /** Format: date-time */
             createdAt: string;
+            displayName: string;
+            email: null | string;
+            phone: null | string;
+            /** Format: date-time */
+            suspendedAt: null | string;
+            suspensionReason: null | string;
         };
         AdminUsersPage: {
             items: components["schemas"]["AdminUser"][];
@@ -2965,6 +3030,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrderPageOfOrderView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    AdminOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOrderView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    AdminReviews: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminReviewPage"];
                 };
             };
             /** @description Bad Request */

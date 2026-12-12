@@ -22,6 +22,8 @@ public static class ReviewModeration
     {
         var admin = group.MapGroup("/admin/reviews")
             .RequireAuthorization(policy => policy.RequireRole(nameof(BusinessRole.Administrator)));
+        admin.MapGet("", List).WithName("AdminReviews").Produces<AdminReviewPage>()
+            .ProducesProblem(400).ProducesProblem(401).ProducesProblem(403);
         admin.MapGet("/{id:guid}", Get).WithName("AdminReview").Produces<ReviewModerationResult>()
             .ProducesProblem(401).ProducesProblem(403).ProducesProblem(404);
         admin.MapPost("/{id:guid}/moderate", Moderate)
@@ -30,6 +32,19 @@ public static class ReviewModeration
             .ProducesProblem(404).ProducesProblem(409).ProducesProblem(412).ProducesProblem(413)
             .ProducesProblem(415).ProducesProblem(422).ProducesProblem(428);
     }
+
+    private static Task<IResult> List(HttpContext http, ICurrentActor current, IActorReader actors, IContactReader contacts,
+        ReviewStore reviews, CancellationToken ct) => VersionedRequest.HandleAsync(http, async () =>
+    {
+        Guid actor = current.UserId ?? throw new ContractFailure(ErrorCodes.Unauthorized);
+        await RequireAdministratorAsync(actors, actor, ReadMode.Snapshot, ct);
+        var (limit, after) = TimestampCursor.Read(http.Request.Query);
+        var page = await reviews.ListForAdministrationAsync(limit, after, ct);
+        Dictionary<Guid, string?> names = [];
+        foreach (Guid driver in page.Items.Select(item => item.DriverId).Distinct())
+            names[driver] = (await contacts.GetAsync(driver, ct))?.DisplayName;
+        return TypedResults.Ok(page with { Items = [.. page.Items.Select(item => item with { DriverName = names[item.DriverId] })] });
+    });
 
     private static Task<IResult> Get(Guid id, HttpContext http, ICurrentActor current, IActorReader actors,
         ReviewStore reviews, CancellationToken ct) => VersionedRequest.HandleAsync(http, async () =>

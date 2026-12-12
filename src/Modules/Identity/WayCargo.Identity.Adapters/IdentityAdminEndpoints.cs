@@ -16,7 +16,8 @@ using WayCargo.Identity.Domain;
 namespace WayCargo.Identity.Presentation;
 
 public sealed record SuspendAccountRequest(string Reason);
-public sealed record AdminUser(ActorSnapshot Account, DateTimeOffset CreatedAt);
+public sealed record AdminUser(ActorSnapshot Account, DateTimeOffset CreatedAt, string DisplayName, string? Email,
+    string? Phone, DateTimeOffset? SuspendedAt, string? SuspensionReason);
 public sealed record AdminUsersPage(IReadOnlyList<AdminUser> Items, string? NextCursor);
 
 public static class IdentityAdminEndpoints
@@ -43,7 +44,8 @@ public static class IdentityAdminEndpoints
         const string select = """
             SELECT u.id,u.version,u.status,u.email_confirmed,u.created_at,
                 array(SELECT r.name FROM identity.user_roles ur JOIN identity.roles r ON r.id=ur.role_id
-                      WHERE ur.user_id=u.id ORDER BY r.name)
+                      WHERE ur.user_id=u.id ORDER BY r.name),
+                u.display_name,u.email,u.phone_number,u.suspended_at,u.suspension_reason
             FROM identity.users u
             """;
         const string tail = " ORDER BY u.created_at DESC,u.id DESC LIMIT $1";
@@ -61,11 +63,14 @@ public static class IdentityAdminEndpoints
         while (await reader.ReadAsync(ct))
             users.Add(new(new(reader.GetGuid(0), reader.GetInt64(1), reader.GetString(2) == nameof(AccountStatus.Active),
                 reader.GetBoolean(3), [.. reader.GetFieldValue<string[]>(5).Select(Enum.Parse<BusinessRole>)]),
-                reader.GetFieldValue<DateTimeOffset>(4)));
+                reader.GetFieldValue<DateTimeOffset>(4), reader.GetString(6), Text(7), Text(8),
+                reader.IsDBNull(9) ? null : reader.GetFieldValue<DateTimeOffset>(9), Text(10)));
 
         if (users.Count <= limit) return TypedResults.Ok(new AdminUsersPage(users, null));
         users.RemoveAt(limit);
         return TypedResults.Ok(new AdminUsersPage(users, new TimestampCursor(users[^1].CreatedAt, users[^1].Account.Id).Encode()));
+
+        string? Text(int column) => reader.IsDBNull(column) ? null : reader.GetString(column);
     });
 
     private static Task<IResult> Suspend(Guid id, HttpContext http, ICurrentActor current, IActorReader actors,

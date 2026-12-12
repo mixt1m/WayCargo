@@ -98,6 +98,7 @@ tbody tr:last-child > * { border-bottom: 0; }
 tbody tr:hover { background: var(--canvas); }
 tbody strong { font-weight: 750; }
 tbody small { font-size: 11px; margin-top: 2px; }
+.cell-text { max-width: 420px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .trip-route svg { display: inline; margin: 0 4px; vertical-align: middle; color: var(--muted); }
 .load-item { display: grid; grid-template-columns: 35px minmax(0, 1fr); align-items: center; gap: 10px; padding: 7px 0; font-size: 12px; }
 .load-item + .load-item { border-top: 1px solid var(--line); }

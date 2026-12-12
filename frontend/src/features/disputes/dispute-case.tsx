@@ -6,12 +6,11 @@ import { ArrowLeft } from "lucide-react";
 import { useDecision } from "@/api/use-decision";
 import { useResource } from "@/api/use-resource";
 import { PageHeader } from "@/components/layout/app-shell";
-import { Button, Card, ErrorState, Spinner, StatusBadge } from "@/components/ui/primitives";
+import { Button, Card, ErrorState, Spinner } from "@/components/ui/primitives";
 import { ReasonForm } from "@/components/ui/reason-form";
-import { DownloadButton } from "@/features/documents/download-button";
-import { orderStates, orderTitle } from "@/features/orders/order-model";
+import { orderTitle } from "@/features/orders/order-model";
+import { OrderParties } from "@/features/orders/order-parties";
 import { OrderTimeline } from "@/features/orders/order-timeline";
-import { formatRubles } from "@/lib/format";
 import { loadCase, resolveDispute, type LoadedCase } from "./dispute-api";
 import { DisputeDetails } from "./dispute-details";
 
@@ -34,7 +33,6 @@ export function DisputeCase({ id }: { id: string }) {
 function CaseDetails({ data: { dispute, shipper, driver, order, history }, decision, reload }: {
   data: LoadedCase; decision: ReturnType<typeof useDecision>; reload: () => void;
 }) {
-  const { label, tone } = orderStates[order.order.state];
   return <>
     <PageHeader title={`Спор: ${orderTitle(order)}`} />
     <div className="cargo-layout">
@@ -48,20 +46,9 @@ function CaseDetails({ data: { dispute, shipper, driver, order, history }, decis
         </Card>}
         <OrderTimeline history={history} />
       </div>
-      <Card className="panel summary">
-        <StatusBadge tone={tone}>{label}</StatusBadge>
-        <p className="price">{formatRubles(order.price)}</p>
-        <dl className="details">
-          <Contact title="Отправитель" contact={shipper} /><Contact title="Перевозчик" contact={driver} />
-        </dl>
-        {order.evidenceId ? <DownloadButton id={order.evidenceId} label="Подтверждение доставки" className="matching-link" />
-          : <p className="muted text-small">Подтверждения доставки пока нет.</p>}
-      </Card>
+      <OrderParties view={order} shipper={shipper} driver={driver}>
+        <div><dt>Заказ</dt><dd><Link href={`/admin/orders/${order.order.id}`}>Открыть</Link></dd></div>
+      </OrderParties>
     </div>
   </>;
-}
-
-function Contact({ title, contact }: { title: string; contact: LoadedCase["driver"] }) {
-  return <div><dt>{title}</dt><dd>{contact?.displayName ?? "—"}
-    <small>{contact?.phone ? <a href={`tel:${contact.phone.replace(/[^+\d]/g, "")}`}>{contact.phone}</a> : "телефон не указан"}</small></dd></div>;
 }

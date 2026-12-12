@@ -9,7 +9,7 @@ using WayCargo.Orders.Contracts.V1;
 namespace WayCargo.Administration.Infrastructure;
 
 public sealed record AdministrativeAudit(Guid Id, Guid ActorId, string Operation, Guid ResourceId,
-    string Reason, Guid CorrelationId, DateTimeOffset OccurredAt);
+    string Reason, Guid CorrelationId, DateTimeOffset OccurredAt, string? ActorName = null, string? UserName = null);
 
 public sealed record AdministrativePage<T>(IReadOnlyList<T> Items, string? NextCursor);
 

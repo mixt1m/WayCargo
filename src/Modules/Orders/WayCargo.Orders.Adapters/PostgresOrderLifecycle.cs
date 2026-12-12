@@ -42,11 +42,16 @@ public sealed partial class PostgresOrdersStore : IOrderStore
     }
 
     public Task<ImmutableArray<OrderRecord>> ListOrdersAsync(Guid actor, bool driver, bool shipper, bool admin,
-        Guid? after, int limit, CancellationToken ct) => ReadOrdersAsync("""
+        Guid? after, int limit, CancellationToken ct) => admin
+        // Administrators page through every order, so the newest come first.
+        ? ReadOrdersAsync("""
+            SELECT snapshot::text FROM orders.orders WHERE id < $1 ORDER BY id DESC LIMIT $2
+            """, ct, after ?? Guid.AllBitsSet, limit)
+        : ReadOrdersAsync("""
             SELECT snapshot::text FROM orders.orders
-            WHERE ($2 OR ($3 AND driver_id=$1) OR ($4 AND shipper_id=$1)) AND id > $5
-            ORDER BY id LIMIT $6
-            """, ct, actor, admin, driver, shipper, after ?? Guid.Empty, limit);
+            WHERE (($2 AND driver_id=$1) OR ($3 AND shipper_id=$1)) AND id > $4
+            ORDER BY id LIMIT $5
+            """, ct, actor, driver, shipper, after ?? Guid.Empty, limit);
 
     public async Task<ImmutableArray<OrderHistoryEntry>> HistoryAsync(Guid id, long after, int limit, CancellationToken ct)
     {

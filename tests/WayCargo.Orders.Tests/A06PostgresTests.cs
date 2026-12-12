@@ -14,8 +14,11 @@ using WayCargo.BuildingBlocks.Infrastructure;
 using WayCargo.BuildingBlocks.Persistence.Messaging;
 using WayCargo.Documents.Contracts.V1;
 using WayCargo.Identity.Contracts.V1;
+using WayCargo.Identity.Presentation;
 using WayCargo.Notifications.Infrastructure;
+using WayCargo.Orders.Application;
 using WayCargo.Orders.Contracts.V1;
+using WayCargo.Orders.Presentation;
 using WayCargo.Reviews.Application;
 using WayCargo.Reviews.Infrastructure;
 using WayCargo.TestKit;
@@ -135,6 +138,12 @@ public sealed class A06PostgresTests(A06Database fixture) : IClassFixture<A06Dat
         Assert.Null((await Read<ReviewPage>(after)).Average);
         using var ownHidden = await host.SendAsync(HttpMethod.Get, path, shipper);
         Assert.True((await Read<OwnReview>(ownHidden)).Hidden);
+        using var adminList = await host.SendAsync(HttpMethod.Get, "/api/v1/admin/reviews?limit=1", admin.Token);
+        var moderated = Assert.Single((await Read<AdminReviewPage>(adminList)).Items);
+        Assert.Equal((review.Id, delivered.Id, true, 2L), (moderated.Id, moderated.OrderId, moderated.Hidden, moderated.Version));
+        Assert.False(string.IsNullOrEmpty(moderated.DriverName));
+        using var deniedList = await host.SendAsync(HttpMethod.Get, "/api/v1/admin/reviews", shipper);
+        Assert.Equal(HttpStatusCode.Forbidden, deniedList.StatusCode);
         Assert.Equal(1L, await fixture.Database.ScalarAsync<long>("""
             SELECT count(*) FROM administration.audit a JOIN platform.outbox o USING(correlation_id)
             WHERE a.resource_id=$1 AND a.actor_id=$2 AND a.reason=$3 AND o.routing_key='review.moderated.v1'
@@ -207,6 +216,21 @@ public sealed class A06PostgresTests(A06Database fixture) : IClassFixture<A06Dat
         Assert.Equal(dispute.Id, Assert.Single(await Read<Dispute[]>(ofOrder)).Id);
         using var foreignList = await host.SendAsync(HttpMethod.Get, path, outsider);
         Assert.Equal(HttpStatusCode.NotFound, foreignList.StatusCode);
+        using var adminDisputes = await host.SendAsync(HttpMethod.Get, path, admin.Token);
+        Assert.Equal(dispute.Id, Assert.Single(await Read<Dispute[]>(adminDisputes)).Id);
+        string adminOrder = $"/api/v1/admin/orders/{order.Id}";
+        using var orderDenied = await host.SendAsync(HttpMethod.Get, adminOrder, shipper);
+        Assert.Equal(HttpStatusCode.Forbidden, orderDenied.StatusCode);
+        using var orderRead = await host.SendAsync(HttpMethod.Get, adminOrder, admin.Token);
+        var orderDetails = await Read<AdminOrderView>(orderRead);
+        Assert.True(orderDetails.Order.HasOpenDispute);
+        Assert.NotNull(orderDetails.Shipper);
+        Assert.NotNull(orderDetails.Driver);
+        using var orderMissing = await host.SendAsync(HttpMethod.Get, $"/api/v1/admin/orders/{Guid.NewGuid()}", admin.Token);
+        Assert.Equal(HttpStatusCode.NotFound, orderMissing.StatusCode);
+        using var newest = await host.SendAsync(HttpMethod.Get, "/api/v1/admin/orders?limit=100", admin.Token);
+        var ids = (await Read<OrderPage<OrderView>>(newest)).Items.Select(item => item.Order.Id.ToString()).ToArray();
+        Assert.Equal(ids.OrderDescending(StringComparer.Ordinal), ids);
         string caseOf = $"/api/v1/admin/disputes/{dispute.Id}";
         using var caseDenied = await host.SendAsync(HttpMethod.Get, caseOf, shipper);
         Assert.Equal(HttpStatusCode.Forbidden, caseDenied.StatusCode);
@@ -306,6 +330,15 @@ public sealed class A06PostgresTests(A06Database fixture) : IClassFixture<A06Dat
         Assert.Equal(await suspended.Content.ReadAsStringAsync(), await replay.Content.ReadAsStringAsync());
         using var staleSession = await host.SendAsync(HttpMethod.Get, "/api/v1/notifications", user);
         Assert.Equal(HttpStatusCode.Forbidden, staleSession.StatusCode);
+        using var refreshed = await host.SendAsync(HttpMethod.Get, "/api/v1/admin/users?limit=100", admin.Token);
+        var blocked = Assert.Single((await Read<AdminUsersPage>(refreshed)).Items, item => item.Account.Id == shipper);
+        Assert.Equal(body.reason, blocked.SuspensionReason);
+        Assert.NotNull(blocked.SuspendedAt);
+        Assert.False(string.IsNullOrEmpty(blocked.DisplayName));
+        using var auditRead = await host.SendAsync(HttpMethod.Get, "/api/v1/admin/audit?limit=1", admin.Token);
+        var entry = Assert.Single((await Read<AdministrativePage<AdministrativeAudit>>(auditRead)).Items);
+        Assert.Equal(("user.suspended", shipper, blocked.DisplayName), (entry.Operation, entry.ResourceId, entry.UserName));
+        Assert.False(string.IsNullOrEmpty(entry.ActorName));
         Assert.Equal(1L, await fixture.Database.ScalarAsync<long>("""
             SELECT count(*) FROM administration.audit a JOIN platform.outbox o USING(correlation_id)
             WHERE a.resource_id=$1 AND a.actor_id=$2 AND a.reason=$3 AND o.routing_key='user.suspended.v1'

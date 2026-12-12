@@ -11,6 +11,9 @@ namespace WayCargo.Reviews.Infrastructure;
 public sealed record PublicReview(Guid Id, int Rating, string? Comment, DateTimeOffset CreatedAt);
 public sealed record OwnReview(int Rating, string? Comment, DateTimeOffset CreatedAt, bool Hidden);
 public sealed record ReviewPage(IReadOnlyList<PublicReview> Items, string? NextCursor, long Count, decimal? Average);
+public sealed record AdminReview(Guid Id, Guid OrderId, Guid DriverId, string? DriverName, int Rating, string? Comment,
+    DateTimeOffset CreatedAt, long Version, bool Hidden);
+public sealed record AdminReviewPage(IReadOnlyList<AdminReview> Items, string? NextCursor);
 public sealed record ReviewModerationResult(Guid Id, Guid OrderId, long Version, bool Hidden);
 
 public sealed class ReviewStore(PostgresUnitOfWork unitOfWork) : IReviewWriter
@@ -73,6 +76,24 @@ public sealed class ReviewStore(PostgresUnitOfWork unitOfWork) : IReviewWriter
             """, id, hidden);
         long version = (long)(await command.ExecuteScalarAsync(ct) ?? throw new InvalidOperationException("The locked review disappeared."));
         return current with { Version = version, Hidden = hidden };
+    }
+
+    internal async Task<AdminReviewPage> ListForAdministrationAsync(int limit, TimestampCursor? after, CancellationToken ct)
+    {
+        const string select = "SELECT id,order_id,driver_id,rating,comment,created_at,version,hidden FROM reviews.reviews";
+        const string tail = " ORDER BY created_at DESC,id DESC LIMIT $1";
+        await using var command = after is null
+            ? Command(select + tail, limit + 1)
+            : Command(select + " WHERE (created_at,id) < ($2,$3)" + tail, limit + 1, after.At, after.Id);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        List<AdminReview> items = [];
+        while (await reader.ReadAsync(ct))
+            items.Add(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), null, reader.GetInt32(3),
+                reader.IsDBNull(4) ? null : reader.GetString(4), reader.GetFieldValue<DateTimeOffset>(5),
+                reader.GetInt64(6), reader.GetBoolean(7)));
+        if (items.Count <= limit) return new(items, null);
+        items.RemoveAt(limit);
+        return new(items, new TimestampCursor(items[^1].CreatedAt, items[^1].Id).Encode());
     }
 
     internal async Task<ReviewPage> ListAsync(Guid driver, int limit, TimestampCursor? after, CancellationToken ct)

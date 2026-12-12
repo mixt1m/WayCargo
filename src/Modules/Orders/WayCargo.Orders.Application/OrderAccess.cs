@@ -14,6 +14,8 @@ public sealed record OrderView(OrderAccessSnapshot Order, Guid ApplicationId, Mo
     DateTimeOffset? DeliveredAt, Guid? EvidenceId, bool HasOpenDispute, string? Reason,
     string? CargoTitle, OrderContact? Contact);
 
+public sealed record AdminOrderView(OrderView Order, UserContact? Shipper, UserContact? Driver);
+
 // The other participant, as the viewer sees them. Lists and administrators get none.
 public sealed record OrderContact(string DisplayName, string? Phone);
 
@@ -37,6 +39,15 @@ public sealed class OrderAccess(IOrderStore store, ICurrentActor current, IActor
         return view with { Contact = new(contact.DisplayName, ended ? null : contact.Phone) };
     }
 
+    // An administrator sees both contacts, also after the order has ended.
+    public async Task<AdminOrderView> DetailForAdministrationAsync(Guid id, CancellationToken ct)
+    {
+        await RequireAdministratorAsync(ct);
+        var order = await store.ReadOrderAsync(id, ReadMode.Snapshot, ct) ?? throw new ContractFailure(ErrorCodes.NotFound, id);
+        return new((await ViewsAsync([order], ct))[0], await contacts.GetAsync(order.ShipperId, ct),
+            await contacts.GetAsync(order.DriverId, ct));
+    }
+
     public async Task<ImmutableArray<OrderView>> ListAsync(Guid? after, int limit, CancellationToken ct)
     {
         var actor = await CurrentAsync(ReadMode.Snapshot, ct);
@@ -47,10 +58,15 @@ public sealed class OrderAccess(IOrderStore store, ICurrentActor current, IActor
 
     public async Task<ImmutableArray<OrderView>> ListForAdministrationAsync(Guid? after, int limit, CancellationToken ct)
     {
-        var actor = await CurrentAsync(ReadMode.Snapshot, ct);
-        if (!actor.Roles.Contains(BusinessRole.Administrator)) throw new ContractFailure(ErrorCodes.Forbidden);
+        var actor = await RequireAdministratorAsync(ct);
         var rows = await store.ListOrdersAsync(actor.Id, false, false, true, after, limit, ct);
         return await ViewsAsync(rows, ct);
+    }
+
+    private async Task<ActorSnapshot> RequireAdministratorAsync(CancellationToken ct)
+    {
+        var actor = await CurrentAsync(ReadMode.Snapshot, ct);
+        return actor.Roles.Contains(BusinessRole.Administrator) ? actor : throw new ContractFailure(ErrorCodes.Forbidden);
     }
 
     public async Task<ImmutableArray<OrderHistoryEntry>> HistoryAsync(Guid id, long after, int limit, bool administrator, CancellationToken ct)
