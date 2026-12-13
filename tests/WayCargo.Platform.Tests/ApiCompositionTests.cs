@@ -89,7 +89,7 @@ public sealed class ApiCompositionTests
         var paths = description.RootElement.GetProperty("paths");
         foreach (var route in new[] { "/auth/login", "/cargo", "/vehicles", "/trips", "/geo/search",
                      "/matching-jobs/{id}", "/transport-applications", "/orders/{id}/history", "/documents",
-                     "/cargo/published/summary", "/cargo/{id}/published-details", "/orders/{id}/timeline",
+                     "/cargo/published/summary", "/cargo/{id}/published-details", "/cargo/{id}/published-details/reviews", "/orders/{id}/timeline",
                      "/orders/{orderId}/tracking/latest", "/notifications", "/drivers/{id}/reviews", "/disputes/{id}" })
             Assert.True(paths.TryGetProperty(Root + route, out _), route);
         Assert.True(paths.GetProperty(Root + "/geo/search").GetProperty("get").TryGetProperty("security", out _));
@@ -196,7 +196,9 @@ public sealed class ApiCompositionTests
         var (cargo, _) = SyntheticInput(Guid.Empty);
         var cargoId = await PublishCargoAsync(client, shipper, cargo);
         var path = Root + $"/cargo/{cargoId}";
+        var reviewsPath = path + "/published-details/reviews";
         await using var scope = app.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<NpgsqlDataSource>();
         var cards = scope.ServiceProvider.GetRequiredService<IMongoDatabase>()
             .GetCollection<CargoCardDocument>(MongoReadModels.CargoCollection);
         var projection = new CargoCardDocument(cargoId, 2, new("Projected pickup", "Projected delivery",
@@ -214,12 +216,69 @@ public sealed class ApiCompositionTests
             Assert.DoesNotContain("Synthetic pickup", item.GetRawText(), StringComparison.Ordinal);
             Assert.DoesNotContain(shipper.Profile.Email, item.GetRawText(), StringComparison.OrdinalIgnoreCase);
             Assert.False(item.TryGetProperty("shipperDisplayName", out _));
+            Assert.False(item.TryGetProperty("shipperReputation", out _));
+
+            using var empty = await SendAsync(client, HttpMethod.Get, reviewsPath, driver.AccessToken);
+            var emptyPage = await ReadAsync(empty, HttpStatusCode.OK);
+            Assert.Equal("0", emptyPage.GetProperty("count").GetString());
+            Assert.Equal(JsonValueKind.Null, emptyPage.GetProperty("average").ValueKind);
+
+            Guid first = Guid.CreateVersion7(), second = Guid.CreateVersion7();
+            if (first.CompareTo(second) > 0) (first, second) = (second, first);
+            await using var seed = db.CreateCommand("""
+                INSERT INTO reviews.reviews(id,order_id,author_id,recipient_id,recipient_role,rating,comment,created_at,hidden)
+                VALUES ($1,$3,$7,$8,'Shipper',5,'First',statement_timestamp(),false),
+                    ($2,$4,$7,$8,'Shipper',3,'Second',statement_timestamp(),false),
+                    (gen_random_uuid(),$5,$7,$8,'Shipper',1,'Hidden',statement_timestamp(),true),
+                    (gen_random_uuid(),$6,$7,$8,'Driver',2,'Driver only',statement_timestamp(),false)
+                """);
+            foreach (Guid parameter in new[] { first, second, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+                         Guid.NewGuid(), driver.Profile.Id, shipper.Profile.Id })
+                seed.Parameters.Add(new NpgsqlParameter { Value = parameter });
+            await seed.ExecuteNonQueryAsync();
 
             using var response = await SendAsync(client, HttpMethod.Get, path + "/published-details", driver.AccessToken);
             var detail = await ReadAsync(response, HttpStatusCode.OK);
             Assert.Equal(cargo.Pickup.Place.DisplayAddress, detail.GetProperty("pickup").GetProperty("displayAddress").GetString());
             Assert.Equal(shipper.Profile.DisplayName, detail.GetProperty("shipperDisplayName").GetString());
             Assert.DoesNotContain(shipper.Profile.Email, detail.GetRawText(), StringComparison.OrdinalIgnoreCase);
+            var reputation = detail.GetProperty("shipperReputation");
+            Assert.Equal("2", reputation.GetProperty("count").GetString());
+            Assert.Equal(4m, reputation.GetProperty("average").Deserialize<decimal>(WireJson.Options));
+            Assert.False(detail.TryGetProperty("shipperId", out _));
+
+            using var reviews = await SendAsync(client, HttpMethod.Get, reviewsPath + "?limit=1", driver.AccessToken);
+            var page = await ReadAsync(reviews, HttpStatusCode.OK);
+            Assert.True(reviews.Headers.CacheControl is { Private: true, NoStore: true });
+            var review = Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.Equal(second, review.GetProperty("id").GetGuid());
+            Assert.Equal(new[] { "comment", "createdAt", "id", "rating" },
+                review.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+            string cursor = page.GetProperty("nextCursor").GetString()!;
+            var nextPagePath = reviewsPath + "?limit=1&cursor=" + cursor;
+            using var next = await SendAsync(client, HttpMethod.Get, nextPagePath, driver.AccessToken);
+            var remaining = await ReadAsync(next, HttpStatusCode.OK);
+            Assert.Equal(first, Assert.Single(remaining.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+            Assert.Equal(JsonValueKind.Null, remaining.GetProperty("nextCursor").ValueKind);
+            using var driverRating = await SendAsync(client, HttpMethod.Get, Root + $"/drivers/{shipper.Profile.Id}/reviews");
+            var distinctRating = await ReadAsync(driverRating, HttpStatusCode.OK);
+            Assert.Equal(2m, distinctRating.GetProperty("average").Deserialize<decimal>(WireJson.Options));
+            using var anonymous = await SendAsync(client, HttpMethod.Get, nextPagePath);
+            Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+            using var owner = await SendAsync(client, HttpMethod.Get, nextPagePath, shipper.AccessToken);
+            await ReadAsync(owner, HttpStatusCode.NotFound);
+            var admin = await SignInAdministratorAsync(client, scope.ServiceProvider);
+            using var hide = await SendAsync(client, HttpMethod.Post, Root + $"/admin/reviews/{second}/moderate",
+                admin.AccessToken, Json("""{"hidden":true,"reason":"Synthetic moderation"}"""), "hide", "\"1\"");
+            await ReadAsync(hide, HttpStatusCode.OK);
+            using var updatedDetails = await SendAsync(client, HttpMethod.Get, path + "/published-details", driver.AccessToken);
+            using var updatedReviews = await SendAsync(client, HttpMethod.Get, reviewsPath, driver.AccessToken);
+            var updatedSummary = (await ReadAsync(updatedDetails, HttpStatusCode.OK)).GetProperty("shipperReputation");
+            var updatedPage = await ReadAsync(updatedReviews, HttpStatusCode.OK);
+            Assert.Equal(updatedSummary.GetProperty("average").GetString(), updatedPage.GetProperty("average").GetString());
+            Assert.Equal("1", updatedSummary.GetProperty("count").GetString());
+            Assert.Equal("1", updatedPage.GetProperty("count").GetString());
+            Assert.Equal(first, Assert.Single(updatedPage.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
             Assert.Equal(0, Volatile.Read(ref geoapifyCalls));
 
             using var cancelled = await SendAsync(client, HttpMethod.Post, path + "/cancel", shipper.AccessToken,
@@ -228,6 +287,8 @@ public sealed class ApiCompositionTests
             Assert.NotNull((await cards.Find(card => card.Id == cargoId).SingleAsync()).Card);
             using var hidden = await SendAsync(client, HttpMethod.Get, path + "/published-details", driver.AccessToken);
             await ReadAsync(hidden, HttpStatusCode.NotFound);
+            using var hiddenReviews = await SendAsync(client, HttpMethod.Get, nextPagePath, driver.AccessToken);
+            await ReadAsync(hiddenReviews, HttpStatusCode.NotFound);
             using var staleSummary = await SendAsync(client, HttpMethod.Get, Root + "/cargo/published/summary?limit=100",
                 driver.AccessToken);
             Assert.DoesNotContain((await ReadAsync(staleSummary, HttpStatusCode.OK)).GetProperty("items").EnumerateArray(),
@@ -611,6 +672,8 @@ public sealed class ApiCompositionTests
         var outsider = firstWon ? otherDriver : driver;
         using var assignedDetails = await SendAsync(client, HttpMethod.Get, cargoPath + "/published-details", outsider.AccessToken);
         await ReadAsync(assignedDetails, HttpStatusCode.NotFound);
+        using var assignedReviews = await SendAsync(client, HttpMethod.Get, cargoPath + "/published-details/reviews", carrier.AccessToken);
+        await ReadAsync(assignedReviews, HttpStatusCode.NotFound);
         using var shipperDetail = await SendAsync(client, HttpMethod.Get, orderPath, shipper.AccessToken);
         Assert.Equal(carrier.Profile.Email, (await ReadAsync(shipperDetail, HttpStatusCode.OK))
             .GetProperty("contact").GetProperty("email").GetString());

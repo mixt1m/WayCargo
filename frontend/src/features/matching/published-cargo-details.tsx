@@ -2,7 +2,9 @@
 
 import { useCallback } from "react";
 import { useResource } from "@/api/use-resource";
+import { Dialog } from "@/components/ui/interactive";
 import { Button, ErrorState, Spinner } from "@/components/ui/primitives";
+import { ReviewList } from "@/features/reviews/review-list";
 import { formatCelsius, formatDecimal, formatDuration, formatRubles, formatWindow } from "@/lib/format";
 import { timeZoneLabel } from "@/lib/time-zones";
 import { loadPublishedDetails, type PublishedDetails } from "./matching-api";
@@ -13,7 +15,7 @@ export function PublishedCargoDetails({ id, expectedVersion }: { id: string; exp
   if (failure) return <ErrorState title="Подробности груза недоступны"><p>{failure}</p><Button onClick={reload}>Повторить</Button></ErrorState>;
   if (!data) return <Spinner />;
 
-  const { cargo, pickup, delivery, shipperDisplayName } = data;
+  const { cargo, pickup, delivery, shipperDisplayName, shipperReputation } = data;
   if (expectedVersion && cargo.version !== expectedVersion) {
     return <ErrorState title="Груз изменился"><p>Начните новый поиск, чтобы увидеть актуальные условия перевозки.</p></ErrorState>;
   }
@@ -21,7 +23,16 @@ export function PublishedCargoDetails({ id, expectedVersion }: { id: string; exp
     <h3>{cargo.title}</h3>
     {cargo.description && <p>{cargo.description}</p>}
     <dl className="details">
-      <div><dt>Отправитель</dt><dd>{shipperDisplayName ?? "Имя не указано"}</dd></div>
+      <div><dt>Отправитель</dt><dd>{shipperDisplayName ?? "Имя не указано"}
+        <div className="text-small">
+          {shipperReputation.average === null ? <span className="muted">Нет отзывов</span>
+            : <>{formatDecimal(Number(shipperReputation.average).toFixed(1))} из 5 · отзывов: {formatDecimal(shipperReputation.count)}{" "}
+              <Dialog trigger={<button type="button" className="link-button">Смотреть отзывы</button>}
+                title="Отзывы об отправителе" description="Отзывы перевозчиков после закрытия заказов.">
+                <ReviewList cargoId={id} />
+              </Dialog></>}
+        </div>
+      </dd></div>
       <div><dt>Цена</dt><dd>{formatRubles(cargo.price)}</dd></div>
       <div><dt>Мест</dt><dd>{cargo.pieceCount} шт. · {formatDecimal(cargo.totalMassKg)} кг · {formatDecimal(cargo.totalVolumeM3)} м³</dd></div>
     </dl>

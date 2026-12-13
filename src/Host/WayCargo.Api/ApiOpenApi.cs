@@ -112,9 +112,11 @@ internal static class ApiOpenApi
                 or "Order_cancel" or "Order_loaded" or "Order_in-transit" or "Order_delivered" or "Order_close")
                 ResponseHeader(operation, "200", "ETag", "Strong resource version.");
 
-            if (name is "CargoGet" or "CargoPublishedDetails" or "CargoListMine" or "CargoPublish" or "CargoCancel"
+            if (name is "CargoGet" or "CargoPublishedDetails" or "CargoShipperReviews" or "ReviewOwn" or "CargoListMine" or "CargoPublish" or "CargoCancel"
                 or "CargoRevise" or "OrderGet" or "AdminOrder" or "AdminDispute")
                 ResponseHeader(operation, "200", "Cache-Control", "private, no-store");
+            if (name == "ReviewOwn")
+                ResponseHeader(operation, "204", "Cache-Control", "private, no-store");
             if (name == "CargoCreate")
                 ResponseHeader(operation, "201", "Cache-Control", "private, no-store");
 

@@ -419,6 +419,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cargo/{id}/published-details/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["CargoShipperReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cargo/{id}/transport-applications": {
         parameters: {
             query?: never;
@@ -1527,6 +1543,9 @@ export interface components {
             shipper: null | components["schemas"]["AdministrativeContact"];
         };
         AdminReview: {
+            /** Format: uuid */
+            authorId: string;
+            authorName: null | string;
             comment: null | string;
             /** Format: date-time */
             createdAt: string;
@@ -1540,6 +1559,10 @@ export interface components {
             orderId: string;
             /** Format: int32 */
             rating: number;
+            /** Format: uuid */
+            recipientId: string;
+            recipientName: null | string;
+            recipientRole: components["schemas"]["ReviewRecipientRole"];
             version: string;
         };
         AdminReviewPage: {
@@ -2197,6 +2220,7 @@ export interface components {
             delivery: components["schemas"]["Place"];
             pickup: components["schemas"]["Place"];
             shipperDisplayName: null | string;
+            shipperReputation: components["schemas"]["ReputationSummary"];
         };
         PublishRequest: {
             /** Format: date-time */
@@ -2266,6 +2290,10 @@ export interface components {
         ReplanTrip: {
             base?: null | components["schemas"]["OperationalBase"];
         };
+        ReputationSummary: {
+            average: null | string;
+            count: string;
+        };
         ResolveDisputeRequest: {
             resolution: string;
         };
@@ -2307,8 +2335,13 @@ export interface components {
             driverId: string;
             /** Format: uuid */
             id: string;
+            /** Format: uuid */
+            recipientId?: string;
+            recipientRole?: components["schemas"]["ReviewRecipientRole"];
             version: string;
         };
+        /** @enum {unknown} */
+        ReviewRecipientRole: "Driver" | "Shipper";
         ReviewRequest: {
             comment?: null | string;
             /** Format: int32 */
@@ -2341,6 +2374,12 @@ export interface components {
             /** Format: date-time */
             accessTokenExpiresAt: string;
             profile: components["schemas"]["AccountProfile"];
+        };
+        ShipperReviewPage: {
+            average: null | string;
+            count: string;
+            items: components["schemas"]["PublicReview"][];
+            nextCursor: null | string;
         };
         SizeMm: {
             /** Format: int32 */
@@ -4664,6 +4703,69 @@ export interface operations {
             };
         };
     };
+    CargoShipperReviews: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShipperReviewPage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     CargoApplications: {
         parameters: {
             query?: {
@@ -6897,6 +6999,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -6906,6 +7010,8 @@ export interface operations {
             /** @description No Content */
             204: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content?: never;

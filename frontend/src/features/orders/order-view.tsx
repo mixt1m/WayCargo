@@ -87,7 +87,7 @@ function OrderDetails({ loaded, side, refresh, refreshing }: {
     <div className="cargo-layout">
       <div className="stack">
         <OrderActions loaded={loaded} side={side} refresh={refresh} />
-        {side === "shipper" && order.state === "Closed" && <OrderReview orderId={order.id} />}
+        {order.state === "Closed" && <OrderReview orderId={order.id} side={side} />}
         {order.state !== "Confirmed" && order.state !== "Cancelled" && <OrderDisputes view={view} etag={loaded.etag} side={side} refresh={refresh} />}
         {side === "shipper" && load && isOpen(view) &&
           <OrderPosition orderId={order.id} confirmed={order.state === "Confirmed"} pickup={load.pickup.point} delivery={load.delivery.point} />}

@@ -270,11 +270,23 @@ public sealed record AdministrativeAction(Guid ActorId, string Operation, Guid R
 public interface IAdministrativeAuditWriter {
     Task AppendAsync(AdministrativeAction action, CancellationToken ct);
 }
+
+public enum ReviewRecipientRole { Driver, Shipper }
+public sealed record ReputationSummary(long Count, decimal? Average);
+public sealed record PublicReview(Guid Id, int Rating, string? Comment, DateTimeOffset CreatedAt);
+public sealed record ReviewPosition(DateTimeOffset CreatedAt, Guid Id);
+public sealed record ReputationPage(IReadOnlyList<PublicReview> Items, ReviewPosition? Next,
+    ReputationSummary Summary);
+public interface IShipperReputationReader {
+    Task<ReputationSummary> GetSummaryAsync(Guid shipperId, CancellationToken ct);
+    Task<ReputationPage> GetPageAsync(Guid shipperId, int limit, ReviewPosition? after, CancellationToken ct);
+}
 ~~~
 
 | Порт | Потребитель, доступ и транзакция | Пример и обязательный тест |
 |---|---|---|
 | IOrderReadService (Orders) | Tracking, Reviews, Documents, Administration в авторизованном сценарии; Snapshot для чтения, ForUpdate для связанных команд | Сторона получает только свой заказ, для системной политики доверенный caller сверяет ID сторон. Отзыв для Delivered → StateConflict; доказательство другого заказа скрыто |
+| IShipperReputationReader (Reviews) | Cargo передаёт ID отправителя после проверки активного перевозчика и актуальности опубликованного груза через PostgreSQL. `limit` от 1 до 100, позиция в UTC. Страница и сводка читаются одним SQL-запросом | Для пользователя с двумя ролями среднее по оценкам отправителя 5 и 3 равно 4, независимо от его рейтинга перевозчика. Скрытие исключает отзыв из среднего, количества и страницы. Пустая сводка содержит 0 и null |
 | ITrackingAccessPolicy (Orders, A) | Tracking REST и SignalR; актуальное чтение перед подпиской/отправкой, без сетевого провайдера | Возвращает [ConfirmedAt, min(текущее время, предел доступа)] для допущенного участника активного рейса через Trips и Identity. Пустое пересечение, Closed/Cancelled, чужой заказ, отозванные права → null; после повторного подключения закрытый заказ недоступен |
 | IApplicationInvalidationPort (Orders) | Cargo при правке, отмене, истечении публикации, в транзакции изменения груза под его блокировкой | Цена v7→v8 — затронутые Pending со старой версией закрываются в порядке UUID, причины/история/Outbox записаны; повтор или запоздалый вызов не закрывает отклик на v8 |
 | IOrderDisputePort (Orders) | Administration при открытии и решении обращения в общей транзакции; авторство сверять через OrderAccessSnapshot | Один открытый спор на заказ (условный unique в Administration); изменение флага под заблокированным Order с проверкой версии. Открытие одновременно с автозакрытием даёт одно допустимое состояние; решение сохраняет аудит и снимает блокировку закрытия |
@@ -282,6 +294,14 @@ public interface IAdministrativeAuditWriter {
 | IAdministrativeAuditWriter (Administration) | Identity, Documents, Reviews и Administration записывают аудит после проверки полномочий в общей PostgreSQL-транзакции команды. Момент действия в UTC, correlationId общий с Outbox | Отклонение документа записывает `document.rejected` с ID администратора, ID документа и причиной. Повтор с тем же ключом возвращает сохранённый результат. Ошибка записи или откат команды сохраняет прежнее состояние ресурса |
 
 SubjectId равен driverId для DriverLicense, vehicleId для VehicleDocument, orderId для доказательств. Владелец машины проверяется по Fleet, владелец удостоверения по Identity, участник по Orders. Для каждого проверяемого субъекта существует одна текущая ссылка на документ (unique purpose/subjectId). Загрузка замены, ручное решение и GetEligibilityAsync(ForUpdate) блокируют те же строки субъекта в стабильном порядке; замена повышает версию, прежний файл для очередной проверки не подходит. Отсутствие хотя бы одной строки всегда даёт отказ. Внешние проекции статуса служат только для отображения. Для доказательств состояние Available сразу после валидной записи; ручное подтверждение относится к DriverLicense и VehicleDocument. Личное удостоверение и документ машины не становятся доступны отправителю при назначении.
+
+## Отзывы по закрытому заказу
+
+Reviews определяет автора, получателя и роль получателя по активному подтверждённому аккаунту и снимку Orders. Роль аккаунта должна соответствовать его стороне в заказе. Для записи требуется `Closed`. Состояние терминальное, поэтому берётся снимок заказа внутри транзакции без блокировки его строки. Identity проверяется под блокировкой при каждом вызове, включая идемпотентный повтор. Новая запись с занятым направлением возвращает 409 `StateConflict`. Уникальность пары `(order_id, recipient_role)` обеспечивает PostgreSQL.
+
+Отзывы учитываются по `(recipient_id, recipient_role)` с фильтром видимости. Среднее и количество считаются на сервере, порядок страниц задают `created_at DESC, id DESC`. Видимость отзыва меняется действующей командой модерации с ETag, аудитом и событием `review.moderated.v1`. У автора сохраняется возможность прочитать скрытый отзыв о контрагенте.
+
+Миграция `20261213000100_BilateralReviews` переименовывает столбцы автора и получателя на месте и присваивает прежним строкам роль `Driver`. Она меняет ключ уникальности и обновляет индексы чтения. Обратная миграция завершится ошибкой при наличии отзывов об отправителях, поскольку предыдущая схема допускает только один отзыв на заказ.
 
 ## Протокол взаимодействия и контрольная трасса
 

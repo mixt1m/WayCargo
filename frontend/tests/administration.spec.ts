@@ -87,10 +87,13 @@ test("an administrator looks through the orders and opens one with its parties a
 
 test("an administrator hides a review and brings it back, a stale decision reloads the list", async ({ page, context }) => {
   let review: Review = { id: uuid("c1"), orderId: uuid("f0"), driverId: uuid("d9"), driverName: "Борис Второй", rating: 1, comment: longText,
-    createdAt: "2027-03-02T07:00:00Z", version: "1", hidden: false };
+    createdAt: "2027-03-02T07:00:00Z", version: "1", hidden: false, authorId: uuid("d9"), authorName: "Борис Второй",
+    recipientId: profile.id, recipientName: profile.displayName, recipientRole: "Shipper" };
+  const opposite: Review = { ...review, id: uuid("c2"), rating: 5, comment: null, hidden: true, recipientRole: "Driver",
+    authorId: profile.id, authorName: profile.displayName, recipientId: review.driverId, recipientName: review.driverName };
   const sent: { match: string; body: { hidden: boolean; reason: string } }[] = [];
   await backend(context, { roles, handle: (route, call) => {
-    if (call === "GET /admin/reviews") return route.fulfill({ json: { items: [review], nextCursor: null } });
+    if (call === "GET /admin/reviews") return route.fulfill({ json: { items: [review, opposite], nextCursor: null } });
     if (call !== `POST /admin/reviews/${review.id}/moderate`) return problem(route, 404, "NotFound");
     const body = route.request().postDataJSON() as { hidden: boolean; reason: string };
     sent.push({ match: route.request().headers()["if-match"], body });
@@ -101,20 +104,26 @@ test("an administrator hides a review and brings it back, a stale decision reloa
   } });
   await page.goto("/admin/reviews");
   const decide = async (action: string) => {
-    await page.getByRole("button", { name: action }).click();
+    await page.getByRole("row").filter({ hasText: longText }).getByRole("button", { name: action }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Причина").fill("Оскорбления");
     await dialog.getByRole("button", { name: action }).click();
   };
   await expect(page.getByRole("img", { name: "Оценка 1 из 5" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: /Анна Тестова.*Отправитель/ })).toBeVisible();
+  await expect(page.getByRole("cell", { name: /Борис Второй.*Перевозчик/ })).toBeVisible();
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
   await decide("Скрыть");
   await expect(page.getByText("Отзыв уже изменён. Список обновлён.")).toBeVisible();
   await decide("Скрыть");
   await expect(page.getByText("Отзыв скрыт.")).toBeVisible();
-  await expect(page.getByText("Скрыт", { exact: true })).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: longText }).getByText("Скрыт", { exact: true })).toBeVisible();
   await checkPage(page);
   await decide("Вернуть");
-  await expect(page.getByText("Виден всем")).toBeVisible();
+  await expect(page.getByText("Опубликован", { exact: true })).toBeVisible();
   expect(sent.map(({ match, body }) => [match, body.hidden])).toEqual([['"1"', true], ['"2"', true], ['"3"', false]]);
 });
 

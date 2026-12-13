@@ -16,7 +16,7 @@ public sealed record CargoView(CargoDetails? Owner, CargoCard? Card)
 
 public sealed record GetCargo(Guid Id) : IQuery<Result<CargoView>>;
 
-public sealed record GetPublishedCargoDetails(Guid Id) : IQuery<Result<PublishedCargoDetails>>;
+public sealed record GetPublishedCargoDetails(Guid Id) : IQuery<Result<PublishedCargoPublication>>;
 
 public sealed record ListMyCargo(CargoState? State, Guid? After, int Limit) : IQuery<Result<CargoPage<CargoDetails>>>;
 
@@ -25,7 +25,7 @@ public sealed record ListPublishedCargo(Guid? After, int Limit) : IQuery<Result<
 public sealed class CargoQueries(ICurrentActor currentActor, IActorReader actors, ICargoStore store,
     ICargoTransaction transaction, CargoSettings settings, IPublicProfileReader profiles)
     : IQueryHandler<GetCargo, Result<CargoView>>,
-      IQueryHandler<GetPublishedCargoDetails, Result<PublishedCargoDetails>>,
+      IQueryHandler<GetPublishedCargoDetails, Result<PublishedCargoPublication>>,
       IQueryHandler<ListMyCargo, Result<CargoPage<CargoDetails>>>,
       IQueryHandler<ListPublishedCargo, Result<CargoPage<CargoCard>>>
 {
@@ -49,23 +49,41 @@ public sealed class CargoQueries(ICurrentActor currentActor, IActorReader actors
             : Result<CargoView>.Failure(new(ErrorCodes.NotFound, query.Id));
     }
 
-    public async Task<Result<PublishedCargoDetails>> HandleAsync(GetPublishedCargoDetails query, CancellationToken ct)
+    public async Task<Result<PublishedCargoPublication>> HandleAsync(GetPublishedCargoDetails query, CancellationToken ct)
+    {
+        var publication = await GetCarrierPublicationAsync(query.Id, ct);
+        if (!publication.IsSuccess)
+            return Result<PublishedCargoPublication>.Failure(publication.Error);
+
+        var state = publication.Value;
+        var profile = await profiles.GetAsync(state.OwnerId, ct);
+        return Result<PublishedCargoPublication>.Success(new(CargoViews.Card(state), state.Terms.Pickup.Place,
+            state.Terms.Delivery.Place, state.OwnerId, profile?.DisplayName));
+    }
+
+    public async Task<Result<Guid>> GetPublishedShipperAsync(Guid id, CancellationToken ct)
+    {
+        var publication = await GetCarrierPublicationAsync(id, ct);
+        return publication.IsSuccess
+            ? Result<Guid>.Success(publication.Value.OwnerId)
+            : Result<Guid>.Failure(publication.Error);
+    }
+
+    private async Task<Result<CargoListingState>> GetCarrierPublicationAsync(Guid id, CancellationToken ct)
     {
         if (await ActorAsync(ct) is not { } actor)
         {
-            return Result<PublishedCargoDetails>.Failure(new(currentActor.UserId is null
+            return Result<CargoListingState>.Failure(new(currentActor.UserId is null
                 ? ErrorCodes.Unauthorized : ErrorCodes.AccountSuspended));
         }
 
-        var state = await store.GetAsync(query.Id, ReadMode.Snapshot, ct);
+        var state = await store.GetAsync(id, ReadMode.Snapshot, ct);
         if (state is null || !await IsPublishedForCarrierAsync(state, actor, ct))
         {
-            return Result<PublishedCargoDetails>.Failure(new(ErrorCodes.NotFound, query.Id));
+            return Result<CargoListingState>.Failure(new(ErrorCodes.NotFound, id));
         }
 
-        var profile = await profiles.GetAsync(state.OwnerId, ct);
-        return Result<PublishedCargoDetails>.Success(new(CargoViews.Card(state), state.Terms.Pickup.Place,
-            state.Terms.Delivery.Place, profile?.DisplayName));
+        return Result<CargoListingState>.Success(state);
     }
 
     private async Task<bool> IsPublishedForCarrierAsync(CargoListingState? state, ActorSnapshot actor, CancellationToken ct) =>

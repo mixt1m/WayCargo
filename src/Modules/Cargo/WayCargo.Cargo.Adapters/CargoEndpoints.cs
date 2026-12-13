@@ -13,6 +13,7 @@ using WayCargo.BuildingBlocks.Presentation;
 using WayCargo.Cargo.Application;
 using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Cargo.Domain;
+using WayCargo.Reviews.Contracts.V1;
 
 namespace WayCargo.Cargo.Presentation;
 
@@ -43,6 +44,10 @@ public sealed record CargoGroupForm(int Quantity, string Shape, decimal MassKg,
 public sealed record PublishRequest(DateTimeOffset? ExpiresAt = null);
 
 public sealed record CargoListPage<T>(ImmutableArray<T> Items, string? NextCursor);
+public sealed record PublishedCargoDetails(CargoCard Cargo, Place Pickup, Place Delivery, string? ShipperDisplayName,
+    ReputationSummary ShipperReputation);
+public sealed record ShipperReviewPage(IReadOnlyList<PublicReview> Items, string? NextCursor,
+    long Count, decimal? Average);
 
 public static class CargoEndpoints
 {
@@ -61,6 +66,8 @@ public static class CargoEndpoints
             .Produces<CargoListPage<CargoCard>>().ProducesProblem(400).ProducesProblem(401).ProducesProblem(403);
         group.MapGet("/{id:guid}/published-details", GetPublishedDetailsAsync).WithName("CargoPublishedDetails")
             .Produces<PublishedCargoDetails>().ProducesProblem(401).ProducesProblem(403).ProducesProblem(404);
+        group.MapGet("/{id:guid}/published-details/reviews", GetShipperReviewsAsync).WithName("CargoShipperReviews")
+            .Produces<ShipperReviewPage>().ProducesProblem(400).ProducesProblem(401).ProducesProblem(403).ProducesProblem(404);
         group.MapGet("/{id:guid}", GetAsync).WithName(CargoRoute).Produces<CargoDetails>().Produces<CargoCard>()
             .ProducesProblem(401).ProducesProblem(403).ProducesProblem(404);
         group.MapPatch("/{id:guid}", ReviseAsync).WithName("CargoRevise").Accepts<CargoForm>(Json)
@@ -171,7 +178,7 @@ public static class CargoEndpoints
     }
 
     private static async Task<IResult> GetPublishedDetailsAsync(Guid id, HttpContext context, CargoQueries queries,
-        CancellationToken ct)
+        IShipperReputationReader reputation, CancellationToken ct)
     {
         context.Response.Headers.CacheControl = "private, no-store";
         var result = await queries.HandleAsync(new GetPublishedCargoDetails(id), ct);
@@ -180,9 +187,25 @@ public static class CargoEndpoints
             return HttpProblems.FromError(context, result.Error);
         }
 
-        context.Response.Headers.ETag = VersionETag.Format(result.Value.Cargo.Version);
-        return TypedResults.Ok(result.Value);
+        var (cargo, pickup, delivery, shipperId, name) = result.Value;
+        var summary = await reputation.GetSummaryAsync(shipperId, ct);
+        context.Response.Headers.ETag = VersionETag.Format(cargo.Version);
+        return TypedResults.Ok(new PublishedCargoDetails(cargo, pickup, delivery, name, summary));
     }
+
+    private static Task<IResult> GetShipperReviewsAsync(Guid id, HttpContext context, CargoQueries queries,
+        IShipperReputationReader reputation, CancellationToken ct) => VersionedRequest.HandleAsync(context, async () =>
+    {
+        context.Response.Headers.CacheControl = "private, no-store";
+        var (limit, after) = TimestampCursor.Read(context.Request.Query);
+        var result = await queries.GetPublishedShipperAsync(id, ct);
+        if (!result.IsSuccess) return HttpProblems.FromError(context, result.Error);
+
+        var page = await reputation.GetPageAsync(result.Value, limit, after is null ? null : new(after.At, after.Id), ct);
+        return TypedResults.Ok(new ShipperReviewPage(page.Items,
+            page.Next is { } next ? new TimestampCursor(next.CreatedAt, next.Id).Encode() : null,
+            page.Summary.Count, page.Summary.Average));
+    });
 
     private static async Task<IResult> ListMineAsync(HttpContext context, CargoQueries queries, CancellationToken ct,
         CargoState? state = null, int limit = 50, string? cursor = null)

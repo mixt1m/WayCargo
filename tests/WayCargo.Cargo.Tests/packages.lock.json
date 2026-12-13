@@ -246,7 +246,8 @@
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
           "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
-          "WayCargo.Cargo.Application": "[1.0.0, )"
+          "WayCargo.Cargo.Application": "[1.0.0, )",
+          "WayCargo.Reviews.Contracts": "[1.0.0, )"
         }
       },
       "waycargo.cargo.application": {
@@ -276,6 +277,12 @@
         }
       },
       "waycargo.orders.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
+        }
+      },
+      "waycargo.reviews.contracts": {
         "type": "Project",
         "dependencies": {
           "WayCargo.BuildingBlocks.Application": "[1.0.0, )"

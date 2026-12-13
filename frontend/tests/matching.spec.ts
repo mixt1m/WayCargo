@@ -34,6 +34,7 @@ const publishedDetails = {
   pickup: { ...places.Moscow, displayAddress: "Ногинск, Синтетический проезд, 42" },
   delivery: { ...places.Samara, displayAddress: "Тольятти, Синтетическая улица, 18" },
   shipperDisplayName: "Синтетический отправитель",
+  shipperReputation: { count: "12", average: "4.8" },
 };
 const item = { id, vehicleId: trip.vehicleId!, version: "2", state: "Planned", departure, latestEnd, origin: places.Moscow.displayAddress, destination: places.Samara.displayAddress };
 const basics: Record<string, unknown> = {
@@ -107,6 +108,12 @@ test("a search runs, pauses, continues and survives a reload", async ({ page, co
   await expect(page.getByText(publishedDetails.pickup.displayAddress)).toBeVisible();
   await expect(page.getByText(publishedDetails.delivery.displayAddress)).toBeVisible();
   await expect(page.getByText(publishedDetails.shipperDisplayName)).toBeVisible();
+  await expect(page.getByText("4,8 из 5 · отзывов: 12")).toBeVisible();
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.getByRole("button", { name: "Смотреть отзывы" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
   await expect(page.locator('a[href^="tel:"], a[href^="mailto:"]')).toHaveCount(0);
   await expect(page.getByRole("listitem").filter({ hasText: "Погрузка нового груза" })).toContainText("Ногинск");
   await page.reload();
@@ -201,11 +208,24 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 80
     let respond!: () => void;
     const loading = new Promise<void>(resolve => { respond = resolve; });
     let available = true;
+    let unrated = false;
+    const reviewsPath = publishedDetailsPath(offer.cargoId) + "/reviews";
     const { calls } = await backend(context, {
       handle: async (route, call) => {
         if (call === publishedDetailsPath(offer.cargoId)) {
           await loading;
-          return available ? route.fulfill({ json: publishedDetails }) : problem(route, 404, "NotFound");
+          return available ? route.fulfill({ json: unrated
+            ? { ...publishedDetails, shipperReputation: { count: "0", average: null } }
+            : publishedDetails }) : problem(route, 404, "NotFound");
+        }
+        if (call === reviewsPath) {
+          if (!available) return problem(route, 404, "NotFound");
+          const next = new URL(route.request().url()).searchParams.has("cursor");
+          return route.fulfill({ json: {
+            ...publishedDetails.shipperReputation,
+            items: [{ id: uuid(next ? "f2" : "f1"), rating: 5, comment: next ? "Второй отзыв" : "Первый отзыв", createdAt: window.start }],
+            nextCursor: next ? null : "next",
+          } });
         }
         return route.fulfill({ json: basics[call] ?? { items: [], nextCursor: null } });
       },
@@ -224,14 +244,34 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 80
     await expect(dialog.getByText(publishedDetails.delivery.displayAddress)).toBeVisible();
     await expect(dialog.getByText(publishedDetails.shipperDisplayName)).toBeVisible();
     await expect(dialog.locator('a[href^="tel:"], a[href^="mailto:"]')).toHaveCount(0);
+    expect(calls).not.toContain(reviewsPath);
+    const show = dialog.getByRole("button", { name: "Смотреть отзывы" });
+    await show.focus();
+    await page.keyboard.press("Enter");
+    const reviewsDialog = page.getByRole("dialog", { name: "Отзывы об отправителе" });
+    await expect(reviewsDialog.getByText("Первый отзыв")).toBeVisible();
+    await reviewsDialog.getByRole("button", { name: "Далее" }).click();
+    await expect(reviewsDialog.getByText("Второй отзыв")).toBeVisible();
+    await reviewsDialog.getByRole("button", { name: "Назад" }).click();
+    await expect(reviewsDialog.getByText("Первый отзыв")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 
     available = false;
+    await reviewsDialog.getByRole("button", { name: "Далее" }).click();
+    await expect(reviewsDialog.getByRole("alert")).toContainText("Отзывы не загрузились");
+    await expect(reviewsDialog.getByText("Первый отзыв")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(show).toBeFocused();
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(dialog.getByText("Подробности груза недоступны", { exact: true })).toBeVisible();
     await expect(dialog.getByText(publishedDetails.pickup.displayAddress)).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(open).toBeFocused();
+    available = true;
+    unrated = true;
+    await open.click();
+    await expect(dialog.getByText("Нет отзывов", { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Смотреть отзывы" })).toHaveCount(0);
   });
 }
 
