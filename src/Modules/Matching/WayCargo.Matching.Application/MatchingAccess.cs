@@ -9,10 +9,13 @@ namespace WayCargo.Matching.Application;
 public sealed class MatchingAccess(IActorReader actors, ITripSnapshotReader trips, IVehicleReadService vehicles,
     IDocumentReader documents)
 {
-    public async Task DriverAsync(Guid id, CancellationToken ct)
+    public async Task DriverAsync(Guid id, CancellationToken ct) => await DriverSnapshotAsync(id, ct);
+
+    public async Task<ActorSnapshot> DriverSnapshotAsync(Guid id, CancellationToken ct)
     {
         if (await actors.GetAsync(id, ReadMode.Snapshot, ct) is not { Enabled: true, EmailConfirmed: true } actor ||
             actor.Id != id || !actor.Roles.Contains(BusinessRole.Driver)) throw new ContractFailure(ErrorCodes.Forbidden);
+        return actor;
     }
 
     public async Task<(TripSnapshot Trip, VehicleSpecSnapshot Vehicle)> InputsAsync(Guid driver, Guid tripId,
@@ -32,13 +35,17 @@ public sealed class MatchingAccess(IActorReader actors, ITripSnapshotReader trip
         return (trip, vehicle);
     }
 
-    public async Task RequireEligibilityAsync(Guid driver, Guid vehicleId, CancellationToken ct)
+    public async Task RequireEligibilityAsync(Guid driver, Guid vehicleId, CancellationToken ct) =>
+        await EligibilityAsync(driver, vehicleId, ct);
+
+    public async Task<DocumentEligibility> EligibilityAsync(Guid driver, Guid vehicleId, CancellationToken ct)
     {
         var eligibility = await documents.GetEligibilityAsync(driver, vehicleId, ReadMode.Snapshot, ct);
         if (eligibility is not { DriverDocumentVersion: > 0, VehicleDocumentVersion: > 0 } ||
             eligibility.DriverDocumentId == Guid.Empty || eligibility.VehicleDocumentId == Guid.Empty ||
             eligibility.DriverDocumentId == eligibility.VehicleDocumentId)
             throw new ContractFailure(ErrorCodes.Forbidden);
+        return eligibility;
     }
 
     public async Task<bool> IsCurrentAsync(Guid driver, Guid tripId, long tripVersion, long vehicleVersion,

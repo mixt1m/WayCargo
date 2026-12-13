@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
 using WayCargo.BuildingBlocks.Application;
+using WayCargo.BuildingBlocks.Domain;
 using WayCargo.BuildingBlocks.Infrastructure;
 using WayCargo.BuildingBlocks.Presentation;
 using WayCargo.Trips.Application;
@@ -21,7 +22,8 @@ public interface ITripsPostgresScope
     DbTransaction? CurrentTransaction { get; }
 }
 
-internal sealed class PostgresTripStore(IDbContextFactory<TripsDbContext> contexts, ITripsPostgresScope scope) : ITripStore
+internal sealed class PostgresTripStore(IDbContextFactory<TripsDbContext> contexts, ITripsPostgresScope scope)
+    : ITripStore, ITripAvailabilityReader
 {
     public async Task<Trip?> GetAsync(Guid id, ReadMode mode, CancellationToken ct)
     {
@@ -61,6 +63,20 @@ internal sealed class PostgresTripStore(IDbContextFactory<TripsDbContext> contex
         await using var db = await OpenAsync(false, ct);
         return await db.Trips.AnyAsync(trip => trip.VehicleId == vehicleId && trip.HasCommitments &&
             (trip.State == "Planned" || trip.State == "Active"), ct);
+    }
+
+    public async Task<TripAvailability> GetAsync(Guid driverId, Guid vehicleId, Window interval, CancellationToken ct)
+    {
+        await using var db = await OpenAsync(false, ct);
+        return await db.Database.SqlQuery<TripAvailability>($"""
+            SELECT EXISTS (
+              SELECT 1 FROM trips.trips WHERE vehicle_id = {vehicleId} AND state IN ('Planned','Active')
+                AND planned_range && tstzrange({interval.Start}, {interval.End}, '[)')
+            ) AS "VehicleBusy", EXISTS (
+              SELECT 1 FROM trips.trips WHERE driver_id = {driverId} AND state IN ('Planned','Active')
+                AND planned_range && tstzrange({interval.Start}, {interval.End}, '[)')
+            ) AS "DriverBusy"
+            """).SingleAsync(ct);
     }
 
     public async Task SaveAsync(Trip trip, long? expectedVersion, CancellationToken ct)

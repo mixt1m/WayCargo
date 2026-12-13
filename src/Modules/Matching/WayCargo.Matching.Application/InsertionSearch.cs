@@ -62,24 +62,7 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             trip.Commitments.Any(c => c.Id == cargo.Id) || cargo.OfferPrice.Currency != "RUB")
             throw new ContractFailure(ErrorCodes.StateConflict);
         if (cargo.ExpiresAt <= clock.GetUtcNow()) throw new ContractFailure(ErrorCodes.Expired);
-        if (vehicle.Interior is not { } body) throw new ContractFailure(ErrorCodes.NeedsManualReview);
-        decimal volume = (decimal)body.LengthMm * body.WidthMm * body.HeightMm / 1_000_000_000;
-        if (cargo.TotalMassKg > vehicle.MaxPayloadKg || cargo.TotalVolumeM3 > volume)
-            throw new ContractFailure(ErrorCodes.ProvenInfeasible);
-        if (cargo.Pieces.Length > 128) throw new ContractFailure(ErrorCodes.NotFoundWithinBudget);
-        foreach (var piece in cargo.Pieces)
-        {
-            if (!piece.ConstraintsKnown || piece.Shape != "Cuboid" || piece.Size is not { } size)
-                throw new ContractFailure(ErrorCodes.NeedsManualReview);
-            // Sorting the three sides gives a necessary fit condition over all orthogonal rotations.
-            if (new[] { size.LengthMm, size.WidthMm, size.HeightMm }.Order()
-                .Zip(new[] { body.LengthMm, body.WidthMm, body.HeightMm }.Order()).Any(p => p.First > p.Second))
-                throw new ContractFailure(ErrorCodes.ProvenInfeasible);
-            if (piece.IncompatibleTags.Intersect(vehicle.Tags, StringComparer.Ordinal).Any() ||
-                piece.RequiredTemperature is { } required && vehicle.OperatingRange is { } range &&
-                (required.MinCelsius > range.MaxCelsius || required.MaxCelsius < range.MinCelsius))
-                throw new ContractFailure(ErrorCodes.ProvenInfeasible);
-        }
+        decimal volume = CargoFit.Check(cargo, vehicle);
         if (cargo.Pickup.Window.End < trip.StartForCalculation || cargo.Delivery.Window.Start > trip.LatestEnd)
             throw new ContractFailure(ErrorCodes.NoRoute);
 
@@ -204,9 +187,6 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             if (plan.Route.Territory == Territory.ForeignDetected) { nonPhysical = true; failure = ErrorCodes.NoRoute; continue; }
             var inputs = new Inputs(cargo.Version, trip.Version, vehicle.Version, route.ProviderRevision, packing.AlgorithmVersion);
             ImmutableArray<Guid> ids = [pickupId, deliveryId];
-            var warnings = plan.Route.Warnings.AsEnumerable();
-            if (plan.Route.Territory == Territory.Unknown) warnings = warnings.Append("TerritoryUnknown");
-            if (plan.Route.HasFerry != false) warnings = warnings.Append(plan.Route.HasFerry == true ? "Ferry" : "FerryUnknown");
             var now = clock.GetUtcNow();
             if (cargo.ExpiresAt <= now) throw new ContractFailure(ErrorCodes.Expired);
             OfferTerms terms = new(cargo.Id, trip.Id, vehicle.Id, trip.DriverId, cargo.ShipperId, cargo.OfferPrice,
@@ -214,7 +194,7 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             RecommendationSnapshot recommendation = new(recommendationId, jobId,
                 new[] { now.AddSeconds(limits.RecommendationTtlSeconds), cargo.ExpiresAt }.Min(), inputs, terms, plan, packing, distance, driving, duration,
                 TripEconomics.Calculate(cargo.OfferPrice, trip.Costs, baseRoute, route, duration),
-                fingerprint.Sha256(PlanHashInput.Create(inputs, plan, packing, ids)), [.. warnings.Distinct().Order(StringComparer.Ordinal)],
+                fingerprint.Sha256(PlanHashInput.Create(inputs, plan, packing, ids)), MatchingRouteWarnings.From(plan.Route),
                 jobId.HasValue ? RecommendationSource.Automatic : RecommendationSource.Manual);
             if (best is null || Rank(recommendation).CompareTo(Rank(best)) < 0)
             {

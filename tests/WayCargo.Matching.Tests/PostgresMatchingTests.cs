@@ -546,6 +546,7 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton(db).AddSingleton<ICargoReadService>(ports)
             .AddSingleton<IVehicleReadService>(ports).AddSingleton<ITripSnapshotReader>(ports)
+            .AddSingleton<ITripAvailabilityReader>(ports).AddSingleton<IInitialTripPlanner>(ports)
             .AddSingleton<IDocumentReader>(ports).AddSingleton<IActorReader>(ports)
             .AddSingleton<IMatchingOutbox>(ports)
             .AddSingleton(map).AddSingleton<ILoadFeasibilityStrategy, ExtremePointsStrategy>()
@@ -651,7 +652,7 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
     }
 
     private sealed class Ports : ICargoReadService, IVehicleReadService, ITripSnapshotReader, IDocumentReader,
-        IActorReader, IMatchingOutbox
+        IActorReader, IMatchingOutbox, ITripAvailabilityReader, IInitialTripPlanner
     {
         internal TripSnapshot Trip = SearchTests.Trip();
         internal VehicleSpecSnapshot Vehicle = SearchTests.Vehicle;
@@ -677,6 +678,10 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
             Task.FromResult<VehicleSpecSnapshot?>(Vehicle);
         Task<TripSnapshot?> ITripSnapshotReader.GetAsync(Guid id, ReadMode mode, CancellationToken ct) => Task.FromResult<TripSnapshot?>(Trip);
         public Task<bool> HasCommitmentsAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
+        public Task<TripAvailability> GetAsync(Guid driverId, Guid vehicleId, Window interval, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task<RoutePlanSnapshot> BuildAsync(VehicleSpecSnapshot vehicle, CargoSnapshot cargo, ImmutableArray<Stop> stops,
+            Window interval, ImmutableArray<Window> unavailable, CancellationToken ct) => throw new NotSupportedException();
         Task<ActorSnapshot?> IActorReader.GetAsync(Guid id, ReadMode mode, CancellationToken ct) =>
             Task.FromResult<ActorSnapshot?>(new(id, 1, ActorEnabled, true, [BusinessRole.Driver]));
         Task<DocumentSnapshot?> IDocumentReader.GetAsync(Guid id, ReadMode mode, CancellationToken ct) => throw new NotSupportedException();

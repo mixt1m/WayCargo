@@ -36,6 +36,9 @@ public static class MatchingRegistration
             .AddScoped<MatchingAccess>().AddScoped<MatchingJobs>()
             .AddSingleton<ManualMatchingSlots>().AddScoped<ManualMatching>()
             .AddScoped<IManualRecommendationStore, PostgresManualRecommendations>()
+            .AddScoped<PrimaryCargoMatching>().AddScoped<IPrimaryCargoStore, PostgresPrimaryCargo>()
+            .AddScoped<IPrimaryCargoCalculationReader>(sp => sp.GetRequiredService<PrimaryCargoMatching>())
+            .AddScoped<IPrimaryCargoRevalidator>(sp => sp.GetRequiredService<PrimaryCargoMatching>())
             .AddScoped<IRecommendationReader>(sp => sp.GetRequiredService<MatchingJobs>())
             .AddScoped<ComputeHandler>().AddScoped<RecommendationInvalidation>();
     }

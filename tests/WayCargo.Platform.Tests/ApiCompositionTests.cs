@@ -37,6 +37,7 @@ using WayCargo.Identity.Contracts.V1;
 using WayCargo.Identity.Presentation;
 using WayCargo.Hosting.Messaging;
 using WayCargo.Hosting.Projections;
+using WayCargo.Matching.Application;
 using WayCargo.Matching.Contracts.V1;
 using WayCargo.Orders.Contracts.V1;
 using WayCargo.Orders.Domain;
@@ -91,6 +92,7 @@ public sealed class ApiCompositionTests
         var paths = description.RootElement.GetProperty("paths");
         foreach (var route in new[] { "/auth/login", "/cargo", "/vehicles", "/trips", "/geo/search",
                      "/matching-jobs/{id}", "/trips/{id}/manual-recommendations/{cargoId}", "/manual-recommendations/{id}",
+                     "/primary-cargo-calculations", "/primary-cargo-calculations/{id}",
                      "/transport-applications", "/orders/{id}/history", "/documents",
                      "/cargo/published/summary", "/cargo/{id}/published-details", "/cargo/{id}/published-details/reviews", "/orders/{id}/timeline",
                      "/orders/{orderId}/tracking/latest", "/notifications", "/drivers/{id}/reviews", "/disputes/{id}" })
@@ -250,6 +252,121 @@ public sealed class ApiCompositionTests
         Assert.Equal("Assigned", (await ReadAsync(assigned, HttpStatusCode.OK)).GetProperty("state").GetString());
         using var stale = await SendAsync(client, HttpMethod.Get, detailPath, driver.AccessToken);
         Assert.Equal("StaleVersion", (await ReadAsync(stale, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+    }
+
+    [ApiCompositionFact]
+    public async Task PrimaryCargoPersistsVerifiedGeometryWithoutCreatingTripsOrOrders()
+    {
+        int calls = 0;
+        var mail = new Mailbox();
+        using var certificate = CreateCertificate();
+        await using var app = await StartAsync(mail, certificate, onGeoapifyCall: () => Interlocked.Increment(ref calls));
+        using var client = CreateClient(app, certificate);
+        var shipper = await RegisterAsync(client, mail, BusinessRole.Shipper);
+        var driver = await RegisterAsync(client, mail, BusinessRole.Driver);
+        var outsider = await RegisterAsync(client, mail, BusinessRole.Driver);
+        await using var scope = app.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<NpgsqlDataSource>();
+        var admin = await SignInAdministratorAsync(client, services);
+        using var vehicle = await SendAsync(client, HttpMethod.Post, Vehicles, driver.AccessToken, Json(Spec), "primary-vehicle");
+        var vehicleId = (await ReadAsync(vehicle, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        var (cargo, trip) = SyntheticInput(vehicleId);
+        var cargoId = await PublishCargoAsync(client, shipper, cargo);
+        var departure = trip.Departure.AddMinutes(10);
+        PrimaryCargoRequest request = new(cargoId, vehicleId, trip.Stops[0].Visit.Place, departure, trip.LatestEnd, [],
+            new(10, 50, 5, 60, 0));
+        var path = Root + "/primary-cargo-calculations";
+        await Fails(request, driver, "primary", HttpStatusCode.Forbidden, "Forbidden");
+        await ApproveDocumentAsync(client, driver, admin, "DriverLicense", driver.Profile.Id);
+        await Fails(request, driver, "primary", HttpStatusCode.Forbidden, "Forbidden");
+        await ApproveDocumentAsync(client, driver, admin, "VehicleDocument", vehicleId);
+        await Fails(request, outsider, "primary", HttpStatusCode.NotFound, "NotFound");
+        await Fails(request, shipper, "primary", HttpStatusCode.Forbidden, "Forbidden");
+
+        using var created = await Calculate(request, driver, "primary");
+        var receipt = await ReadAsync(created, HttpStatusCode.OK);
+        var id = receipt.GetProperty("id").GetGuid();
+        var detailPath = path + "/" + id;
+        int calculated = Volatile.Read(ref calls);
+        using var replayed = await Calculate(request, driver, "primary");
+        Assert.Equal(id, (await ReadAsync(replayed, HttpStatusCode.OK)).GetProperty("id").GetGuid());
+        await Fails(request with { Costs = null }, driver, "primary", HttpStatusCode.Conflict, "StateConflict");
+        using var detail = await SendAsync(client, HttpMethod.Get, detailPath, driver.AccessToken);
+        var json = await ReadAsync(detail, HttpStatusCode.OK);
+        Assert.False(json.TryGetProperty("jobId", out _));
+        Assert.False(json.GetProperty("inputs").TryGetProperty("tripVersion", out _));
+        Assert.False(json.GetProperty("terms").TryGetProperty("tripId", out _));
+        var result = json.Deserialize<PrimaryCargoCalculation>(WireJson.Options)!;
+        Assert.Equal([StopKind.Start, StopKind.Pickup, StopKind.Delivery, StopKind.End],
+            result.ProposedRoute.Stops.Select(stop => stop.Stop.Kind));
+        Assert.Equal(new Leg(5000, 600), result.ProposedRoute.Route.Legs[0]);
+        Assert.Equal(new Leg(0, 0), result.ProposedRoute.Route.Legs[^1]);
+        Assert.Equal(result.ProposedRoute.Stops[2].Departure, result.ProposedRoute.Stops[^1].Departure);
+        Assert.Equal(120m, result.Economics.KnownCosts.Amount);
+        Assert.Equal(17880m, result.Economics.Profit?.Amount);
+        Assert.Equal(2, result.Packing.Steps.Length);
+        var stored = await services.GetRequiredService<IPrimaryCargoCalculationReader>().GetCurrentAsync(driver.Profile.Id, id, default);
+        Assert.Equal(json.GetRawText(), JsonSerializer.Serialize(stored, WireJson.Options));
+        Assert.Equal(calculated, Volatile.Read(ref calls));
+        using var hidden = await SendAsync(client, HttpMethod.Get, detailPath, outsider.AccessToken);
+        await ReadAsync(hidden, HttpStatusCode.NotFound);
+
+        await using var racingScope = app.Services.CreateAsyncScope();
+        var store = services.GetRequiredService<IPrimaryCargoStore>();
+        var rival = racingScope.ServiceProvider.GetRequiredService<IPrimaryCargoStore>();
+        var first = result with { Id = Guid.CreateVersion7() };
+        var second = result with { Id = Guid.CreateVersion7() };
+        var saved = await Task.WhenAll(store.TrySaveAsync(driver.Profile.Id, "race", new("first", first), default),
+            rival.TrySaveAsync(driver.Profile.Id, "race", new("second", second), default));
+        Assert.Single(saved, won => won);
+        var winner = await rival.GetByKeyAsync(driver.Profile.Id, "race", default);
+        Assert.Equal(saved[0] ? first.Id : second.Id, winner?.Calculation.Id);
+
+        await using var tripCount = db.CreateCommand("SELECT count(*) FROM trips.trips WHERE driver_id=$1");
+        tripCount.Parameters.Add(new NpgsqlParameter { Value = driver.Profile.Id });
+        Assert.Equal(0L, (long)(await tripCount.ExecuteScalarAsync())!);
+        Assert.Equal(0L, await CountOrdersAsync(db, cargoId));
+        using var published = await SendAsync(client, HttpMethod.Get, Root + "/cargo/" + cargoId, shipper.AccessToken);
+        Assert.Equal("Published", (await ReadAsync(published, HttpStatusCode.OK)).GetProperty("state").GetString());
+
+        var samePoint = request with { Origin = cargo.Pickup.Place, Costs = null };
+        using var samePointCreated = await Calculate(samePoint, driver, "same-point");
+        var samePointId = (await ReadAsync(samePointCreated, HttpStatusCode.OK)).GetProperty("id").GetGuid();
+        var samePointResult = await services.GetRequiredService<IPrimaryCargoCalculationReader>()
+            .GetCurrentAsync(driver.Profile.Id, samePointId, default);
+        Assert.Equal(new Leg(0, 0), samePointResult.ProposedRoute.Route.Legs[0]);
+        Assert.Equal(new Leg(0, 0), samePointResult.ProposedRoute.Route.Legs[^1]);
+        Assert.Null(samePointResult.Economics.Profit);
+        Assert.Equal(18000m, samePointResult.Economics.AfterKnownCosts.Amount);
+
+        using var tripResponse = await SendAsync(client, HttpMethod.Post, Root + "/trips", driver.AccessToken,
+            JsonContent.Create(trip, options: WireJson.Options), "primary-trip");
+        var tripId = (await ReadAsync(tripResponse, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        using var planned = await SendAsync(client, HttpMethod.Post, $"{Root}/trips/{tripId}/plan", driver.AccessToken,
+            key: "primary-plan", version: "\"1\"");
+        await ReadAsync(planned, HttpStatusCode.OK);
+        using var busy = await SendAsync(client, HttpMethod.Get, detailPath, driver.AccessToken);
+        Assert.Equal("VehicleBusy", (await ReadAsync(busy, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+        using var active = await SendAsync(client, HttpMethod.Post, $"{Root}/trips/{tripId}/activate", driver.AccessToken,
+            key: "primary-activate", version: "\"2\"");
+        Assert.Equal("Active", (await ReadAsync(active, HttpStatusCode.OK)).GetProperty("state").GetString());
+        using var otherVehicle = await SendAsync(client, HttpMethod.Post, Vehicles, driver.AccessToken, Json(Spec), "primary-other-vehicle");
+        var otherVehicleId = (await ReadAsync(otherVehicle, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        await ApproveDocumentAsync(client, driver, admin, "VehicleDocument", otherVehicleId);
+        await Fails(request with { VehicleId = otherVehicleId }, driver, "other-vehicle", HttpStatusCode.Conflict, "DriverBusy");
+        var availability = services.GetRequiredService<ITripAvailabilityReader>();
+        Assert.Equal(new TripAvailability(false, false),
+            await availability.GetAsync(driver.Profile.Id, vehicleId, new(trip.LatestEnd, trip.LatestEnd.AddHours(1)), default));
+
+        Task<HttpResponseMessage> Calculate(PrimaryCargoRequest input, SessionResponse actor, string key) =>
+            SendAsync(client, HttpMethod.Post, path, actor.AccessToken, JsonContent.Create(input, options: WireJson.Options), key);
+
+        async Task Fails(PrimaryCargoRequest input, SessionResponse actor, string key, HttpStatusCode status, string code)
+        {
+            using var failed = await Calculate(input, actor, key);
+            Assert.Equal(code, (await ReadAsync(failed, status)).GetProperty("code").GetString());
+        }
     }
 
     [ApiCompositionFact]
@@ -1414,7 +1531,8 @@ public sealed class ApiCompositionTests
         var file = new ByteArrayContent("%PDF-1.7 synthetic"u8.ToArray());
         file.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
         multipart.Add(file, "file", "synthetic.pdf");
-        using var upload = await SendAsync(client, HttpMethod.Post, Root + "/documents", driver.AccessToken, multipart, purpose);
+        using var upload = await SendAsync(client, HttpMethod.Post, Root + "/documents", driver.AccessToken, multipart,
+            $"{purpose}:{subject:D}");
         return (await ReadAsync(upload, HttpStatusCode.Created)).GetProperty("id").GetGuid();
     }
 

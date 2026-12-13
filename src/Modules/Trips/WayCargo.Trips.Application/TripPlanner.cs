@@ -3,6 +3,7 @@ using System.Globalization;
 
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Domain;
+using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Fleet.Contracts.V1;
 using WayCargo.Routing.Contracts.V1;
 using WayCargo.Trips.Contracts.V1;
@@ -10,8 +11,48 @@ using WayCargo.Trips.Domain;
 
 namespace WayCargo.Trips.Application;
 
-public sealed class TripPlanner(IRoutingProvider routing)
+public sealed class TripPlanner(IRoutingProvider routing) : IInitialTripPlanner
 {
+    public async Task<RoutePlanSnapshot> BuildAsync(VehicleSpecSnapshot vehicle, CargoSnapshot cargo,
+        ImmutableArray<Stop> stops, Window interval, ImmutableArray<Window> unavailable, CancellationToken ct)
+    {
+        var points = stops.Select(stop => stop.Visit.Place.Location).ToImmutableArray();
+        var roadStops = points.Where((point, index) => index == 0 || point != points[index - 1]).ToImmutableArray();
+        // Keep the logical stops and insert zero-length legs for adjacent stops at the same point.
+        var road = roadStops.Length == 1
+            ? new RouteResult([], [], new(0, 0), Territory.Unknown, false, false, null, "stationary-v1", null, [])
+            : await routing.RouteAsync(new(roadStops, Profile(vehicle)), ct);
+        if (road.Legs.IsDefault || road.Lines.IsDefault || road.Legs.Length != roadStops.Length - 1 ||
+            road.Lines.Length != road.Legs.Length)
+            throw new ContractFailure(ErrorCodes.InvalidProviderResponse);
+        if (road.Territory == Territory.ForeignDetected) throw new ContractFailure(ErrorCodes.NoRoute);
+
+        var legs = ImmutableArray.CreateBuilder<Leg>(points.Length - 1);
+        var lines = ImmutableArray.CreateBuilder<ImmutableArray<Point>>(points.Length - 1);
+        for (int i = 1, roadIndex = 0; i < points.Length; i++)
+        {
+            if (points[i] == points[i - 1])
+            {
+                legs.Add(new(0, 0));
+                lines.Add([points[i], points[i]]);
+            }
+            else
+            {
+                legs.Add(road.Legs[roadIndex]);
+                lines.Add(road.Lines[roadIndex++]);
+            }
+        }
+
+        var route = road with { Legs = legs.MoveToImmutable(), Lines = lines.MoveToImmutable() };
+        var plan = TripSchedule.Build(1, stops, route, interval.Start, interval.End, unavailable, []);
+        // Provider totals and legs round independently. Use the same leg durations as the schedule.
+        return plan with
+        {
+            Route = route with { Total = new(route.Legs.Sum(leg => leg.DistanceMeters), route.Legs.Sum(leg => leg.DrivingSeconds)) },
+            Capacity = Capacity(plan, vehicle, new Dictionary<Guid, CargoSnapshot> { [cargo.Id] = cargo })
+        };
+    }
+
     public async Task<RoutePlanSnapshot> BuildAsync(Trip trip, VehicleSpecSnapshot vehicle,
         ImmutableArray<Stop> stops, CancellationToken ct)
     {
@@ -85,9 +126,12 @@ public sealed class TripPlanner(IRoutingProvider routing)
     }
 
     public static ImmutableArray<LegCapacity> Capacity(RoutePlanSnapshot plan, VehicleSpecSnapshot vehicle,
-        ImmutableArray<Commitment> commitments)
+        ImmutableArray<Commitment> commitments) =>
+        Capacity(plan, vehicle, commitments.ToDictionary(item => item.Cargo.Id, item => item.Cargo));
+
+    private static ImmutableArray<LegCapacity> Capacity(RoutePlanSnapshot plan, VehicleSpecSnapshot vehicle,
+        Dictionary<Guid, CargoSnapshot> cargoById)
     {
-        var cargoById = commitments.ToDictionary(item => item.Cargo.Id, item => item.Cargo);
         decimal remainingKg = vehicle.MaxPayloadKg;
         decimal remainingM3 = TripSchedule.BodyVolume(vehicle);
         var result = ImmutableArray.CreateBuilder<LegCapacity>(plan.Stops.Length - 1);

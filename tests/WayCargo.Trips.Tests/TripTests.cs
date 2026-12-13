@@ -4,6 +4,7 @@ using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Domain;
 using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Routing.Contracts.V1;
+using WayCargo.Trips.Application;
 using WayCargo.Trips.Contracts.V1;
 using WayCargo.Trips.Domain;
 
@@ -46,6 +47,44 @@ public sealed class TripTests
         var failure = Assert.Throws<ContractFailure>(() =>
             TripSchedule.Build(1, stops, route, Start, Start.AddMinutes(100), input.Unavailable, []));
         Assert.Equal(ErrorCodes.NoRoute, failure.Code);
+    }
+
+    [Fact]
+    public async Task InitialTripSchedulesWaitingAndRestAndRejectsLateService()
+    {
+        var ports = new TestPorts();
+        var planner = new TripPlanner(ports);
+        var end = Start.AddHours(3);
+        var pickup = VisitAt(56, 38, Start.AddMinutes(25), end, 300);
+        var delivery = VisitAt(57, 39, Start, end, 300);
+        CargoSnapshot cargo = new(Guid.NewGuid(), 1, ports.Shipper, CargoState.Published, pickup, delivery,
+            [], 10, 1, new(1000, "RUB"), end);
+        ImmutableArray<Stop> stops =
+        [
+            new(Guid.NewGuid(), StopKind.Start, StopState.Pending, null, null, VisitAt(55, 37, Start, end, 0), null),
+            new(Guid.NewGuid(), StopKind.Pickup, StopState.Pending, cargo.Id, null, pickup, null),
+            new(Guid.NewGuid(), StopKind.Delivery, StopState.Pending, cargo.Id, null, delivery, null),
+            new(Guid.NewGuid(), StopKind.End, StopState.Pending, null, null, delivery with { ServiceSeconds = 0 }, null)
+        ];
+        ImmutableArray<Window> unavailable = [new(Start.AddMinutes(35), Start.AddMinutes(50))];
+        var plan = await planner.BuildAsync(ports.Spec, cargo, stops, new(Start, end), unavailable, default);
+        Assert.Equal(1, ports.RouteCalls);
+        Assert.Equal(Start.AddMinutes(20), plan.Stops[1].Arrival);
+        Assert.Equal(Start.AddMinutes(30), plan.Stops[1].Departure);
+        Assert.Equal(Start.AddMinutes(70), plan.Stops[2].Arrival);
+        Assert.Equal(Start.AddMinutes(75), plan.Stops[^1].Departure);
+        Assert.Equal(new Leg(0, 0), plan.Route.Legs[^1]);
+        var narrow = stops.SetItem(1, stops[1] with { Visit = pickup with { Window = new(Start.AddMinutes(25), Start.AddMinutes(29)) } });
+        foreach (var (sequence, latestEnd) in new[] { (narrow, end), (stops, Start.AddMinutes(74)) })
+        {
+            var failure = await Assert.ThrowsAsync<ContractFailure>(() =>
+                planner.BuildAsync(ports.Spec, cargo, sequence, new(Start, latestEnd), unavailable, default));
+            Assert.Equal(ErrorCodes.NoRoute, failure.Code);
+        }
+        var stationary = stops.Select(stop => stop with { Visit = stop.Visit with { Place = pickup.Place } }).ToImmutableArray();
+        var local = await planner.BuildAsync(ports.Spec, cargo, stationary, new(Start, end), [], default);
+        Assert.Equal(3, ports.RouteCalls);
+        Assert.Equal(new Leg(0, 0), local.Route.Total);
     }
 
     [Fact]

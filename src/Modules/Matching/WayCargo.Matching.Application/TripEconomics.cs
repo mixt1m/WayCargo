@@ -13,20 +13,39 @@ public static class TripEconomics
     public static Economics Calculate(Money price, CostProfile costs, RouteResult baseline, RouteResult next,
         long totalSecondsDelta)
     {
-        try { return CalculateCore(price, costs, baseline, next, totalSecondsDelta); }
-        catch (OverflowException) { throw new ContractFailure(ErrorCodes.InvalidInput); }
+        var (known, balance, missing) = CalculateCore(price, costs, baseline, next, totalSecondsDelta);
+        return new(known, balance, missing);
     }
 
-    private static Economics CalculateCore(Money price, CostProfile costs, RouteResult baseline, RouteResult next,
-        long totalSecondsDelta)
+    public static PrimaryCargoEconomics CalculateTotal(Money price, CostProfile costs, RouteResult route, long totalSeconds)
     {
-        if (price.Currency != "RUB" || new[] { costs.LitersPer100Km, costs.RubPerLiter,
+        var (known, balance, missing) = CalculateCore(price, costs, null, route, totalSeconds);
+        return new(known, balance!, missing.IsEmpty ? balance : null, missing);
+    }
+
+    internal static void Validate(CostProfile costs)
+    {
+        if (new[] { costs.LitersPer100Km, costs.RubPerLiter,
             costs.OperatingRubPerKm, costs.DrivingRubPerHour, costs.ServiceWaitRubPerHour }
             .Any(value => value is < 0 or > 999_999_999_999_999.99m ||
                 value.HasValue && decimal.Round(value.Value, 2) != value))
             throw new ContractFailure(ErrorCodes.InvalidInput);
-        decimal km = ((decimal)next.Total.DistanceMeters - baseline.Total.DistanceMeters) / 1000m;
-        decimal driving = (decimal)next.Total.DrivingSeconds - baseline.Total.DrivingSeconds;
+    }
+
+    private static (Money Known, Money? Balance, ImmutableArray<string> Missing) CalculateCore(Money price, CostProfile costs, RouteResult? baseline,
+        RouteResult next, long totalSeconds)
+    {
+        try { return Sum(price, costs, baseline, next, totalSeconds); }
+        catch (OverflowException) { throw new ContractFailure(ErrorCodes.InvalidInput); }
+    }
+
+    private static (Money Known, Money? Balance, ImmutableArray<string> Missing) Sum(Money price, CostProfile costs, RouteResult? baseline, RouteResult next,
+        long totalSeconds)
+    {
+        if (price.Currency != "RUB") throw new ContractFailure(ErrorCodes.InvalidInput);
+        Validate(costs);
+        decimal km = ((decimal)next.Total.DistanceMeters - (baseline?.Total.DistanceMeters ?? 0)) / 1000m;
+        decimal driving = (decimal)next.Total.DrivingSeconds - (baseline?.Total.DrivingSeconds ?? 0);
         decimal known = 0;
         var missing = ImmutableArray.CreateBuilder<string>();
         Add(costs.LitersPer100Km is null || costs.RubPerLiter is null ? null :
@@ -34,14 +53,13 @@ public static class TripEconomics
             km / 100 * costs.LitersPer100Km * costs.RubPerLiter, "Fuel");
         Add(km * costs.OperatingRubPerKm, "Operating");
         Add(driving * costs.DrivingRubPerHour / 3600, "Driving");
-        Add((totalSecondsDelta - driving) * costs.ServiceWaitRubPerHour / 3600, "ServiceWait");
-        Add(Toll(next) - Toll(baseline), "Toll");
+        Add((totalSeconds - driving) * costs.ServiceWaitRubPerHour / 3600, "ServiceWait");
+        Add(Toll(next) - (baseline is null ? 0 : Toll(baseline)), "Toll");
         known = decimal.Round(known, 2, MidpointRounding.ToEven);
-        decimal? profit = missing.Count == 0 ? price.Amount - known : null;
-        if (Math.Abs(known) >= 10_000_000_000_000_000m || profit is <= -10_000_000_000_000_000m or >= 10_000_000_000_000_000m)
+        var balance = missing.Count == 0 || baseline is null ? price.Amount - known : (decimal?)null;
+        if (Math.Abs(known) >= 10_000_000_000_000_000m || balance is <= -10_000_000_000_000_000m or >= 10_000_000_000_000_000m)
             throw new ContractFailure(ErrorCodes.InvalidInput);
-        return new(new(known, "RUB"), profit.HasValue ? new(profit.Value, "RUB") : null,
-            missing.ToImmutable());
+        return (new(known, "RUB"), balance.HasValue ? new(balance.Value, "RUB") : null, missing.ToImmutable());
 
         void Add(decimal? amount, string name)
         {

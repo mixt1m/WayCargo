@@ -19,6 +19,7 @@ public static class HttpProblems
                 => StatusCodes.Status403Forbidden,
             ErrorCodes.NotFound => StatusCodes.Status404NotFound,
             ErrorCodes.StaleVersion or ErrorCodes.StateConflict or ErrorCodes.TermsChanged or ErrorCodes.Expired or
+                ErrorCodes.VehicleBusy or ErrorCodes.DriverBusy or
                 ErrorCodes.ProvenInfeasible or ErrorCodes.NotFoundWithinBudget or ErrorCodes.NeedsManualReview
                 => StatusCodes.Status409Conflict,
             ErrorCodes.PreconditionFailed => StatusCodes.Status412PreconditionFailed,

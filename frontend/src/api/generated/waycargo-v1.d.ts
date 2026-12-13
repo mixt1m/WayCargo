@@ -1133,6 +1133,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/primary-cargo-calculations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MatchingPrimaryCargoCalculate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/primary-cargo-calculations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["MatchingPrimaryCargoDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/transport-applications": {
         parameters: {
             query?: never;
@@ -2211,6 +2243,72 @@ export interface components {
         Point: {
             latitude: number;
             longitude: number;
+        };
+        PrimaryCargoCalculation: {
+            economics: components["schemas"]["PrimaryCargoEconomics"];
+            /** Format: uuid */
+            id: string;
+            inputs: components["schemas"]["PrimaryCargoInputs"];
+            packing: components["schemas"]["PackingPlan"];
+            planHash: string;
+            proposedRoute: components["schemas"]["RoutePlanSnapshot"];
+            request: components["schemas"]["PrimaryCargoRequest"];
+            terms: components["schemas"]["PrimaryCargoTerms"];
+            /** Format: date-time */
+            validUntil: string;
+            warnings: components["schemas"]["ImmutableArrayOfstring"];
+        };
+        PrimaryCargoEconomics: {
+            afterKnownCosts: components["schemas"]["Money"];
+            knownCosts: components["schemas"]["Money"];
+            missingCosts: components["schemas"]["ImmutableArrayOfstring"];
+            profit: null | components["schemas"]["Money"];
+        };
+        PrimaryCargoInputs: {
+            cargoVersion: string;
+            /** Format: uuid */
+            driverDocumentId: string;
+            driverDocumentVersion: string;
+            driverVersion: string;
+            packingRevision: string;
+            routingRevision: string;
+            /** Format: uuid */
+            vehicleDocumentId: string;
+            vehicleDocumentVersion: string;
+            vehicleVersion: string;
+        };
+        PrimaryCargoReceipt: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            validUntil: string;
+        };
+        PrimaryCargoRequest: {
+            /** Format: uuid */
+            cargoId: string;
+            costs?: null | components["schemas"]["CostProfile"];
+            /** Format: date-time */
+            departure: string;
+            /** Format: date-time */
+            latestEnd: string;
+            origin: components["schemas"]["Place"];
+            unavailable: components["schemas"]["ImmutableArrayOfWindow"];
+            /** Format: uuid */
+            vehicleId: string;
+        };
+        PrimaryCargoTerms: {
+            /** Format: uuid */
+            cargoId: string;
+            delivery: components["schemas"]["Window"];
+            /** Format: uuid */
+            driverId: string;
+            pickup: components["schemas"]["Window"];
+            price: components["schemas"]["Money"];
+            /** Format: uuid */
+            shipperId: string;
+            termsHash: string;
+            /** Format: uuid */
+            vehicleId: string;
         };
         ProblemDetails: {
             code?: string;
@@ -7517,6 +7615,235 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrderPageOfOrderView"];
+                };
+            };
+        };
+    };
+    MatchingPrimaryCargoCalculate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @example matching-request-001 */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrimaryCargoRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrimaryCargoReceipt"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    MatchingPrimaryCargoDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrimaryCargoCalculation"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
         };

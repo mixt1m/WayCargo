@@ -45,6 +45,7 @@ public sealed record RecommendationView(Guid Id, Guid CargoId, DateTimeOffset Va
 
 public sealed record RecommendationsPage(RecommendationSummary[] Items, string? NextCursor);
 public sealed record ManualRecommendation(Guid Id);
+public sealed record PrimaryCargoReceipt(Guid Id, DateTimeOffset ValidUntil);
 
 public static class MatchingEndpoints
 {
@@ -73,6 +74,15 @@ public static class MatchingEndpoints
             var detail = await manual.GetCurrentAsync(Driver(actor), id, ct);
             return RecommendationView.From(detail.Snapshot, detail.Trip, detail.ActiveRoutes);
         }).WithName("MatchingManualDetail");
+        group.MapPost("/primary-cargo-calculations", async (PrimaryCargoRequest request, PrimaryCargoMatching matching,
+            ICurrentActor actor, [FromHeader(Name = "Idempotency-Key")] string? key, CancellationToken ct) =>
+        {
+            var result = await matching.CalculateAsync(Driver(actor), request, key ?? "", ct);
+            return new PrimaryCargoReceipt(result.Id, result.ValidUntil);
+        }).WithName("MatchingPrimaryCargoCalculate");
+        group.MapGet("/primary-cargo-calculations/{id:guid}", (Guid id, IPrimaryCargoCalculationReader reader,
+            ICurrentActor actor, CancellationToken ct) => reader.GetCurrentAsync(Driver(actor), id, ct))
+            .WithName("MatchingPrimaryCargoDetail");
         foreach (var action in new[] { "continue", "cancel" })
         {
             group.MapPost("/matching-jobs/{id:guid}/" + action, (Guid id, HttpContext http, MatchingJobs jobs,

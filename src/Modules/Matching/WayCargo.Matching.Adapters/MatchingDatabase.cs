@@ -125,3 +125,23 @@ public sealed class ManualRecommendations : Migration
             DROP COLUMN manual_driver_id, DROP COLUMN manual_key;
         """);
 }
+
+[DbContext(typeof(MatchingDbContext))]
+[Migration("20261213000200_PrimaryCargoCalculations")]
+public sealed class PrimaryCargoCalculations : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
+        CREATE TABLE matching.primary_cargo_calculations (
+            id uuid PRIMARY KEY,
+            driver_id uuid NOT NULL,
+            idempotency_key varchar(128) NOT NULL,
+            request_hash text NOT NULL,
+            valid_until timestamptz NOT NULL,
+            snapshot jsonb NOT NULL,
+            UNIQUE(driver_id, idempotency_key)
+        );
+        """);
+
+    protected override void Down(MigrationBuilder migrationBuilder) =>
+        migrationBuilder.Sql("DROP TABLE matching.primary_cargo_calculations;");
+}

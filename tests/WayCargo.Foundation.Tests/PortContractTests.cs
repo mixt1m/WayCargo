@@ -35,10 +35,14 @@ public sealed class PortContractTests
             ILoadFeasibilityStrategy: PackingResult Solve(PackingInput input, int maxExpansions, CancellationToken ct);
             ILoadPlanVerifier: Verification Verify(PackingInput input, PackingPlan plan, CancellationToken ct);
             ITripSnapshotReader: Task<TripSnapshot?> GetAsync(Guid tripId, ReadMode mode, CancellationToken ct); Task<bool> HasCommitmentsAsync(Guid vehicleId, CancellationToken ct);
+            ITripAvailabilityReader: Task<TripAvailability> GetAsync(Guid driverId, Guid vehicleId, Window interval, CancellationToken ct);
+            IInitialTripPlanner: Task<RoutePlanSnapshot> BuildAsync(VehicleSpecSnapshot vehicle, CargoSnapshot cargo, ImmutableArray<Stop> stops, Window interval, ImmutableArray<Window> unavailable, CancellationToken ct);
             ITripPlanPort: Task ApplyAssignmentAsync(TripChange change, CargoSnapshot assignedCargo, CancellationToken ct); Task RemoveAssignmentAsync(TripChange change, CancellationToken ct);
             ITripOrderLifecyclePort: Task CompleteStopAsync(Guid tripId, long expectedVersion, Guid orderId, Guid stopId, StopKind kind, DateTimeOffset occurredAt, CancellationToken ct);
             IRecommendationReader: Task<RecommendationSnapshot?> GetAsync(Guid recommendationId, Guid driverId, CancellationToken ct);
             IRecommendationRevalidator: Task<RecommendationSnapshot> RecalculateAsync(RecommendationSnapshot submitted, CargoSnapshot cargo, TripSnapshot trip, VehicleSpecSnapshot vehicle, CancellationToken ct);
+            IPrimaryCargoCalculationReader: Task<PrimaryCargoCalculation> GetCurrentAsync(Guid driverId, Guid calculationId, CancellationToken ct);
+            IPrimaryCargoRevalidator: Task<PrimaryCargoCalculation> RecalculateAsync(PrimaryCargoCalculation submitted, CancellationToken ct);
             ITripReplanner: Task<RemainingPlan> WithoutOrderAsync(TripSnapshot trip, VehicleSpecSnapshot vehicle, Guid orderId, CancellationToken ct);
             IOrderReadService: Task<OrderAccessSnapshot?> GetAsync(Guid orderId, ReadMode mode, CancellationToken ct);
             IShipperReputationReader: Task<ReputationSummary> GetSummaryAsync(Guid shipperId, CancellationToken ct); Task<ReputationPage> GetPageAsync(Guid shipperId, int limit, ReviewPosition? after, CancellationToken ct);
