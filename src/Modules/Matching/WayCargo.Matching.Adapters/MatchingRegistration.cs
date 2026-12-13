@@ -34,6 +34,8 @@ public static class MatchingRegistration
             .AddSingleton<IMatchingFingerprint, MatchingFingerprint>().AddScoped<InsertionSearch>()
             .AddScoped<IRecommendationRevalidator, RecommendationRevalidator>()
             .AddScoped<MatchingAccess>().AddScoped<MatchingJobs>()
+            .AddSingleton<ManualMatchingSlots>().AddScoped<ManualMatching>()
+            .AddScoped<IManualRecommendationStore, PostgresManualRecommendations>()
             .AddScoped<IRecommendationReader>(sp => sp.GetRequiredService<MatchingJobs>())
             .AddScoped<ComputeHandler>().AddScoped<RecommendationInvalidation>();
     }

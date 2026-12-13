@@ -3,7 +3,7 @@
 import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowRight, Search } from "lucide-react";
 import { HttpError, type CursorPage } from "@/api/client";
-import { errorMessage } from "@/api/errors";
+import { errorCode, errorMessage } from "@/api/errors";
 import { useCommandKey } from "@/api/use-command-key";
 import { useResource } from "@/api/use-resource";
 import { RouteMap } from "@/components/map/route-map";
@@ -13,9 +13,9 @@ import { loadTrip, tripFailure } from "@/features/trips/trip-api";
 import { stopKinds, type Trip } from "@/features/trips/trip-model";
 import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
 import { timeZoneLabel } from "@/lib/time-zones";
-import { changeJob, loadJob, loadPublishedDetails, loadRecommendation, loadRecommendations, startJob } from "./matching-api";
+import { changeJob, loadJob, loadManualRecommendation, loadPublishedDetails, loadRecommendation, loadRecommendations, startJob } from "./matching-api";
 import {
-  delay, detour, foundCount, isRunning, jobStates, matchStops, missingCosts, reasonText, rejectionList, routeLines, warningList,
+  delay, detour, foundCount, isRunning, jobStates, manualReasons, matchStops, missingCosts, reasonText, rejectionList, routeLines, warningList,
   type Job, type Recommendation, type RecommendationDetail,
 } from "./matching-model";
 import { useCargo } from "./use-cargo";
@@ -122,7 +122,7 @@ export function TripSearch({ tripId, jobId, onStart, children }: {
           {page.nextCursor && !running && <Button variant="secondary" loading={busy}
             onClick={() => void run(async () => append(await loadRecommendations(job.id, page.nextCursor!)))}>Показать ещё</Button>}
         </div>
-        <Details key={current.id} jobId={job.id} id={current.id} trip={loaded?.trip} applied={applied} onApplied={setApplied} />
+        <RecommendationDetails key={current.id} jobId={job.id} id={current.id} trip={loaded?.trip} applied={applied} onApplied={setApplied} />
       </div>
       : !running && <Card>{job.reason === "StaleVersion" || foundCount(job) > 0
         ? <EmptyState title="Результаты устарели"><p>Рейс или машина изменились после поиска. Начните новый.</p></EmptyState>
@@ -160,41 +160,47 @@ function Offer({ offer, pressed, onSelect }: { offer: Recommendation; pressed: b
   </button>;
 }
 
-function Details({ jobId, id, trip, applied, onApplied }: {
-  jobId: string; id: string; trip?: Trip; applied?: string; onApplied: (id: string) => void;
+export function RecommendationDetails({ jobId, id, trip, applied, onApplied }: {
+  jobId?: string; id: string; trip?: Trip; applied?: string; onApplied: (id: string) => void;
 }) {
   const { data: result, failure, reload } = useResource(useCallback(async (signal: AbortSignal) => {
-    const detail = await loadRecommendation(jobId, id, signal);
-    if (!detail) return null;
+    const automatic = jobId ? await loadRecommendation(jobId, id, signal) : undefined;
     try {
+      const detail = jobId ? automatic : await loadManualRecommendation(id, signal);
+      if (!detail) return null;
       const cargo = await loadPublishedDetails(detail.cargoId, signal);
       return cargo.cargo.version === detail.cargoVersion ? { detail, cargo } : null;
     } catch (error) {
-      if (error instanceof HttpError && [403, 404, 409].includes(error.status)) return null;
+      if (error instanceof HttpError && [403, 404, 409].includes(error.status)) {
+        const code = errorCode(error) ?? "";
+        return jobId ? null : { unavailable: manualReasons[code] ?? manualReasons.StaleVersion };
+      }
       throw error;
     }
   }, [jobId, id]), 15_000);
-  const validUntil = result?.detail.validUntil;
-  const [outdated, setOutdated] = useState(false);
+  const current = result && "detail" in result ? result : undefined;
+  const validUntil = current?.detail?.validUntil;
+  const [outdated, setOutdated] = useState<"Expired" | "StaleVersion">();
   useEffect(() => {
     if (!validUntil) return;
-    const timer = setTimeout(() => setOutdated(true), Math.max(0, Date.parse(validUntil) - Date.now()));
+    const timer = setTimeout(() => setOutdated("Expired"), Math.max(0, Date.parse(validUntil) - Date.now()));
     return () => clearTimeout(timer);
   }, [validUntil]);
-  const tripChanged = result && trip && BigInt(trip.version) > BigInt(result.detail.tripVersion);
+  const tripChanged = current?.detail && trip && BigInt(trip.version) > BigInt(current.detail.tripVersion);
   if (failure) return <Card><ErrorState title="Расчёт не загрузился"><p>{failure}</p><Button onClick={reload}>Повторить</Button></ErrorState></Card>;
-  if (result === null || outdated || tripChanged) return <Card><EmptyState title="Рекомендация недоступна">
-    <p>Данные подбора изменились или срок расчёта истёк. Начните новый поиск.</p>
+  if (result === null || result?.unavailable || outdated || tripChanged) return <Card><EmptyState title="Рекомендация недоступна">
+    <p>{result?.unavailable ?? (jobId ? "Данные подбора изменились или срок расчёта истёк. Начните новый поиск."
+      : manualReasons[outdated ?? "StaleVersion"])}</p>
   </EmptyState></Card>;
-  if (!result) return <Card className="panel"><Spinner /></Card>;
+  if (!current?.detail) return <Card className="panel"><Spinner /></Card>;
 
-  const { detail: data, cargo } = result;
+  const { detail: data, cargo } = current;
   const { economics } = data;
   const end = data.stops.at(-1)!;
   const notes = warningList(data.warnings);
   return <div className="stack">
     <ApplyCard recommendationId={id} price={data.revenue} applied={applied} onApplied={onApplied}
-      onOutdated={() => setOutdated(true)} />
+      onOutdated={() => setOutdated("StaleVersion")} />
     <Card className="panel"><h2>Подробности груза</h2><PublishedCargoContent data={cargo} /></Card>
     <Card className="panel"><h2>Как изменится маршрут</h2>
       {data.route && data.baselineRoute ? <RouteComparison detail={data} />

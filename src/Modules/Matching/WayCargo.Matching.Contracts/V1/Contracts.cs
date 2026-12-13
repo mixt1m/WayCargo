@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 using WayCargo.BuildingBlocks.Domain;
 using WayCargo.Cargo.Contracts.V1;
@@ -17,10 +18,14 @@ public sealed record Economics(Money KnownExtraCosts, Money? ExtraProfit,
 public sealed record OfferTerms(Guid CargoId, Guid TripId, Guid VehicleId, Guid DriverId,
     Guid ShipperId, Money Price, Window Pickup, Window Delivery, string TermsHash);
 
-public sealed record RecommendationSnapshot(Guid Id, Guid JobId, DateTimeOffset ValidUntil,
+public enum RecommendationSource { Automatic, Manual }
+
+public sealed record RecommendationSnapshot(Guid Id, Guid? JobId, DateTimeOffset ValidUntil,
     Inputs Inputs, OfferTerms Terms, RoutePlanSnapshot ProposedRoute, PackingPlan Packing,
     long AdditionalMeters, long AdditionalDrivingSeconds, long AdditionalTotalSeconds,
-    Economics Economics, string PlanHash, ImmutableArray<string> Warnings);
+    Economics Economics, string PlanHash, ImmutableArray<string> Warnings,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    RecommendationSource Source = RecommendationSource.Automatic);
 
 public interface IRecommendationReader
 {

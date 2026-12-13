@@ -349,6 +349,7 @@ textarea.control { resize: vertical; }
 .dialog-overlay { position: fixed; z-index: 20; inset: 0; background: var(--overlay); }
 .dialog { z-index: 21; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(460px, calc(100vw - 64px)); max-height: calc(100vh - 64px); overflow: auto; padding: 20px; }
 .dialog p { margin-top: 5px; font-size: 14px; }
+.dialog-wide { width: min(840px, calc(100vw - 64px)); }
 .dialog-actions { justify-content: end; padding-top: 16px; }
 .details { margin-top: 14px; font-size: 14px; }
 .details div { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); }

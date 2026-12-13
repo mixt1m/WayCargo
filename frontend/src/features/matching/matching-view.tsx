@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { useCursorPages, useResource } from "@/api/use-resource";
 import { FormField, Select } from "@/components/ui/fields";
@@ -11,6 +12,7 @@ import { loadOpenTrips } from "@/features/trips/trip-api";
 import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
 import { defaultTimeZone } from "@/lib/time-zones";
 import { loadPublished } from "./matching-api";
+import { ManualTripSearch } from "./manual-trip-search";
 import { PublishedCargoDetails } from "./published-cargo-details";
 import { TripSearch } from "./trip-search";
 
@@ -62,12 +64,18 @@ function PublishedCargo() {
         <td>{formatWindow(cargo.delivery.window, cargo.delivery.timeZoneId)}</td>
         <td>{cargo.pieceCount} шт.<small>{formatDecimal(cargo.totalMassKg)} кг · {formatDecimal(cargo.totalVolumeM3)} м³</small></td>
         <td className="no-wrap"><strong>{formatRubles(cargo.price)}</strong></td>
-        <td><Dialog title="Подробности груза" description="Адреса, время и условия перевозки"
+        <td><Dialog wide title="Подробности груза" description="Адреса, время и условия перевозки"
           trigger={<Button variant="secondary" aria-label={`Подробнее о грузе «${cargo.title}»`}>Подробнее</Button>}>
-          <PublishedCargoDetails id={cargo.id} />
+          <CatalogDetails id={cargo.id} />
         </Dialog></td>
       </tr>)}</tbody>
     </Table>
     {(onPrevious || onNext) && <CursorPagination onPrevious={onPrevious} onNext={onNext} />}
   </Card>;
+}
+
+function CatalogDetails({ id }: { id: string }) {
+  const [choosing, setChoosing] = useState(false);
+  return choosing ? <ManualTripSearch cargoId={id} onBack={() => setChoosing(false)} />
+    : <PublishedCargoDetails id={id} onChoose={() => setChoosing(true)} />;
 }

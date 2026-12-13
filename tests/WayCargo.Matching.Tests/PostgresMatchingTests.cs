@@ -29,6 +29,7 @@ using WayCargo.Matching.Contracts.V1;
 using WayCargo.Matching.Infrastructure;
 using WayCargo.Matching.Presentation;
 using WayCargo.Packing.Application;
+using WayCargo.Packing.Contracts.V1;
 using WayCargo.Routing.Contracts.V1;
 using WayCargo.Trips.Contracts.V1;
 
@@ -164,7 +165,7 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         Assert.NotNull(await jobs.GetAsync(page[0].Id, driver, default));
         Assert.Null(await jobs.GetAsync(page[0].Id, Guid.NewGuid(), default));
         int callsBeforeReading = map.Routes;
-        await CheckHttpAsync(jobs, driver, job, page[0].Id);
+        await CheckHttpAsync(db, ports, map, jobs, driver, job, page[0].Id);
         Assert.Equal(callsBeforeReading, map.Routes);
         Assert.NotNull(await jobs.GetCurrentAsync(job, page[0].Id, driver, default));
         var originalCargo = ports.Cargos[page[0].CargoId];
@@ -367,22 +368,205 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         }
     }
 
-    private static async Task CheckHttpAsync(MatchingJobs jobs, Guid driver, Guid job, Guid recommendation)
+    [MatchingPostgresFact]
+    public async Task ManualPairUsesAuthoritativeInputsOutsideCorridorAndHonorsBudgets()
+    {
+        await using var db = NpgsqlDataSource.Create(Environment.GetEnvironmentVariable("WAYCARGO_MATCHING_TEST_POSTGRES")!);
+        await using var context = new MatchingDbContext(new DbContextOptionsBuilder<MatchingDbContext>().UseNpgsql(db,
+            o => o.MigrationsHistoryTable("__ef_migrations", "matching")).Options);
+        await context.Database.MigrateAsync();
+        var ports = new Ports();
+        var cargo = SearchTests.Cargo();
+        cargo = cargo with { Id = Guid.NewGuid(), Pickup = Move(cargo.Delivery), Delivery = Move(cargo.Pickup) };
+        ports.Cargos[cargo.Id] = cargo;
+        var trip = ports.Trip = ports.Trip with { SearchRadiusMeters = 1000 };
+        var map = new BlockingMap();
+        var jobs = new MatchingJobs(db, new(ports, ports, ports, ports), ports, ports);
+        var projection = new CandidateProjection(db, ports, map);
+        var published = new IntegrationEvent<CargoChanged>(Guid.NewGuid(), CargoEventTypes.Published,
+            1, cargo.Id, cargo.Version, DateTimeOffset.UtcNow, Guid.NewGuid(), Guid.NewGuid(),
+            new(cargo.Id, cargo.ShipperId, CargoState.Published));
+        await using (var connection = await db.OpenConnectionAsync())
+        await using (var tx = await connection.BeginTransactionAsync())
+        {
+            await projection.ApplyAsync(published, tx, default);
+            await tx.CommitAsync();
+        }
+        Assert.DoesNotContain(await projection.PageAsync(trip, ports.Vehicle, null, 100, default), item => item.Id == cargo.Id);
+
+        await using var app = await StartMatchingHttpAsync(db, ports, map, jobs, new(DeadlineSeconds: 2));
+        using var owner = new HttpClient { BaseAddress = new(app.Urls.Single()) };
+        owner.DefaultRequestHeaders.Add("X-Actor", trip.DriverId.ToString());
+        using var outsider = new HttpClient { BaseAddress = owner.BaseAddress };
+        outsider.DefaultRequestHeaders.Add("X-Actor", Guid.NewGuid().ToString());
+        var key = Guid.NewGuid().ToString();
+        var path = $"/api/v1/trips/{trip.Id}/manual-recommendations/{cargo.Id}";
+
+        await FailureAsync(CalculateAsync(outsider, path, key), HttpStatusCode.NotFound, ErrorCodes.NotFound);
+        ports.Eligible = false;
+        await RejectAsync(ErrorCodes.Forbidden, HttpStatusCode.Forbidden);
+        ports.Eligible = true;
+        ports.Cargos[cargo.Id] = cargo with { State = CargoState.Assigned };
+        await RejectAsync(ErrorCodes.NotFound, HttpStatusCode.NotFound);
+        ports.Cargos[cargo.Id] = cargo with { State = CargoState.Draft };
+        await RejectAsync(ErrorCodes.NotFound, HttpStatusCode.NotFound);
+        ports.Cargos[cargo.Id] = cargo with { ExpiresAt = DateTimeOffset.UnixEpoch };
+        await RejectAsync(ErrorCodes.Expired);
+        ports.Cargos[cargo.Id] = cargo with { TotalMassKg = 200 };
+        await RejectAsync(ErrorCodes.ProvenInfeasible);
+        ports.Cargos[cargo.Id] = cargo with { Pieces = [cargo.Pieces[0] with { Size = new(4500, 1000, 1000) }] };
+        await RejectAsync(ErrorCodes.ProvenInfeasible);
+        ports.Cargos[cargo.Id] = cargo with { Pieces = [cargo.Pieces[0] with { ConstraintsKnown = false }] };
+        await RejectAsync(ErrorCodes.NeedsManualReview);
+        ports.Cargos[cargo.Id] = cargo with { Pieces = [cargo.Pieces[0] with { IncompatibleTags = ["test"] }] };
+        ports.Vehicle = ports.Vehicle with { Tags = ["test"] };
+        await RejectAsync(ErrorCodes.ProvenInfeasible);
+        ports.Vehicle = SearchTests.Vehicle;
+        ports.Cargos[cargo.Id] = cargo with { Pickup = cargo.Pickup with { Window = new(SearchTests.Start.AddHours(-2), SearchTests.Start.AddHours(-1)) } };
+        await RejectAsync(ErrorCodes.NoRoute, HttpStatusCode.UnprocessableEntity);
+        ports.Cargos[cargo.Id] = cargo;
+
+        map.Resume();
+        ports.Trip = trip with { MaxExtraMeters = 0 };
+        await RejectAsync(ErrorCodes.NoRoute, HttpStatusCode.UnprocessableEntity);
+        ports.Trip = trip with { MaxExtraSeconds = 0 };
+        await RejectAsync(ErrorCodes.NoRoute, HttpStatusCode.UnprocessableEntity);
+        ports.Trip = trip;
+        map.Unavailable = true;
+        await RejectAsync(ErrorCodes.ProviderUnavailable, HttpStatusCode.ServiceUnavailable);
+        map.Unavailable = false;
+        map.Block();
+        await RejectAsync(ErrorCodes.NotFoundWithinBudget);
+        Assert.True(map.TokenCancelled);
+
+        map.Block();
+        var calculating = CalculateAsync(owner, path, key);
+        await map.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await FailureAsync(CalculateAsync(owner, path, key), HttpStatusCode.TooManyRequests, ErrorCodes.QuotaExceeded);
+        ports.Cargos[cargo.Id] = cargo with { Version = cargo.Version + 1 };
+        map.Resume();
+        await FailureAsync(calculating, HttpStatusCode.Conflict, ErrorCodes.StaleVersion);
+        cargo = ports.Cargos[cargo.Id];
+
+        using var success = await CalculateAsync(owner, path, key);
+        var recommendation = await ReadIdAsync(success);
+        var detailPath = $"/api/v1/manual-recommendations/{recommendation}";
+        int calls = map.Routes;
+        using var replay = await CalculateAsync(owner, path, key);
+        Assert.Equal(recommendation, await ReadIdAsync(replay));
+        await FailureAsync(CalculateAsync(owner, path.Replace(cargo.Id.ToString(), Guid.NewGuid().ToString(), StringComparison.Ordinal), key),
+            HttpStatusCode.Conflict, ErrorCodes.StateConflict);
+        await FailureAsync(outsider.GetAsync(detailPath), HttpStatusCode.NotFound, ErrorCodes.NotFound);
+        using var detail = await owner.GetAsync(detailPath);
+        Assert.True(detail.Headers.CacheControl is { Private: true, NoStore: true });
+        using var json = JsonDocument.Parse(await detail.Content.ReadAsStringAsync());
+        Assert.Equal("Manual", json.RootElement.GetProperty("source").GetString());
+        Assert.Equal("MultiLineString", json.RootElement.GetProperty("baselineRoute").GetProperty("type").GetString());
+        Assert.Equal("MultiLineString", json.RootElement.GetProperty("route").GetProperty("type").GetString());
+        Assert.Equal(calls, map.Routes);
+        var stored = Assert.IsType<RecommendationSnapshot>(await jobs.GetAsync(recommendation, trip.DriverId, default));
+        Assert.Null(stored.JobId);
+        Assert.Equal(RecommendationSource.Manual, stored.Source);
+        Assert.NotEmpty(stored.PlanHash);
+        Assert.NotEmpty(stored.Terms.TermsHash);
+
+        ports.Vehicle = ports.Vehicle with { Version = 2 };
+        await FailureAsync(owner.GetAsync(detailPath), HttpStatusCode.Conflict, ErrorCodes.StaleVersion);
+        ports.Vehicle = SearchTests.Vehicle;
+        ports.Cargos[cargo.Id] = cargo with { Version = cargo.Version + 1 };
+        await FailureAsync(owner.GetAsync(detailPath), HttpStatusCode.Conflict, ErrorCodes.StaleVersion);
+        ports.Cargos[cargo.Id] = cargo;
+        ports.Trip = trip with { State = TripState.Active, Version = 2, OriginForCalculation = new(55.000019, 37.000013) };
+        await FailureAsync(owner.GetAsync(detailPath), HttpStatusCode.Conflict, ErrorCodes.StaleVersion);
+        using var active = await CalculateAsync(owner, path, Guid.NewGuid().ToString());
+        Guid activeId = await ReadIdAsync(active);
+        calls = map.Routes;
+        using var activeJson = JsonDocument.Parse(await owner.GetStringAsync($"/api/v1/manual-recommendations/{activeId}"));
+        var firstPoint = activeJson.RootElement.GetProperty("baselineRoute").GetProperty("coordinates")[0][0];
+        Assert.Equal(ports.Trip.OriginForCalculation.Longitude, firstPoint[0].GetDouble());
+        Assert.Equal(ports.Trip.OriginForCalculation.Latitude, firstPoint[1].GetDouble());
+        Assert.Equal(calls, map.Routes);
+
+        await using (var expire = db.CreateCommand("""
+            UPDATE matching.recommendations SET valid_until='2000-01-01T00:00:00Z',
+                snapshot=jsonb_set(snapshot,'{validUntil}','"2000-01-01T00:00:00.0000000Z"')
+            WHERE id=@id
+            """))
+        {
+            expire.Parameters.AddWithValue("id", activeId);
+            Assert.Equal(1, await expire.ExecuteNonQueryAsync());
+        }
+        await FailureAsync(owner.GetAsync($"/api/v1/manual-recommendations/{activeId}"),
+            HttpStatusCode.Conflict, ErrorCodes.Expired);
+
+        map.Block();
+        using var cancel = new CancellationTokenSource();
+        var cancelled = CalculateAsync(owner, path, Guid.NewGuid().ToString(), cancel.Token);
+        await map.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+        await map.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(1));
+
+        Task RejectAsync(string code, HttpStatusCode status = HttpStatusCode.Conflict) =>
+            FailureAsync(CalculateAsync(owner, path, key), status, code);
+
+        static Visit Move(Visit visit) => visit with
+        {
+            Place = visit.Place with { Location = new(55.02, visit.Place.Location.Longitude) }
+        };
+    }
+
+    private static async Task<HttpResponseMessage> CalculateAsync(HttpClient client, string path, string key, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path);
+        request.Headers.Add("Idempotency-Key", key);
+        return await client.SendAsync(request, ct);
+    }
+
+    private static async Task FailureAsync(Task<HttpResponseMessage> operation, HttpStatusCode status, string code)
+    {
+        using var response = await operation;
+        Assert.Equal(status, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(code, json.RootElement.GetProperty("code").GetString());
+    }
+
+    private static async Task<Guid> ReadIdAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return json.RootElement.GetProperty("id").GetGuid();
+    }
+
+    private static async Task<WebApplication> StartMatchingHttpAsync(NpgsqlDataSource db, Ports ports,
+        IRoutingProvider map, MatchingJobs jobs, PassBudget? budget = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
-        builder.Services.AddSingleton(jobs);
+        builder.Services.AddSingleton(db).AddSingleton<ICargoReadService>(ports)
+            .AddSingleton<IVehicleReadService>(ports).AddSingleton<ITripSnapshotReader>(ports)
+            .AddSingleton<IDocumentReader>(ports).AddSingleton<IActorReader>(ports)
+            .AddSingleton<IMatchingOutbox>(ports)
+            .AddSingleton(map).AddSingleton<ILoadFeasibilityStrategy, ExtremePointsStrategy>()
+            .AddSingleton<ILoadPlanVerifier, LoadPlanVerifier>().AddMatching(budget).AddSingleton(jobs);
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddScoped<ICurrentActor, HttpActor>();
         builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuth>("test", _ => { });
         builder.Services.AddAuthorization();
         builder.Services.ConfigureHttpJsonOptions(o => WireJson.Configure(o.SerializerOptions));
         builder.Services.AddOpenApi(o => o.DescribeMatching("test"));
-        await using var app = builder.Build();
+        var app = builder.Build();
         app.MapOpenApi();
         app.MapMatching();
         await app.StartAsync();
+        return app;
+    }
+
+    private static async Task CheckHttpAsync(NpgsqlDataSource db, Ports ports, IRoutingProvider map,
+        MatchingJobs jobs, Guid driver, Guid job, Guid recommendation)
+    {
+        await using var app = await StartMatchingHttpAsync(db, ports, map, jobs);
         using var client = new HttpClient { BaseAddress = new(app.Urls.Single()) };
         using var spec = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json"));
         var paths = spec.RootElement.GetProperty("paths");
@@ -446,10 +630,12 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         internal bool Unavailable { set => inner.Unavailable = value; }
         private TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal bool TokenCancelled;
+        internal TaskCompletionSource Cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool TokenCancelled => Cancelled.Task.IsCompletedSuccessfully;
         internal void Block()
         {
             Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
             release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
         internal void Resume() => release.TrySetResult();
@@ -459,7 +645,7 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         {
             Started.TrySetResult();
             try { await release.Task.WaitAsync(ct); }
-            catch (OperationCanceledException) { TokenCancelled = true; throw; }
+            catch (OperationCanceledException) { Cancelled.TrySetResult(); throw; }
             return await inner.MatrixAsync(r, ct);
         }
     }

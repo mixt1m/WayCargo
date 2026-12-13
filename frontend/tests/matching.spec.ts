@@ -18,7 +18,7 @@ const own = trip.plan!.stops.map(({ stop, arrival, departure: leave }) =>
   ({ kind: stop.kind, arrival, departure: leave, window: stop.visit.window, zone: stop.visit.place.timeZoneId }));
 const window = { start: "2027-03-01T10:00:00Z", end: "2027-03-01T15:00:00Z" };
 const detail = (item: Recommendation): RecommendationDetail => ({
-  ...item, cargoVersion: "2", tripVersion: trip.version,
+  ...item, cargoVersion: "2", tripVersion: trip.version, source: "Automatic",
   baselineRoute: { type: "MultiLineString", coordinates: [[[37.6, 55.8], [40.4, 56.1]], [[40.4, 56.1], [50.2, 53.2]]] },
   route: { type: "MultiLineString", coordinates: [[[37.6, 55.8], [40.4, 56.1]], [[40.4, 56.1], [46.789012, 53.234567], [50.2, 53.2]]] },
   baselineStops: trip.plan!.stops.map(({ stop }) => stop.visit.place.location),
@@ -268,6 +268,101 @@ test("a newer trip read hides the comparison while the job status is still curre
   await expect(map).toHaveCount(0);
   await expect(page.getByText(publishedDetails.pickup.displayAddress)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Откликнуться" })).toHaveCount(0);
+});
+
+for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 800]]) {
+  test(`manual selection calculates one pair and submits a regular application at ${width}×${height}`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height });
+    const activeId = uuid("e2");
+    const chosen = width < 1400 ? activeId : id;
+    const calculate = `POST /trips/${chosen}/manual-recommendations/${cargo.id}`;
+    const resultPath = `GET /manual-recommendations/${offer.id}`;
+    let respond!: () => void;
+    const firstCalculation = new Promise<void>(resolve => { respond = resolve; });
+    let stale = false;
+    const keys: string[] = [];
+    const submissions: unknown[] = [];
+    const { calls } = await backend(context, {
+      handle: async (route, call) => {
+        if (call === calculate) {
+          keys.push(route.request().headers()["idempotency-key"]);
+          if (keys.length === 1) {
+            await firstCalculation;
+            return problem(route, 409, "NotFoundWithinBudget");
+          }
+          return route.fulfill({ json: { id: offer.id } });
+        }
+        if (call === resultPath) return stale ? problem(route, 409, "StaleVersion")
+          : route.fulfill({ json: { ...detail(offer), source: "Manual" } });
+        if (call === "GET /trips/mine") return route.fulfill({ json: { items: [
+          { ...item, id: uuid("e0"), state: "Draft" }, item, { ...item, id: activeId, state: "Active" },
+        ], nextCursor: null } });
+        if (call === "GET /vehicles/mine") return route.fulfill({ json: { items: [vehicle], nextCursor: null } });
+        if (call === `GET /trips/${activeId}`) return route.fulfill({ json: { ...trip, id: activeId, state: "Active" } });
+        if (call === "POST /transport-applications") {
+          submissions.push(route.request().postDataJSON());
+          return route.fulfill({ status: 201, json: {} });
+        }
+        return route.fulfill({ json: basics[call] ?? {} });
+      },
+    });
+    await page.goto("/carrier/matching");
+    await page.getByRole("tab", { name: "Все грузы" }).click();
+    await page.getByRole("button", { name: /Подробнее о грузе/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Подробности груза" });
+    await dialog.getByRole("button", { name: "Подобрать к рейсу" }).click();
+    const select = dialog.getByLabel("Рейс", { exact: true });
+    await expect(select.getByRole("option")).toHaveCount(3);
+    await select.selectOption(chosen);
+    await expect(dialog.getByText(/^Автомобиль:/)).toContainText("кг");
+    const check = dialog.getByRole("button", { name: "Проверить перевозку" });
+    await check.focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByRole("status")).toContainText("Проверяем возможность перевозки");
+    await expect(select).toBeDisabled();
+    respond();
+    await expect(dialog.getByRole("alert")).toContainText("подходящий план не найден");
+    await expect(dialog.getByRole("button", { name: "Откликнуться" })).toHaveCount(0);
+    await check.click();
+    const map = dialog.getByRole("region", { name: "Карта сравнения маршрутов" });
+    await expect(map.locator(".cargo-stop")).toHaveText(["П", "В"]);
+    await expect(dialog.getByText(publishedDetails.pickup.displayAddress)).toBeVisible();
+    await expect(dialog.getByText(publishedDetails.shipperDisplayName)).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "Расписание с грузом" })).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "Деньги и место" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    expect(await dialog.evaluate(element => element.scrollWidth)).toBe(await dialog.evaluate(element => element.clientWidth));
+    expect(keys[0]).toBeTruthy();
+    expect(keys[0]).toBe(keys[1]);
+    expect(calls.filter(call => call.startsWith("POST /trips/"))).toEqual([calculate, calculate]);
+
+    await dialog.getByRole("button", { name: "Откликнуться" }).click();
+    await page.getByRole("dialog", { name: "Отправить отклик?" }).getByRole("button", { name: "Отправить" }).click();
+    await expect(dialog.getByText("Отклик отправлен")).toBeVisible();
+    expect(submissions).toEqual([{ recommendationId: offer.id }]);
+    stale = true;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(dialog.getByText("Рекомендация недоступна")).toBeVisible();
+    await expect(map).toHaveCount(0);
+    await expect(dialog.getByText(publishedDetails.pickup.displayAddress)).toHaveCount(0);
+    await expect(dialog.getByText(publishedDetails.shipperDisplayName)).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Откликнуться" })).toHaveCount(0);
+  });
+}
+
+test("manual selection offers trip creation when no eligible trip state is listed", async ({ page, context }) => {
+  await backend(context, {
+    handle: (route, call) => route.fulfill({
+      json: call === "GET /trips/mine" ? { items: [{ ...item, state: "Draft" }], nextCursor: null } : basics[call] ?? {},
+    }),
+  });
+  await page.goto("/carrier/matching");
+  await page.getByRole("tab", { name: "Все грузы" }).click();
+  await page.getByRole("button", { name: /Подробнее о грузе/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Подробности груза" });
+  await dialog.getByRole("button", { name: "Подобрать к рейсу" }).click();
+  await expect(dialog.getByText("Нет рейсов для подбора")).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Создать рейс" })).toHaveAttribute("href", "/carrier/trips/new");
 });
 
 test("the trip map displays the saved route after confirmation", async ({ page, context }) => {

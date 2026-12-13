@@ -196,7 +196,7 @@ Move — одна операция Pickup или Delivery над устойчи�
 | ITripPlanPort (Trips) | Только координатор Orders после проверки Cargo/Fleet и блокировки Trips; локальная транзакция обязательна | v12 → v13; Apply сохраняет маршрут, укладку и снимок груза. Remove до загрузки сохраняет проверенный остаток и предыдущие обязательства; чужой orderId, неверный planHash, версия/операция → StateConflict/StaleVersion |
 | ITripOrderLifecyclePort (Trips) | Orders, только в одной транзакции с переходом заказа; перевозчик из текущего рейса | CompleteStop(Pickup) переносит расчётные места в фактически загруженные; Delivery удаляет их. Выгрузка до погрузки, несовпадающий ID остановки/заказа → StateConflict. При повторе исходной команды по ключу операции не дублируются |
 
-Trips передаёт `SearchRadiusMeters` из версии рейса. В старом снимке отсутствие поля даёт 25 000 м. Matching применяет этот радиус к обеим точкам при предварительном пространственном отборе. Пересчёт условий поданного отклика использует актуальный рейс и прежние правила крюка, расписания и укладки. Радиус не входит в `TermsHash`.
+Trips передаёт `SearchRadiusMeters` из версии рейса. В старом снимке отсутствие поля даёт 25 000 м. Matching применяет этот радиус к обеим точкам при предварительном пространственном отборе автоматического задания. Ручной расчёт получает снимок груза по ID через `ICargoReadService.GetAsync`. Оба источника используют общий поиск вставки с проверкой крюка, времени, расписания и укладки. Радиус не входит в `TermsHash`.
 
 ## B · Matching и пересчёт плана
 
@@ -207,10 +207,12 @@ public sealed record Economics(Money KnownExtraCosts, Money? ExtraProfit,
     ImmutableArray<string> MissingCosts);
 public sealed record OfferTerms(Guid CargoId, Guid TripId, Guid VehicleId, Guid DriverId,
     Guid ShipperId, Money Price, Window Pickup, Window Delivery, string TermsHash);
-public sealed record RecommendationSnapshot(Guid Id, Guid JobId, DateTimeOffset ValidUntil,
+public enum RecommendationSource { Automatic, Manual }
+public sealed record RecommendationSnapshot(Guid Id, Guid? JobId, DateTimeOffset ValidUntil,
     Inputs Inputs, OfferTerms Terms, RoutePlanSnapshot ProposedRoute, PackingPlan Packing,
     long AdditionalMeters, long AdditionalDrivingSeconds, long AdditionalTotalSeconds,
-    Economics Economics, string PlanHash, ImmutableArray<string> Warnings);
+    Economics Economics, string PlanHash, ImmutableArray<string> Warnings,
+    RecommendationSource Source = RecommendationSource.Automatic);
 public interface IRecommendationReader {
     Task<RecommendationSnapshot?> GetAsync(Guid recommendationId, Guid driverId, CancellationToken ct);
 }
@@ -224,6 +226,8 @@ public interface ITripReplanner {
         Guid orderId, CancellationToken ct);
 }
 ~~~
+
+Для автоматической рекомендации `JobId` содержит ID задания. В JSON автоматического снимка поле `source` опускается, а при чтении по умолчанию используется `Automatic`. Ручная рекомендация хранит `Source = Manual` и `JobId = null`. Оба источника передают владельца, версионированные входы, условия и план в одном снимке. Orders читает их по обычному `recommendationId` и применяет те же проверки под блокировками при подаче и подтверждении. Источник и ID задания не участвуют в хешах условий и плана.
 
 | Порт | Потребитель, доступ и транзакция | Пример и обязательный тест |
 |---|---|---|

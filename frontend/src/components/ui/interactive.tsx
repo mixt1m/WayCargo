@@ -42,14 +42,14 @@ export function Tabs({ label, defaultValue, items }: {
   </Tab.Root>;
 }
 
-export function Dialog({ trigger, title, description, children }: {
-  trigger: ReactElement; title: string; description: string; children?: ReactNode;
+export function Dialog({ trigger, title, description, children, wide = false }: {
+  trigger: ReactElement; title: string; description: string; children?: ReactNode; wide?: boolean;
 }) {
   return <Modal.Root>
     <Modal.Trigger asChild>{trigger}</Modal.Trigger>
     <Modal.Portal>
       <Modal.Overlay className="dialog-overlay" />
-      <Modal.Content className="dialog">
+      <Modal.Content className={wide ? "dialog dialog-wide" : "dialog"}>
         <div className="row-between">
           <Modal.Title>{title}</Modal.Title>
           <Modal.Close asChild><IconButton label="Закрыть"><X size={18} aria-hidden /></IconButton></Modal.Close>

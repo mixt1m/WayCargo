@@ -20,6 +20,8 @@ public interface IMatchingFingerprint
 public sealed record SearchLimits(int FinalVariants = 8, int PackingExpansions = 100_000, int MatrixCells = 100,
     int RecommendationTtlSeconds = 900, int MaxRoutingStops = 50);
 
+public sealed record PassBudget(int Candidates = 1000, int BatchSize = 200, int DeadlineSeconds = 30);
+
 public sealed record ActiveRouteComparison(ImmutableArray<ImmutableArray<Point>> Baseline,
     ImmutableArray<ImmutableArray<Point>> Proposal, ImmutableArray<Point> Stops);
 
@@ -46,12 +48,12 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             cargo, trip, vehicle, ct);
     }
 
-    public async Task<RecommendationSnapshot> ComputeAsync(Guid jobId, Guid recommendationId, Guid pickupId,
+    public async Task<RecommendationSnapshot> ComputeAsync(Guid? jobId, Guid recommendationId, Guid pickupId,
         Guid deliveryId, CargoSnapshot cargo, TripSnapshot trip, VehicleSpecSnapshot vehicle, CancellationToken ct) =>
         (await ComputeWithComparisonAsync(jobId, recommendationId, pickupId, deliveryId, cargo, trip, vehicle, ct)).Snapshot;
 
     public async Task<(RecommendationSnapshot Snapshot, ActiveRouteComparison? ActiveRoutes)> ComputeWithComparisonAsync(
-        Guid jobId, Guid recommendationId, Guid pickupId,
+        Guid? jobId, Guid recommendationId, Guid pickupId,
         Guid deliveryId, CargoSnapshot cargo, TripSnapshot trip, VehicleSpecSnapshot vehicle, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -212,7 +214,8 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             RecommendationSnapshot recommendation = new(recommendationId, jobId,
                 new[] { now.AddSeconds(limits.RecommendationTtlSeconds), cargo.ExpiresAt }.Min(), inputs, terms, plan, packing, distance, driving, duration,
                 TripEconomics.Calculate(cargo.OfferPrice, trip.Costs, baseRoute, route, duration),
-                fingerprint.Sha256(PlanHashInput.Create(inputs, plan, packing, ids)), [.. warnings.Distinct().Order(StringComparer.Ordinal)]);
+                fingerprint.Sha256(PlanHashInput.Create(inputs, plan, packing, ids)), [.. warnings.Distinct().Order(StringComparer.Ordinal)],
+                jobId.HasValue ? RecommendationSource.Automatic : RecommendationSource.Manual);
             if (best is null || Rank(recommendation).CompareTo(Rank(best)) < 0)
             {
                 best = recommendation with

@@ -25,6 +25,16 @@ export async function loadRecommendation(id: string, recommendationId: string, s
 export const startJob = async (tripId: string, key: string): Promise<Job> =>
   readApiResponse(await api.POST("/api/v1/trips/{id}/matching-jobs", { params: { path: { id: tripId }, header: commandHeaders(key) } })).data!;
 
+export async function calculateManual(id: string, cargoId: string, key: string, signal: AbortSignal): Promise<string> {
+  const { data } = readApiResponse(await api.POST("/api/v1/trips/{id}/manual-recommendations/{cargoId}", {
+    params: { path: { id, cargoId }, header: commandHeaders(key) }, signal,
+  }));
+  return data!.id;
+}
+
+export const loadManualRecommendation = async (id: string, signal: AbortSignal): Promise<RecommendationDetail> =>
+  readApiResponse(await api.GET("/api/v1/manual-recommendations/{id}", { params: { path: { id } }, signal })).data!;
+
 // The version grows with every checked cargo, so a running job needs a fresh one and a few attempts.
 export async function changeJob(id: string, action: "continue" | "cancel", commandKey: (payload: unknown) => string): Promise<void> {
   for (let attempt = 1; ; attempt++) {

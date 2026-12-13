@@ -12,8 +12,6 @@ using WayCargo.Trips.Contracts.V1;
 
 namespace WayCargo.Matching.Infrastructure;
 
-public sealed record PassBudget(int Candidates = 1000, int BatchSize = 200, int DeadlineSeconds = 30);
-
 public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection projection, MatchingAccess access,
     ICargoReadService cargos, InsertionSearch search, PassBudget budget)
 {

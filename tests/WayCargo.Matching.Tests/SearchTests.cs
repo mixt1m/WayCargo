@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json;
 
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Domain;
@@ -87,6 +88,10 @@ public sealed class SearchTests(ITestOutputHelper output)
     {
         var search = Search(new());
         var first = await Compute(search);
+        var legacy = JsonSerializer.Serialize(first, WireJson.Options);
+        Assert.DoesNotContain("\"source\"", legacy, StringComparison.Ordinal);
+        Assert.Equal(RecommendationSource.Automatic,
+            JsonSerializer.Deserialize<RecommendationSnapshot>(legacy, WireJson.Options)!.Source);
         Assert.Equal([StopKind.Start, StopKind.Pickup, StopKind.Delivery, StopKind.End],
             first.ProposedRoute.Stops.Select(s => s.Stop.Kind));
         Assert.Equal(0, first.ProposedRoute.Capacity[1].RemainingKg);
@@ -117,8 +122,10 @@ public sealed class SearchTests(ITestOutputHelper output)
         Assert.Equal(ErrorCodes.NoRoute, failure.Code);
     }
 
-    [Fact]
-    public async Task ActiveLoadedTripCanAddAfterDelivery()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ActiveLoadedTripCanAddAfterDelivery(bool manual)
     {
         var search = Search(new());
         var first = await Compute(search);
@@ -135,8 +142,9 @@ public sealed class SearchTests(ITestOutputHelper output)
             Onboard = [first.Packing.Steps[0].Placement],
             CurrentPacking = first.Packing
         };
-        var (second, comparison) = await search.ComputeWithComparisonAsync(Id(30), Id(31), Id(32), Id(33),
+        var (second, comparison) = await search.ComputeWithComparisonAsync(manual ? null : Id(30), Id(31), Id(32), Id(33),
             Cargo(11), trip, Vehicle, default);
+        Assert.Equal(manual ? RecommendationSource.Manual : RecommendationSource.Automatic, second.Source);
         Assert.Equal(stops.Take(2), second.ProposedRoute.Stops.Take(2));
         Assert.Equal([Id(10), Id(11), Id(11)], second.Packing.Steps.Select(s => s.Move.CargoId));
         Assert.Equal(first.Packing.Steps[0].Placement, second.Packing.Steps[0].Placement);

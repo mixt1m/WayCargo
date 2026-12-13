@@ -9,12 +9,15 @@ import { formatCelsius, formatDecimal, formatDuration, formatRubles, formatWindo
 import { timeZoneLabel } from "@/lib/time-zones";
 import { loadPublishedDetails, type PublishedDetails } from "./matching-api";
 
-export function PublishedCargoDetails({ id }: { id: string }) {
+export function PublishedCargoDetails({ id, onChoose }: { id: string; onChoose: () => void }) {
   const { data, failure, reload } = useResource(
     useCallback((signal: AbortSignal) => loadPublishedDetails(id, signal), [id]), 15_000);
   if (failure) return <ErrorState title="Подробности груза недоступны"><p>{failure}</p><Button onClick={reload}>Повторить</Button></ErrorState>;
   if (!data) return <Spinner />;
-  return <PublishedCargoContent data={data} />;
+  return <div className="stack">
+    <PublishedCargoContent data={data} />
+    <div><Button onClick={onChoose}>Подобрать к рейсу</Button></div>
+  </div>;
 }
 
 export function PublishedCargoContent({ data }: { data: PublishedDetails }) {

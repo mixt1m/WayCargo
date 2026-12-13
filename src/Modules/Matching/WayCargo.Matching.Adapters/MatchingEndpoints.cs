@@ -23,7 +23,8 @@ public sealed record RecommendationView(Guid Id, Guid CargoId, DateTimeOffset Va
     Economics Economics, long AdditionalMeters, long DrivingSeconds, long TotalSeconds, decimal MinimumKg,
     decimal MinimumM3, ImmutableArray<string> Warnings, GeoJsonMultiLineString? Route, ImmutableArray<StopEstimate> Stops,
     long CargoVersion, long TripVersion, GeoJsonMultiLineString? BaselineRoute,
-    ImmutableArray<Point> BaselineStops, ImmutableArray<NewCargoStop> CargoStops)
+    ImmutableArray<Point> BaselineStops, ImmutableArray<NewCargoStop> CargoStops,
+    RecommendationSource Source)
 {
     internal static RecommendationView From(RecommendationSnapshot r, TripSnapshot trip, ActiveRouteComparison? comparison)
     {
@@ -38,11 +39,12 @@ public sealed record RecommendationView(Guid Id, Guid CargoId, DateTimeOffset Va
             r.Inputs.CargoVersion, r.Inputs.TripVersion,
             comparison is null ? null : GeoJsonMultiLineString.FromLines(comparison.Baseline), comparison?.Stops ?? [],
             comparison is null ? [] : [.. r.ProposedRoute.Stops.Where(s => s.Stop.CargoId == r.Terms.CargoId)
-                .Select(s => new NewCargoStop(s.Stop.Kind, s.Stop.Visit.Place.Location))]);
+                .Select(s => new NewCargoStop(s.Stop.Kind, s.Stop.Visit.Place.Location))], r.Source);
     }
 }
 
 public sealed record RecommendationsPage(RecommendationSummary[] Items, string? NextCursor);
+public sealed record ManualRecommendation(Guid Id);
 
 public static class MatchingEndpoints
 {
@@ -60,6 +62,17 @@ public static class MatchingEndpoints
         group.MapPost("/trips/{id:guid}/matching-jobs", (Guid id, HttpContext http, MatchingJobs jobs, ICurrentActor actor,
             [FromHeader(Name = "Idempotency-Key")] string? key, CancellationToken ct) =>
                 Run("start", id, http, jobs, actor, key ?? "", "", ct)).WithName("MatchingStart").Produces<JobView>(202);
+        group.MapPost("/trips/{id:guid}/manual-recommendations/{cargoId:guid}", async (Guid id, Guid cargoId,
+            ManualMatching manual, ICurrentActor actor, [FromHeader(Name = "Idempotency-Key")] string? key, CancellationToken ct) =>
+                new ManualRecommendation(await manual.CalculateAsync(Driver(actor), id, cargoId, key ?? "", ct)))
+            .WithName("MatchingManualCalculate");
+        group.MapGet("/manual-recommendations/{id:guid}", async (Guid id, ManualMatching manual,
+            HttpContext http, ICurrentActor actor, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "private, no-store";
+            var detail = await manual.GetCurrentAsync(Driver(actor), id, ct);
+            return RecommendationView.From(detail.Snapshot, detail.Trip, detail.ActiveRoutes);
+        }).WithName("MatchingManualDetail");
         foreach (var action in new[] { "continue", "cancel" })
         {
             group.MapPost("/matching-jobs/{id:guid}/" + action, (Guid id, HttpContext http, MatchingJobs jobs,

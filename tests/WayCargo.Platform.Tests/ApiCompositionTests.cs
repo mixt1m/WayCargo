@@ -39,7 +39,9 @@ using WayCargo.Hosting.Messaging;
 using WayCargo.Hosting.Projections;
 using WayCargo.Matching.Contracts.V1;
 using WayCargo.Orders.Contracts.V1;
+using WayCargo.Orders.Domain;
 using WayCargo.Orders.Presentation;
+using WayCargo.Routing.Contracts.V1;
 using WayCargo.BuildingBlocks.Presentation;
 using WayCargo.TestKit;
 using WayCargo.Trips.Contracts.V1;
@@ -88,7 +90,8 @@ public sealed class ApiCompositionTests
         using var description = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json"));
         var paths = description.RootElement.GetProperty("paths");
         foreach (var route in new[] { "/auth/login", "/cargo", "/vehicles", "/trips", "/geo/search",
-                     "/matching-jobs/{id}", "/transport-applications", "/orders/{id}/history", "/documents",
+                     "/matching-jobs/{id}", "/trips/{id}/manual-recommendations/{cargoId}", "/manual-recommendations/{id}",
+                     "/transport-applications", "/orders/{id}/history", "/documents",
                      "/cargo/published/summary", "/cargo/{id}/published-details", "/cargo/{id}/published-details/reviews", "/orders/{id}/timeline",
                      "/orders/{orderId}/tracking/latest", "/notifications", "/drivers/{id}/reviews", "/disputes/{id}" })
             Assert.True(paths.TryGetProperty(Root + route, out _), route);
@@ -183,6 +186,73 @@ public sealed class ApiCompositionTests
     }
 
     [ApiCompositionFact]
+    public async Task ManualRecommendationEntersTheExistingSubmissionAndApprovalFlow()
+    {
+        int calls = 0;
+        var mail = new Mailbox();
+        using var certificate = CreateCertificate();
+        await using var app = await StartAsync(mail, certificate, onGeoapifyCall: () => Interlocked.Increment(ref calls));
+        using var client = CreateClient(app, certificate);
+        var shipper = await RegisterAsync(client, mail, BusinessRole.Shipper);
+        var driver = await RegisterAsync(client, mail, BusinessRole.Driver);
+        var outsider = await RegisterAsync(client, mail, BusinessRole.Driver);
+        using var scope = app.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<NpgsqlDataSource>();
+        var admin = await SignInAdministratorAsync(client, services);
+        using var vehicle = await SendAsync(client, HttpMethod.Post, Vehicles, driver.AccessToken, Json(Spec), "manual-vehicle");
+        var vehicleId = (await ReadAsync(vehicle, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        await ApproveDocumentAsync(client, driver, admin, "DriverLicense", driver.Profile.Id);
+        await ApproveDocumentAsync(client, driver, admin, "VehicleDocument", vehicleId);
+        var (cargo, trip) = SyntheticInput(vehicleId);
+        var cargoId = await PublishCargoAsync(client, shipper, cargo);
+        using var created = await SendAsync(client, HttpMethod.Post, Root + "/trips", driver.AccessToken,
+            JsonContent.Create(trip, options: WireJson.Options), "manual-trip");
+        var tripId = (await ReadAsync(created, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        string tripPath = Root + "/trips/" + tripId;
+        using var plannedResponse = await SendAsync(client, HttpMethod.Post, tripPath + "/plan",
+            driver.AccessToken, key: "manual-plan", version: "\"1\"");
+        var planned = await ReadAsync(plannedResponse, HttpStatusCode.OK);
+        string calculate = tripPath + "/manual-recommendations/" + cargoId;
+        using var denied = await SendAsync(client, HttpMethod.Post, calculate, outsider.AccessToken, key: "manual");
+        await ReadAsync(denied, HttpStatusCode.NotFound);
+
+        using var response = await SendAsync(client, HttpMethod.Post, calculate, driver.AccessToken, key: "manual");
+        var recommendation = (await ReadAsync(response, HttpStatusCode.OK)).GetProperty("id").GetGuid();
+        int calculated = Volatile.Read(ref calls);
+        var detailPath = Root + "/manual-recommendations/" + recommendation;
+        using var detail = await SendAsync(client, HttpMethod.Get, detailPath, driver.AccessToken);
+        Assert.True(detail.Headers.CacheControl is { Private: true, NoStore: true });
+        Assert.Equal("Manual", (await ReadAsync(detail, HttpStatusCode.OK)).GetProperty("source").GetString());
+        Assert.Equal(calculated, Volatile.Read(ref calls));
+        using var hidden = await SendAsync(client, HttpMethod.Get, detailPath, outsider.AccessToken);
+        await ReadAsync(hidden, HttpStatusCode.NotFound);
+
+        var application = await SubmitRecommendationAsync(client, driver, recommendation, "manual");
+        Assert.Equal(0L, await CountOrdersAsync(db, cargoId));
+        using var before = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
+        Assert.Equal(planned.GetRawText(), (await ReadAsync(before, HttpStatusCode.OK)).GetRawText());
+        var applicationPath = Root + "/transport-applications/" + application;
+        using var approval = await SendAsync(client, HttpMethod.Post, applicationPath + "/approve",
+            shipper.AccessToken, key: "manual-approve", version: "\"1\"");
+        var order = await ReadAsync(approval, HttpStatusCode.Created);
+        Assert.Equal(tripId, order.GetProperty("tripId").GetGuid());
+        Assert.Equal(1L, await CountOrdersAsync(db, cargoId));
+        using var after = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
+        var updated = await ReadAsync(after, HttpStatusCode.OK);
+        Assert.Equal("3", updated.GetProperty("version").GetString());
+        var assignedStops = updated.GetProperty("plan").GetProperty("stops").EnumerateArray()
+            .Select(x => x.GetProperty("stop"))
+            .Where(x => x.GetProperty("cargoId").ValueKind == JsonValueKind.String &&
+                x.GetProperty("cargoId").GetGuid() == cargoId);
+        Assert.Equal(["Pickup", "Delivery"], assignedStops.Select(x => x.GetProperty("kind").GetString()));
+        using var assigned = await SendAsync(client, HttpMethod.Get, Root + "/cargo/" + cargoId, shipper.AccessToken);
+        Assert.Equal("Assigned", (await ReadAsync(assigned, HttpStatusCode.OK)).GetProperty("state").GetString());
+        using var stale = await SendAsync(client, HttpMethod.Get, detailPath, driver.AccessToken);
+        Assert.Equal("StaleVersion", (await ReadAsync(stale, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+    }
+
+    [ApiCompositionFact]
     public async Task PublishedDetailsUseAuthoritativeCargoAndIdentityWithoutConsultingGeoapify()
     {
         int geoapifyCalls = 0;
@@ -225,6 +295,7 @@ public sealed class ApiCompositionTests
 
             Guid first = Guid.CreateVersion7(), second = Guid.CreateVersion7();
             if (first.CompareTo(second) > 0) (first, second) = (second, first);
+            var moderatedOrder = await SeedClosedOrderAsync(db, driver.Profile.Id, shipper.Profile.Id);
             await using var seed = db.CreateCommand("""
                 INSERT INTO reviews.reviews(id,order_id,author_id,recipient_id,recipient_role,rating,comment,created_at,hidden)
                 VALUES ($1,$3,$7,$8,'Shipper',5,'First',statement_timestamp(),false),
@@ -232,7 +303,7 @@ public sealed class ApiCompositionTests
                     (gen_random_uuid(),$5,$7,$8,'Shipper',1,'Hidden',statement_timestamp(),true),
                     (gen_random_uuid(),$6,$7,$8,'Driver',2,'Driver only',statement_timestamp(),false)
                 """);
-            foreach (Guid parameter in new[] { first, second, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            foreach (Guid parameter in new[] { first, second, Guid.NewGuid(), moderatedOrder, Guid.NewGuid(),
                          Guid.NewGuid(), driver.Profile.Id, shipper.Profile.Id })
                 seed.Parameters.Add(new NpgsqlParameter { Value = parameter });
             await seed.ExecuteNonQueryAsync();
@@ -294,11 +365,52 @@ public sealed class ApiCompositionTests
             Assert.DoesNotContain((await ReadAsync(staleSummary, HttpStatusCode.OK)).GetProperty("items").EnumerateArray(),
                 row => row.GetProperty("id").GetGuid() == cargoId);
             Assert.Equal(0, Volatile.Read(ref geoapifyCalls));
+
+            await using var worker = await StartWorkerAsync();
+            await EventuallyAsync(ct => ScalarAsync<bool>(db, """
+                SELECT count(*) = 2
+                FROM platform.outbox o JOIN notifications.notifications n ON n.event_id=o.message_id
+                WHERE o.aggregate_id=$1 AND o.routing_key='review.moderated.v1' AND o.published_at IS NOT NULL
+                """, second, ct));
         }
         finally
         {
             await cards.DeleteOneAsync(card => card.Id == cargoId);
         }
+    }
+
+    private static async Task<Guid> SeedClosedOrderAsync(NpgsqlDataSource db, Guid driver, Guid shipper)
+    {
+        var confirmed = DateTimeOffset.UtcNow.AddDays(-2);
+        var delivered = confirmed.AddHours(4);
+        var closed = delivered.AddHours(1);
+        var price = new Money(1000m, "RUB");
+        var terms = new OfferTerms(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), driver, shipper, price,
+            new(confirmed, confirmed.AddHours(1)), new(confirmed.AddHours(3), delivered), "synthetic-terms");
+        var submitted = new RecommendationSnapshot(Guid.NewGuid(), Guid.NewGuid(), confirmed.AddMinutes(15),
+            new(1, 1, 1, "synthetic-routing", "synthetic-packing"), terms,
+            new(2, [], new([], [], new(0, 0), Territory.Unknown, null, null, null, "synthetic-routing", null, []), []),
+            new("synthetic-packing", "synthetic-input", []), 0, 0, 0,
+            new(new(0m, "RUB"), null, []), "synthetic-plan", []);
+        var eligibility = new DocumentEligibility(Guid.NewGuid(), 1, Guid.NewGuid(), 1);
+        var order = new OrderRecord(Guid.NewGuid(), 5, Guid.NewGuid(), terms.CargoId, terms.TripId, terms.VehicleId,
+            driver, shipper, price, OrderState.Closed, confirmed, closed, delivered, closed, Guid.NewGuid());
+
+        await using var seed = db.CreateCommand("""
+            WITH application AS (
+                INSERT INTO orders.transport_applications (id,version,cargo_id,trip_id,driver_id,shipper_id,
+                    recommendation_id,cargo_version,state,created_at,expires_at,submitted,eligibility,order_id)
+                VALUES ($1,2,$2,$3,$4,$5,$6,1,'Approved',$7,$7 + interval '2 hours',$8::jsonb,$9::jsonb,$10)
+                RETURNING id)
+            INSERT INTO orders.orders (id,application_id,cargo_id,trip_id,driver_id,shipper_id,version,state,confirmed_at,snapshot)
+            SELECT $10,id,$2,$3,$4,$5,5,'Closed',$7,$11::jsonb FROM application
+            """);
+        foreach (object value in new object[] { order.ApplicationId, order.CargoId, order.TripId, driver, shipper,
+                     submitted.Id, confirmed, JsonSerializer.Serialize(submitted, WireJson.Options),
+                     JsonSerializer.Serialize(eligibility, WireJson.Options), order.Id, JsonSerializer.Serialize(order, WireJson.Options) })
+            seed.Parameters.Add(new NpgsqlParameter { Value = value });
+        Assert.Equal(1, await seed.ExecuteNonQueryAsync());
+        return order.Id;
     }
 
     [ApiCompositionFact]
