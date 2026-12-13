@@ -4,6 +4,7 @@ using Npgsql;
 
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Infrastructure;
+using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Documents.Contracts.V1;
 using WayCargo.Fleet.Contracts.V1;
 using WayCargo.Identity.Contracts.V1;
@@ -69,7 +70,7 @@ public sealed class MatchingAccess(IActorReader actors, ITripSnapshotReader trip
     }
 }
 
-public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMatchingOutbox outbox)
+public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMatchingOutbox outbox, ICargoReadService cargos)
     : IRecommendationReader
 {
     internal const string Columns = "id,trip_id,version,state,reason,processed,rejected";
@@ -184,22 +185,14 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
         return job;
     }
 
-    public Task<RecommendationSnapshot?> GetAsync(Guid recommendationId, Guid driverId, CancellationToken ct) =>
-        ReadRecommendationAsync(recommendationId, driverId, currentOnly: false, ct);
-
-    public Task<RecommendationSnapshot?> GetCurrentAsync(Guid recommendationId, Guid driverId, CancellationToken ct) =>
-        ReadRecommendationAsync(recommendationId, driverId, currentOnly: true, ct);
-
-    private async Task<RecommendationSnapshot?> ReadRecommendationAsync(Guid recommendationId, Guid driverId,
-        bool currentOnly, CancellationToken ct)
+    public async Task<RecommendationSnapshot?> GetAsync(Guid recommendationId, Guid driverId, CancellationToken ct)
     {
         await using var cmd = db.CreateCommand("""
-            SELECT r.snapshot,(j.settings #>> '{budget,radiusMeters}')::double precision
+            SELECT r.snapshot - 'activeRoutes',(j.settings #>> '{budget,radiusMeters}')::double precision
             FROM matching.recommendations r JOIN matching.jobs j ON j.id=r.job_id
             WHERE r.id=@id AND j.driver_id=@driver
-              AND (NOT @current OR (NOT j.inputs_invalidated AND r.valid_until > statement_timestamp()))
             """);
-        Sql.Bind(cmd, ("id", recommendationId), ("driver", driverId), ("current", currentOnly));
+        Sql.Bind(cmd, ("id", recommendationId), ("driver", driverId));
         RecommendationSnapshot recommendation;
         double? legacyRadius;
         await using (var reader = await cmd.ExecuteReaderAsync(ct))
@@ -211,14 +204,57 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
 
         // Existing submissions carry their own snapshot. An old corridor in job settings must still be checked
         // on new submissions, in addition to the version check Orders performs under its locks.
-        if ((currentOnly || legacyRadius.HasValue) &&
+        if (legacyRadius.HasValue &&
             !await access.IsCurrentAsync(driverId, recommendation.Terms.TripId,
                 recommendation.Inputs.TripVersion, recommendation.Inputs.VehicleVersion, legacyRadius, ct))
-        {
-            if (currentOnly) return null;
             throw new ContractFailure(ErrorCodes.StaleVersion, recommendationId);
-        }
         return recommendation;
+    }
+
+    public async Task<(RecommendationSnapshot Snapshot, TripSnapshot Trip, ActiveRouteComparison? ActiveRoutes)?>
+        GetCurrentAsync(Guid jobId, Guid recommendationId, Guid driverId, CancellationToken ct)
+    {
+        await access.DriverAsync(driverId, ct);
+        const string current = """
+            FROM matching.recommendations r JOIN matching.jobs j ON j.id=r.job_id
+            WHERE r.id=@id AND j.id=@job AND j.driver_id=@driver AND NOT j.inputs_invalidated
+              AND r.valid_until > statement_timestamp()
+            """;
+        await using var cmd = db.CreateCommand("""
+            SELECT r.snapshot - 'activeRoutes', (j.settings #>> '{budget,radiusMeters}')::double precision,
+              r.snapshot->'activeRoutes'
+
+            """ + current);
+        Sql.Bind(cmd, ("id", recommendationId), ("job", jobId), ("driver", driverId));
+        RecommendationSnapshot recommendation;
+        double? legacyRadius;
+        ActiveRouteComparison? activeRoutes;
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            if (!await reader.ReadAsync(ct)) return null;
+            recommendation = JsonSerializer.Deserialize<RecommendationSnapshot>(reader.GetString(0), WireJson.Options)!;
+            legacyRadius = reader.IsDBNull(1) ? null : reader.GetDouble(1);
+            activeRoutes = reader.IsDBNull(2) ? null :
+                JsonSerializer.Deserialize<ActiveRouteComparison>(reader.GetString(2), WireJson.Options);
+        }
+
+        var (terms, inputs) = (recommendation.Terms, recommendation.Inputs);
+        TripSnapshot trip;
+        VehicleSpecSnapshot vehicle;
+        try { (trip, vehicle) = await access.InputsAsync(driverId, terms.TripId, ct); }
+        catch (ContractFailure e) when (e.Code is ErrorCodes.StaleVersion or ErrorCodes.StateConflict) { return null; }
+        if (trip.Version != inputs.TripVersion || vehicle.Id != terms.VehicleId || vehicle.Version != inputs.VehicleVersion ||
+            legacyRadius.HasValue && legacyRadius != trip.SearchRadiusMeters)
+            return null;
+
+        var published = await cargos.GetPublishedAsync([terms.CargoId], ct);
+        if (published.Length != 1 || published[0].Id != terms.CargoId ||
+            published[0].State != CargoState.Published || published[0].Version != inputs.CargoVersion)
+            return null;
+
+        // Expiry or input invalidation may have occurred during the authoritative reads.
+        cmd.CommandText = "SELECT EXISTS(SELECT 1 " + current + ")";
+        return await cmd.ExecuteScalarAsync(ct) is true ? (recommendation, trip, activeRoutes) : null;
     }
 
     public async Task<List<RecommendationSummary>> PageAsync(Guid job, Guid driver, Guid? after,

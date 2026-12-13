@@ -1,13 +1,13 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { delay, detour, foundCount, matchStops, type CargoCard, type Job, type Recommendation, type RecommendationDetail } from "../src/features/matching/matching-model";
+import { delay, detour, foundCount, matchStops, routeLines, type CargoCard, type Job, type Recommendation, type RecommendationDetail } from "../src/features/matching/matching-model";
 import { backend, problem } from "./backend";
-import { departure, id, latestEnd, places, planned, uuid } from "./trip-data";
+import { departure, id, latestEnd, places, planned, uuid, vehicle } from "./trip-data";
 
 const jobId = uuid("b1");
 const job = (change: Partial<Job> = {}): Job => ({ id: jobId, tripId: id, version: "1", state: "Completed", reason: null, processed: 5, rejected: { NoRoute: 2, ProvenInfeasible: 1 }, ...change });
 const offer: Recommendation = {
-  id: uuid("f1"), cargoId: uuid("c1"), validUntil: "2027-02-28T12:00:00Z", revenue: { amount: "48000.00", currency: "RUB" },
+  id: uuid("f1"), cargoId: uuid("c1"), validUntil: new Date(Date.now() + 15 * 60_000).toISOString(), revenue: { amount: "48000.00", currency: "RUB" },
   economics: { knownExtraCosts: { amount: "3500.50", currency: "RUB" }, extraProfit: { amount: "44499.50", currency: "RUB" }, missingCosts: [] },
   additionalMeters: "12400", drivingSeconds: "1500", totalSeconds: "5100", minimumKg: "1200.000", minimumM3: "1.500", warnings: ["TruckLengthAndWidthNotVerified", "TerritoryUnknown", "DomesticRouteUnconfirmed"],
 };
@@ -18,7 +18,12 @@ const own = trip.plan!.stops.map(({ stop, arrival, departure: leave }) =>
   ({ kind: stop.kind, arrival, departure: leave, window: stop.visit.window, zone: stop.visit.place.timeZoneId }));
 const window = { start: "2027-03-01T10:00:00Z", end: "2027-03-01T15:00:00Z" };
 const detail = (item: Recommendation): RecommendationDetail => ({
-  ...item, cargoVersion: "2", route: { type: "MultiLineString", coordinates: [[[37.6, 55.8], [40.4, 56.1]], [[40.4, 56.1], [50.2, 53.2]]] },
+  ...item, cargoVersion: "2", tripVersion: trip.version,
+  baselineRoute: { type: "MultiLineString", coordinates: [[[37.6, 55.8], [40.4, 56.1]], [[40.4, 56.1], [50.2, 53.2]]] },
+  route: { type: "MultiLineString", coordinates: [[[37.6, 55.8], [40.4, 56.1]], [[40.4, 56.1], [46.789012, 53.234567], [50.2, 53.2]]] },
+  baselineStops: trip.plan!.stops.map(({ stop }) => stop.visit.place.location),
+  cargoStops: [{ kind: "Pickup", location: { latitude: 52.678901, longitude: 38.234567 } },
+    { kind: "Delivery", location: { latitude: 53.234567, longitude: 46.789012 } }],
   stops: [own[0], { kind: "Pickup", arrival: "2027-03-01T10:30:00Z", departure: "2027-03-01T11:00:00Z", window, zone: "Europe/Moscow" }, own[1],
     { kind: "Delivery", arrival: "2027-03-02T04:00:00Z", departure: "2027-03-02T04:30:00Z", window: { start: "2027-03-02T04:00:00Z", end: "2027-03-02T09:00:00Z" }, zone: "Europe/Samara" }, own[2]],
 });
@@ -104,7 +109,12 @@ test("a search runs, pauses, continues and survives a reload", async ({ page, co
   expect(page.url()).toContain(`trip=${id}&job=${jobId}`);
 
   await expect(page.getByText("44 499,50 ₽")).toHaveCount(2);
-  await expect(page.locator("path.map-line.proposal")).toHaveCount(2);
+  const map = page.getByRole("region", { name: "Карта сравнения маршрутов" });
+  await expect(map.locator("path.map-line:not(.proposal)")).toHaveCount(2);
+  await expect(map.locator("path.map-line.proposal")).toHaveCount(2);
+  await expect(map.locator(".map-stop:not(.cargo-stop)")).toHaveCount(3);
+  await expect(map.locator(".cargo-stop")).toHaveText(["П", "В"]);
+  await expect(page.getByRole("list", { name: "Обозначения на карте" })).toContainText("Предварительный маршрут");
   await expect(page.getByText(publishedDetails.pickup.displayAddress)).toBeVisible();
   await expect(page.getByText(publishedDetails.delivery.displayAddress)).toBeVisible();
   await expect(page.getByText(publishedDetails.shipperDisplayName)).toBeVisible();
@@ -113,6 +123,13 @@ test("a search runs, pauses, continues and survives a reload", async ({ page, co
     await page.setViewportSize({ width, height });
     await expect(page.getByRole("button", { name: "Смотреть отзывы" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await expect.poll(() => map.evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      return [...element.querySelectorAll(".map-stop, path.map-line")].every(layer => {
+        const box = layer.getBoundingClientRect();
+        return box.left >= bounds.left && box.top >= bounds.top && box.right <= bounds.right && box.bottom <= bounds.bottom;
+      });
+    })).toBe(true);
   }
   await expect(page.locator('a[href^="tel:"], a[href^="mailto:"]')).toHaveCount(0);
   await expect(page.getByRole("listitem").filter({ hasText: "Погрузка нового груза" })).toContainText("Ногинск");
@@ -120,8 +137,8 @@ test("a search runs, pauses, continues and survives a reload", async ({ page, co
   const other = page.getByRole("button", { name: /Груз больше не опубликован/ });
   await other.click();
   await expect(other).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText("Не учтено: топливо, платные дороги")).toBeVisible();
-  await expect(page.getByText("Подробности груза недоступны", { exact: true })).toBeVisible();
+  await expect(page.getByText("Рекомендация недоступна", { exact: true })).toBeVisible();
+  await expect(map).toHaveCount(0);
   await expect(page.getByText(publishedDetails.shipperDisplayName)).toHaveCount(0);
   await page.getByText("Почему не подошли").click();
   await expect(page.getByText("Не успеть или слишком большой крюк: 2")).toBeVisible();
@@ -137,7 +154,7 @@ test("a carrier applies for one of the offers", async ({ page, context }) => {
     handle: (route, call) => {
       if (call === "POST /transport-applications") {
         bodies.push(route.request().postDataJSON());
-        return bodies.length === 1 ? problem(route, 409, "StaleVersion") : route.fulfill({ status: 201, json: {}, headers: { ETag: '"1"' } });
+        return route.fulfill({ status: 201, json: {}, headers: { ETag: '"1"' } });
       }
       return call === `GET /matching-jobs/${jobId}` ? route.fulfill({ json: job(), headers: { ETag: '"1"' } })
         : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer, second], nextCursor: null } })
@@ -150,12 +167,10 @@ test("a carrier applies for one of the offers", async ({ page, context }) => {
     await page.getByRole("dialog").getByRole("button", { name: "Отправить" }).click();
   };
   await apply();
-  await expect(page.getByText("Расчёт устарел")).toBeVisible();
-  await apply();
   await expect(page.getByText("Отклик отправлен")).toBeVisible();
-  expect(bodies).toEqual([{ recommendationId: offer.id }, { recommendationId: offer.id }]);
+  expect(bodies).toEqual([{ recommendationId: offer.id }]);
   await page.getByRole("button", { name: /Груз больше не опубликован/ }).click();
-  await expect(page.getByText("уже отправлен отклик на другой груз")).toBeVisible();
+  await expect(page.getByText("Рекомендация недоступна")).toBeVisible();
   await expect(page.getByRole("button", { name: "Откликнуться" })).toHaveCount(0);
 });
 
@@ -176,15 +191,12 @@ test("an empty list explains itself", async ({ page, context }) => {
   await expect(page.getByText("Подходящих грузов нет")).toBeVisible();
 });
 
-test("open recommendation details hide exact addresses after a cargo revision or expiry", async ({ page, context }) => {
+test("open recommendation details hide the map, addresses and apply dialog after a cargo revision", async ({ page, context }) => {
   let version = "2";
-  let expired = false;
-  const recommendationPath = `GET /matching-jobs/${jobId}/recommendations/${offer.id}`;
   await backend(context, {
     handle: (route, call) => {
       if (call === `GET /matching-jobs/${jobId}`) return route.fulfill({ json: job(), headers: { ETag: '"1"' } });
       if (call === `GET /matching-jobs/${jobId}/recommendations`) return route.fulfill({ json: { items: [offer], nextCursor: null } });
-      if (call === recommendationPath && expired) return problem(route, 404, "NotFound");
       if (call === publishedDetailsPath(offer.cargoId)) return route.fulfill({ json: { ...publishedDetails, cargo: { ...cargo, version } } });
       return route.fulfill({ json: basics[call] ?? {}, headers: { ETag: '"2"' } });
     },
@@ -192,14 +204,95 @@ test("open recommendation details hide exact addresses after a cargo revision or
   await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
   const address = page.getByText(publishedDetails.pickup.displayAddress);
   await expect(address).toBeVisible();
+  const map = page.getByRole("region", { name: "Карта сравнения маршрутов" });
+  await expect(map).toBeVisible();
+  await page.getByRole("button", { name: "Откликнуться" }).click();
   version = "3";
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(page.getByText("Груз изменился", { exact: true })).toBeVisible();
-  await expect(address).toHaveCount(0);
-  expired = true;
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(page.getByText("Рекомендация недоступна", { exact: true })).toBeVisible();
   await expect(address).toHaveCount(0);
+  await expect(map).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Откликнуться" })).toHaveCount(0);
+});
+
+test("a legacy comparison keeps the current offer and never substitutes the trip route", async ({ page, context }) => {
+  await backend(context, {
+    handle: (route, call) => {
+      if (call === `GET /matching-jobs/${jobId}`) return route.fulfill({ json: job(), headers: { ETag: '"1"' } });
+      if (call === `GET /matching-jobs/${jobId}/recommendations`) return route.fulfill({ json: { items: [offer], nextCursor: null } });
+      if (call === `GET /matching-jobs/${jobId}/recommendations/${offer.id}`) return route.fulfill({
+        json: { ...detail(offer), route: null, baselineRoute: null, baselineStops: [], cargoStops: [] },
+      });
+      return route.fulfill({ json: basics[call] ?? {}, headers: { ETag: '"2"' } });
+    },
+  });
+  await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
+  await expect(page.getByText("Для этого расчёта сравнение на карте недоступно")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Карта сравнения маршрутов" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Расписание с грузом" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Откликнуться" })).toBeEnabled();
+});
+
+test("the open card hides exact details when its recommendation expires", async ({ page, context }) => {
+  await page.clock.install();
+  await backend(context, {
+    handle: (route, call) => call === `GET /matching-jobs/${jobId}` ? route.fulfill({ json: job(), headers: { ETag: '"1"' } })
+      : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer], nextCursor: null } })
+      : basics[call] ? route.fulfill({ json: basics[call], headers: { ETag: '"2"' } }) : undefined,
+  });
+  await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
+  const map = page.getByRole("region", { name: "Карта сравнения маршрутов" });
+  await expect(map).toBeVisible();
+  await page.clock.fastForward(15 * 60_000);
+  await expect(page.getByText("Рекомендация недоступна", { exact: true })).toBeVisible();
+  await expect(map).toHaveCount(0);
+  await expect(page.getByText(publishedDetails.pickup.displayAddress)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Откликнуться" })).toHaveCount(0);
+});
+
+test("a newer trip read hides the comparison while the job status is still current", async ({ page, context }) => {
+  let version = trip.version;
+  await backend(context, {
+    handle: (route, call) => call === `GET /matching-jobs/${jobId}` ? route.fulfill({ json: job(), headers: { ETag: '"1"' } })
+      : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer], nextCursor: null } })
+      : call === `GET /trips/${id}` ? route.fulfill({ json: { ...trip, version } })
+      : basics[call] ? route.fulfill({ json: basics[call], headers: { ETag: '"2"' } }) : undefined,
+  });
+  await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
+  const map = page.getByRole("region", { name: "Карта сравнения маршрутов" });
+  await expect(map).toBeVisible();
+  version = "3";
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText("Рекомендация недоступна", { exact: true })).toBeVisible();
+  await expect(map).toHaveCount(0);
+  await expect(page.getByText(publishedDetails.pickup.displayAddress)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Откликнуться" })).toHaveCount(0);
+});
+
+test("the trip map displays the saved route after confirmation", async ({ page, context }) => {
+  const saved = planned();
+  let confirmed = false;
+  await backend(context, {
+    handle: (route, call) => {
+      if (call === `GET /vehicles/${vehicle.id}`) return route.fulfill({ json: { vehicle, eligible: true }, headers: { ETag: '"2"' } });
+      if (call !== `GET /trips/${id}`) return undefined;
+      const current = confirmed ? { ...saved, version: "3", plan: { ...saved.plan!, version: "2", route: {
+        ...saved.plan!.route, lines: routeLines(detail(offer).route!),
+      } } } : saved;
+      return route.fulfill({ json: current, headers: { ETag: `"${current.version}"` } });
+    },
+  });
+  await page.goto(`/carrier/trips/${id}`);
+  const map = page.getByRole("region", { name: "Карта рейса" });
+  const lines = map.locator("path.map-line");
+  await expect(lines).toHaveCount(2);
+  const oldDrawing = await lines.last().getAttribute("d");
+  confirmed = true;
+  await page.reload();
+  await expect(lines).toHaveCount(2);
+  await expect(lines.last()).not.toHaveAttribute("d", oldDrawing!);
+  await expect(map.locator("path.proposal")).toHaveCount(0);
 });
 
 for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 800]]) {

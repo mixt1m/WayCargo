@@ -53,7 +53,8 @@ public sealed class SearchTests(ITestOutputHelper output)
         internal static RouteResult Result(ImmutableArray<Point> points)
         {
             var legs = points.Zip(points.Skip(1), Edge).ToImmutableArray();
-            return new([.. points.Zip(points.Skip(1), (a, b) => ImmutableArray.Create(a, b))], legs,
+            return new([.. points.Zip(points.Skip(1), (a, b) => ImmutableArray.Create(a,
+                new Point((a.Latitude + b.Latitude) / 2 + 0.000123, (a.Longitude + b.Longitude) / 2), b))], legs,
                 new(legs.Sum(l => l.DistanceMeters), legs.Sum(l => l.DrivingSeconds)), Territory.DomesticConfirmed,
                 false, false, null, "synthetic-v1", null, []);
         }
@@ -134,10 +135,19 @@ public sealed class SearchTests(ITestOutputHelper output)
             Onboard = [first.Packing.Steps[0].Placement],
             CurrentPacking = first.Packing
         };
-        var second = await search.ComputeAsync(Id(30), Id(31), Id(32), Id(33), Cargo(11), trip, Vehicle, default);
+        var (second, comparison) = await search.ComputeWithComparisonAsync(Id(30), Id(31), Id(32), Id(33),
+            Cargo(11), trip, Vehicle, default);
         Assert.Equal(stops.Take(2), second.ProposedRoute.Stops.Take(2));
         Assert.Equal([Id(10), Id(11), Id(11)], second.Packing.Steps.Select(s => s.Move.CargoId));
         Assert.Equal(first.Packing.Steps[0].Placement, second.Packing.Steps[0].Placement);
+        Assert.NotNull(comparison);
+        var remaining = stops.Skip(2).Select(s => s.Stop.Visit.Place.Location).Prepend(trip.OriginForCalculation);
+        Assert.Equal(remaining, comparison.Stops);
+        Assert.Equal(Map.Result([.. remaining]).Lines.SelectMany(line => line), comparison.Baseline.SelectMany(line => line));
+        Assert.Equal(comparison.Baseline[0][0], comparison.Proposal[0][0]);
+        Assert.Equal(comparison.Baseline[^1][^1], comparison.Proposal[^1][^1]);
+        Assert.NotEqual(second.ProposedRoute.Route.Lines[0][0], comparison.Proposal[0][0]);
+        Assert.Equal(second.ProposedRoute.Route.Lines.Skip(1).SelectMany(line => line), comparison.Proposal.SelectMany(line => line));
     }
 
     [Fact]

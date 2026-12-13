@@ -68,7 +68,7 @@ export const warningList = (codes: string[]) => [...new Set(codes.map(code => wa
 export const detour = (meters: string) => Number(meters) > 0 ? `крюк ${formatKilometres(meters)}` : "без крюка";
 export const delay = (seconds: string) => Number(seconds) >= 30 ? `дольше на ${formatDuration(seconds)}` : "без задержки";
 
-export const routeLines = ({ route }: RecommendationDetail): Point[][] =>
+export const routeLines = (route: NonNullable<RecommendationDetail["route"]>): Point[][] =>
   route.coordinates.map(line => line.map(([longitude, latitude]) => ({ latitude, longitude })));
 
 type Estimate = RecommendationDetail["stops"][number];

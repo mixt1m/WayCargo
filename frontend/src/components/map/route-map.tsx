@@ -10,6 +10,7 @@ export type RouteMapProps = {
   lines?: readonly (readonly Point[])[];
   // A suggested change of the route, drawn over the current one.
   proposal?: readonly (readonly Point[])[];
+  cargoStops?: readonly { kind: string; location: Point }[];
   completed?: number;
   pin?: Point;
   // A moving truck. The map follows it only while it is in view.

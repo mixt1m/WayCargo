@@ -20,6 +20,9 @@ public interface IMatchingFingerprint
 public sealed record SearchLimits(int FinalVariants = 8, int PackingExpansions = 100_000, int MatrixCells = 100,
     int RecommendationTtlSeconds = 900, int MaxRoutingStops = 50);
 
+public sealed record ActiveRouteComparison(ImmutableArray<ImmutableArray<Point>> Baseline,
+    ImmutableArray<ImmutableArray<Point>> Proposal, ImmutableArray<Point> Stops);
+
 public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilityStrategy solver,
     ILoadPlanVerifier verifier, IMatchingFingerprint fingerprint, TimeProvider clock, SearchLimits limits)
     : IRecommendationRevalidator
@@ -44,6 +47,11 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
     }
 
     public async Task<RecommendationSnapshot> ComputeAsync(Guid jobId, Guid recommendationId, Guid pickupId,
+        Guid deliveryId, CargoSnapshot cargo, TripSnapshot trip, VehicleSpecSnapshot vehicle, CancellationToken ct) =>
+        (await ComputeWithComparisonAsync(jobId, recommendationId, pickupId, deliveryId, cargo, trip, vehicle, ct)).Snapshot;
+
+    public async Task<(RecommendationSnapshot Snapshot, ActiveRouteComparison? ActiveRoutes)> ComputeWithComparisonAsync(
+        Guid jobId, Guid recommendationId, Guid pickupId,
         Guid deliveryId, CargoSnapshot cargo, TripSnapshot trip, VehicleSpecSnapshot vehicle, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -149,6 +157,7 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
         bool manual = false;
         bool nonPhysical = estimatedNoRoute;
         RecommendationSnapshot? best = null;
+        ActiveRouteComparison? activeRoutes = null;
         foreach (var candidate in candidates.Take(limits.FinalVariants))
         {
             ct.ThrowIfCancellationRequested();
@@ -205,6 +214,7 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
                 TripEconomics.Calculate(cargo.OfferPrice, trip.Costs, baseRoute, route, duration),
                 fingerprint.Sha256(PlanHashInput.Create(inputs, plan, packing, ids)), [.. warnings.Distinct().Order(StringComparer.Ordinal)]);
             if (best is null || Rank(recommendation).CompareTo(Rank(best)) < 0)
+            {
                 best = recommendation with
                 {
                     Terms = terms with
@@ -213,8 +223,11 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
                     TermsHashInput.Create(recommendation, cargo, trip, vehicle, ids))
                     }
                 };
+                if (trip.State == TripState.Active)
+                    activeRoutes = new(baseRoute.Lines, route.Lines, [.. remaining.Select(s => s.Visit.Place.Location)]);
+            }
         }
-        if (best is not null) return best;
+        if (best is not null) return (best, activeRoutes);
         throw new ContractFailure(manual ? ErrorCodes.NeedsManualReview :
             candidates.Count > limits.FinalVariants || uncertain ? ErrorCodes.NotFoundWithinBudget :
             nonPhysical ? ErrorCodes.NoRoute : failure);

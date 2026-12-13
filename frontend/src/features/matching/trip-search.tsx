@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowRight, Search } from "lucide-react";
 import { HttpError, type CursorPage } from "@/api/client";
 import { errorMessage } from "@/api/errors";
@@ -13,13 +13,13 @@ import { loadTrip, tripFailure } from "@/features/trips/trip-api";
 import { stopKinds, type Trip } from "@/features/trips/trip-model";
 import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
 import { timeZoneLabel } from "@/lib/time-zones";
-import { changeJob, loadJob, loadRecommendation, loadRecommendations, startJob } from "./matching-api";
+import { changeJob, loadJob, loadPublishedDetails, loadRecommendation, loadRecommendations, startJob } from "./matching-api";
 import {
   delay, detour, foundCount, isRunning, jobStates, matchStops, missingCosts, reasonText, rejectionList, routeLines, warningList,
-  type Job, type Recommendation,
+  type Job, type Recommendation, type RecommendationDetail,
 } from "./matching-model";
 import { useCargo } from "./use-cargo";
-import { PublishedCargoDetails } from "./published-cargo-details";
+import { PublishedCargoContent } from "./published-cargo-details";
 
 const POLL_MS = 2000;
 const RETRY_MS = 5000;
@@ -75,7 +75,7 @@ function useJob(id: string | undefined) {
 export function TripSearch({ tripId, jobId, onStart, children }: {
   tripId: string; jobId?: string; onStart: (jobId: string) => void; children: ReactNode;
 }) {
-  const { data: loaded } = useResource(useCallback((signal: AbortSignal) => loadTrip(tripId, signal), [tripId]));
+  const { data: loaded } = useResource(useCallback((signal: AbortSignal) => loadTrip(tripId, signal), [tripId]), 15_000);
   const { job, page, failure: jobFailure, refresh, append } = useJob(jobId);
   const commandKey = useCommandKey();
   const [busy, setBusy] = useState(false);
@@ -163,23 +163,42 @@ function Offer({ offer, pressed, onSelect }: { offer: Recommendation; pressed: b
 function Details({ jobId, id, trip, applied, onApplied }: {
   jobId: string; id: string; trip?: Trip; applied?: string; onApplied: (id: string) => void;
 }) {
-  const { data, failure, reload } = useResource(
-    useCallback((signal: AbortSignal) => loadRecommendation(jobId, id, signal), [jobId, id]), 15_000);
-  const proposal = useMemo(() => data ? routeLines(data) : undefined, [data]);
-  const stops = useMemo(() => trip?.plan?.stops.map(({ stop }) => stop.visit.place.location), [trip]);
+  const { data: result, failure, reload } = useResource(useCallback(async (signal: AbortSignal) => {
+    const detail = await loadRecommendation(jobId, id, signal);
+    if (!detail) return null;
+    try {
+      const cargo = await loadPublishedDetails(detail.cargoId, signal);
+      return cargo.cargo.version === detail.cargoVersion ? { detail, cargo } : null;
+    } catch (error) {
+      if (error instanceof HttpError && [403, 404, 409].includes(error.status)) return null;
+      throw error;
+    }
+  }, [jobId, id]), 15_000);
+  const validUntil = result?.detail.validUntil;
+  const [outdated, setOutdated] = useState(false);
+  useEffect(() => {
+    if (!validUntil) return;
+    const timer = setTimeout(() => setOutdated(true), Math.max(0, Date.parse(validUntil) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [validUntil]);
+  const tripChanged = result && trip && BigInt(trip.version) > BigInt(result.detail.tripVersion);
   if (failure) return <Card><ErrorState title="Расчёт не загрузился"><p>{failure}</p><Button onClick={reload}>Повторить</Button></ErrorState></Card>;
-  if (data === null) return <Card><EmptyState title="Рекомендация недоступна"><p>Начните новый поиск.</p></EmptyState></Card>;
-  if (!data || !trip) return <Card className="panel"><Spinner /></Card>;
+  if (result === null || outdated || tripChanged) return <Card><EmptyState title="Рекомендация недоступна">
+    <p>Данные подбора изменились или срок расчёта истёк. Начните новый поиск.</p>
+  </EmptyState></Card>;
+  if (!result) return <Card className="panel"><Spinner /></Card>;
 
+  const { detail: data, cargo } = result;
   const { economics } = data;
   const end = data.stops.at(-1)!;
   const notes = warningList(data.warnings);
   return <div className="stack">
-    <ApplyCard recommendationId={id} price={data.revenue} applied={applied} onApplied={onApplied} />
-    <Card className="panel"><h2>Подробности груза</h2><PublishedCargoDetails id={data.cargoId} expectedVersion={data.cargoVersion} /></Card>
+    <ApplyCard recommendationId={id} price={data.revenue} applied={applied} onApplied={onApplied}
+      onOutdated={() => setOutdated(true)} />
+    <Card className="panel"><h2>Подробности груза</h2><PublishedCargoContent data={cargo} /></Card>
     <Card className="panel"><h2>Как изменится маршрут</h2>
-      <RouteMap label="Карта с новым грузом" stops={stops} lines={trip.plan?.route.lines} proposal={proposal} />
-      <p className="legend"><span>сейчас</span><span className="new">с грузом, примерно</span></p>
+      {data.route && data.baselineRoute ? <RouteComparison detail={data} />
+        : <p>Для этого расчёта сравнение на карте недоступно. Запустите новый поиск, чтобы увидеть оба маршрута.</p>}
       {notes.length > 0 && <ul className="route-notes">{notes.map(note => <li key={note}>{note}</li>)}</ul>}
     </Card>
     <Card className="panel"><h2>Деньги и место</h2><dl className="details">
@@ -192,9 +211,28 @@ function Details({ jobId, id, trip, applied, onApplied }: {
     </dl>
       {economics.missingCosts.length > 0 && <p className="muted text-small map-note">Не учтено: {missingCosts(economics.missingCosts)}. Расходы на топливо и время задаются в рейсе.</p>}
     </Card>
-    <Card className="panel"><h2>Расписание с грузом</h2><Schedule stops={matchStops(data.stops, trip.plan)} cargoId={data.cargoId} /></Card>
+    {trip?.version === data.tripVersion && <Card className="panel"><h2>Расписание с грузом</h2>
+      <Schedule stops={matchStops(data.stops, trip.plan)} cargoId={data.cargoId} />
+    </Card>}
   </div>;
 }
+
+const RouteComparison = memo(function RouteComparison({ detail }: { detail: RecommendationDetail }) {
+  const baseline = useMemo(() => detail.baselineRoute ? routeLines(detail.baselineRoute) : undefined, [detail.baselineRoute]);
+  const proposal = useMemo(() => detail.route ? routeLines(detail.route) : undefined, [detail.route]);
+  return <>
+    <RouteMap label="Карта сравнения маршрутов" stops={detail.baselineStops} lines={baseline}
+      proposal={proposal} cargoStops={detail.cargoStops} />
+    <ul className="legend" aria-label="Обозначения на карте">
+      <li><span className="legend-baseline" />Исходный маршрут</li>
+      <li><span className="legend-proposal" />Предварительный маршрут</li>
+      <li><span className="legend-stop" aria-hidden>1</span>Исходные остановки</li>
+      <li><span className="legend-cargo" aria-hidden>П</span>Новая погрузка</li>
+      <li><span className="legend-cargo" aria-hidden>В</span>Новая выгрузка</li>
+    </ul>
+  </>;
+// An authorized refresh of the same recommendation returns its immutable route comparison.
+}, (previous, next) => previous.detail.id === next.detail.id);
 
 function Schedule({ stops, cargoId }: { stops: ReturnType<typeof matchStops>; cargoId: string }) {
   const cargo = useCargo(cargoId).data;

@@ -9,16 +9,16 @@ import { formatCelsius, formatDecimal, formatDuration, formatRubles, formatWindo
 import { timeZoneLabel } from "@/lib/time-zones";
 import { loadPublishedDetails, type PublishedDetails } from "./matching-api";
 
-export function PublishedCargoDetails({ id, expectedVersion }: { id: string; expectedVersion?: string | null }) {
+export function PublishedCargoDetails({ id }: { id: string }) {
   const { data, failure, reload } = useResource(
     useCallback((signal: AbortSignal) => loadPublishedDetails(id, signal), [id]), 15_000);
   if (failure) return <ErrorState title="Подробности груза недоступны"><p>{failure}</p><Button onClick={reload}>Повторить</Button></ErrorState>;
   if (!data) return <Spinner />;
+  return <PublishedCargoContent data={data} />;
+}
 
+export function PublishedCargoContent({ data }: { data: PublishedDetails }) {
   const { cargo, pickup, delivery, shipperDisplayName, shipperReputation } = data;
-  if (expectedVersion && cargo.version !== expectedVersion) {
-    return <ErrorState title="Груз изменился"><p>Начните новый поиск, чтобы увидеть актуальные условия перевозки.</p></ErrorState>;
-  }
   return <div className="stack published-cargo-details">
     <h3>{cargo.title}</h3>
     {cargo.description && <p>{cargo.description}</p>}
@@ -29,7 +29,7 @@ export function PublishedCargoDetails({ id, expectedVersion }: { id: string; exp
             : <>{formatDecimal(Number(shipperReputation.average).toFixed(1))} из 5 · отзывов: {formatDecimal(shipperReputation.count)}{" "}
               <Dialog trigger={<button type="button" className="link-button">Смотреть отзывы</button>}
                 title="Отзывы об отправителе" description="Отзывы перевозчиков после закрытия заказов.">
-                <ReviewList cargoId={id} />
+                <ReviewList cargoId={cargo.id} />
               </Dialog></>}
         </div>
       </dd></div>

@@ -28,7 +28,7 @@ function loadTilesKey() {
   return tilesKey;
 }
 
-function View({ stops, lines, proposal, pin, truck, onPick }: RouteMapProps) {
+function View({ stops, lines, proposal, cargoStops, pin, truck, onPick }: RouteMapProps) {
   const map = useMap();
   useMapEvents({
     click: event => {
@@ -37,9 +37,17 @@ function View({ stops, lines, proposal, pin, truck, onPick }: RouteMapProps) {
     },
   });
   useEffect(() => {
-    const bounds = latLngBounds([...stops ?? [], ...lines?.flat() ?? [], ...proposal?.flat() ?? []].map(latLng));
-    if (bounds.isValid()) map.fitBounds(bounds, { padding: [32, 32], maxZoom: 14 });
-  }, [map, stops, lines, proposal]);
+    const bounds = latLngBounds([
+      ...stops ?? [], ...lines?.flat() ?? [], ...proposal?.flat() ?? [], ...cargoStops?.map(stop => stop.location) ?? [],
+    ].map(latLng));
+    if (!bounds.isValid()) return;
+    const fit = () => { map.fitBounds(bounds, { padding: [32, 32], maxZoom: 14 }); };
+    fit();
+    if (proposal) {
+      map.on("resize", fit);
+      return () => { map.off("resize", fit); };
+    }
+  }, [map, stops, lines, proposal, cargoStops]);
   const [latitude, longitude] = [pin?.latitude, pin?.longitude];
   useEffect(() => {
     if (latitude === undefined || longitude === undefined || map.getBounds().contains([latitude, longitude])) return;
@@ -61,7 +69,7 @@ function View({ stops, lines, proposal, pin, truck, onPick }: RouteMapProps) {
 }
 
 export default function LeafletMap(props: RouteMapProps) {
-  const { label, stops, lines, proposal, completed = 0, pin, truck, truckStale, onPick } = props;
+  const { label, stops, lines, proposal, cargoStops, completed = 0, pin, truck, truckStale, onPick } = props;
   const [key, setKey] = useState<string | null>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -86,6 +94,9 @@ export default function LeafletMap(props: RouteMapProps) {
       {proposal?.map((line, index) => <Polyline key={`proposal ${index}`} className="map-line proposal" positions={line.map(latLng)} interactive={false} />)}
       {stops?.map((stop, index) => <Marker key={index} position={latLng(stop)} interactive={false} keyboard={false}
         icon={divIcon({ className: index < completed ? "map-stop done" : "map-stop", html: String(index + 1), iconSize: [26, 26] })} />)}
+      {cargoStops?.map(({ location, kind }) => <Marker key={kind} position={latLng(location)} interactive={false} keyboard={false}
+        title={kind === "Pickup" ? "Новая погрузка" : "Новая выгрузка"} zIndexOffset={100}
+        icon={divIcon({ className: "map-stop cargo-stop", html: kind === "Pickup" ? "П" : "В", iconSize: [26, 26] })} />)}
       {pin && <CircleMarker center={latLng(pin)} radius={9} interactive={false} className="map-pin" />}
       {truck && <Marker position={latLng(truck)} interactive={false} keyboard={false} zIndexOffset={1000}
         icon={divIcon({ className: truckStale ? "map-truck stale" : "map-truck", html: truckIcon, iconSize: [36, 36] })} />}

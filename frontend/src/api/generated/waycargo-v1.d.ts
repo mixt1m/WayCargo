@@ -1927,6 +1927,7 @@ export interface components {
         ImmutableArrayOfImmutableArrayOfPoint: components["schemas"]["ImmutableArrayOfPoint"][];
         ImmutableArrayOfLeg: components["schemas"]["Leg"][];
         ImmutableArrayOfLegCapacity: components["schemas"]["LegCapacity"][];
+        ImmutableArrayOfNewCargoStop: components["schemas"]["NewCargoStop"][];
         ImmutableArrayOfOrderHistoryEntry: components["schemas"]["OrderHistoryEntry"][];
         ImmutableArrayOfOrderTimelineEntry: components["schemas"]["OrderTimelineEntry"][];
         ImmutableArrayOfOrderView: components["schemas"]["OrderView"][];
@@ -2000,6 +2001,10 @@ export interface components {
             pieceId: string;
             /** Format: uuid */
             stopId: string;
+        };
+        NewCargoStop: {
+            kind: components["schemas"]["StopKind"];
+            location: components["schemas"]["Point"];
         };
         Notification: {
             /** Format: uuid */
@@ -2258,9 +2263,12 @@ export interface components {
         };
         RecommendationView: {
             additionalMeters: string;
+            baselineRoute: null | components["schemas"]["GeoJsonMultiLineString"];
+            baselineStops: components["schemas"]["ImmutableArrayOfPoint"];
             /** Format: uuid */
             cargoId: string;
-            cargoVersion?: null | string;
+            cargoStops: components["schemas"]["ImmutableArrayOfNewCargoStop"];
+            cargoVersion: string;
             drivingSeconds: string;
             economics: components["schemas"]["Economics"];
             /** Format: uuid */
@@ -2268,9 +2276,10 @@ export interface components {
             minimumKg: string;
             minimumM3: string;
             revenue: components["schemas"]["Money"];
-            route: components["schemas"]["GeoJsonMultiLineString"];
+            route: null | components["schemas"]["GeoJsonMultiLineString"];
             stops: components["schemas"]["ImmutableArrayOfStopEstimate"];
             totalSeconds: string;
+            tripVersion: string;
             /** Format: date-time */
             validUntil: string;
             warnings: components["schemas"]["ImmutableArrayOfstring"];

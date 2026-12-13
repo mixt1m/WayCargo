@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Send } from "lucide-react";
+import { HttpError } from "@/api/client";
 import { useCommandKey } from "@/api/use-command-key";
 import { ConfirmDialog } from "@/components/ui/interactive";
 import { Button, Card } from "@/components/ui/primitives";
@@ -11,8 +12,9 @@ import { formatRubles } from "@/lib/format";
 import { submitApplication } from "./application-api";
 
 // A trip holds one unanswered application, so after a success the other offers are closed as well.
-export function ApplyCard({ recommendationId, price, applied, onApplied }: {
+export function ApplyCard({ recommendationId, price, applied, onApplied, onOutdated }: {
   recommendationId: string; price: Parameters<typeof formatRubles>[0]; applied?: string; onApplied: (id: string) => void;
+  onOutdated: () => void;
 }) {
   const commandKey = useCommandKey();
   const [busy, setBusy] = useState(false);
@@ -25,11 +27,13 @@ export function ApplyCard({ recommendationId, price, applied, onApplied }: {
       await submitApplication(recommendationId, commandKey(recommendationId));
       onApplied(recommendationId);
     } catch (error) {
-      const outdated = "Расчёт устарел. Начните новый поиск.";
-      setFailure(tripFailure(error, {
-        Expired: outdated, StaleVersion: outdated, NotFound: outdated,
-        StateConflict: "Откликнуться нельзя: по этому рейсу или грузу уже есть отклик без ответа, либо груз сняли с публикации. Проверьте «Мои отклики».",
-      }));
+      if (error instanceof HttpError && ["Expired", "StaleVersion", "NotFound"].includes(error.problem?.code ?? "")) {
+        onOutdated();
+      } else {
+        setFailure(tripFailure(error, {
+          StateConflict: "Откликнуться нельзя: по этому рейсу или грузу уже есть отклик без ответа, либо груз сняли с публикации. Проверьте «Мои отклики».",
+        }));
+      }
     }
     setBusy(false);
   }

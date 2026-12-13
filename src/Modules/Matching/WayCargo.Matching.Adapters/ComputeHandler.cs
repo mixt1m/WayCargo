@@ -74,6 +74,7 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
                 foreach (var key in batch)
                 {
                     RecommendationSnapshot? result = null;
+                    ActiveRouteComparison? activeRoutes = null;
                     string? rejection = null;
                     if (byId.TryGetValue(key.Id, out var cargo) && cargo.Version != key.Version)
                         rejection = "ProjectionStale";
@@ -81,7 +82,7 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
                     {
                         try
                         {
-                            result = await search.ComputeAsync(message.JobId, Guid.CreateVersion7(), Guid.CreateVersion7(),
+                            (result, activeRoutes) = await search.ComputeWithComparisonAsync(message.JobId, Guid.CreateVersion7(), Guid.CreateVersion7(),
                                 Guid.CreateVersion7(), cargo, trip, vehicle, token);
                         }
                         catch (ContractFailure e) when (e.Code is ErrorCodes.NoRoute or ErrorCodes.Expired or
@@ -96,7 +97,7 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
                     {
                         await CurrentInputsAsync();
                     }
-                    if (!await CheckpointAsync(message.JobId, lease, key, vehicle.Id, result, rejection, token))
+                    if (!await CheckpointAsync(message.JobId, lease, key, vehicle.Id, result, activeRoutes, rejection, token))
                     {
                         await Finish("Partial", "LeaseExpired");
                         return;
@@ -167,7 +168,7 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
     }
 
     private async Task<bool> CheckpointAsync(Guid job, Guid lease, CandidateKey cursor, Guid vehicle, RecommendationSnapshot? result,
-        string? rejection, CancellationToken ct)
+        ActiveRouteComparison? activeRoutes, string? rejection, CancellationToken ct)
     {
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
@@ -188,12 +189,14 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
             command.CommandText = """
                 INSERT INTO matching.recommendations(id,job_id,cargo_id,cargo_version,valid_until,profit,
                   extra_seconds,extra_meters,snapshot,summary)
-                  VALUES (@id,@job,@cargo,@v,@until,@profit,@seconds,@meters,@json::jsonb,@summary::jsonb)
+                  VALUES (@id,@job,@cargo,@v,@until,@profit,@seconds,@meters,
+                    @json::jsonb || jsonb_strip_nulls(jsonb_build_object('activeRoutes', @routes::jsonb)),@summary::jsonb)
                 ON CONFLICT(job_id,cargo_id,cargo_version) DO NOTHING
                 """;
             Sql.Bind(command, ("id", result.Id), ("v", result.Inputs.CargoVersion), ("until", result.ValidUntil),
                 ("summary", JsonSerializer.Serialize(RecommendationSummary.From(result), WireJson.Options)),
                 ("profit", result.Economics.ExtraProfit?.Amount), ("seconds", result.AdditionalTotalSeconds),
+                ("routes", activeRoutes is null ? null : JsonSerializer.Serialize(activeRoutes, WireJson.Options)),
                 ("meters", result.AdditionalMeters), ("json", JsonSerializer.Serialize(result, WireJson.Options)));
             await command.ExecuteNonQueryAsync(ct);
         }

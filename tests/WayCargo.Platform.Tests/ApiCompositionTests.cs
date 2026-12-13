@@ -306,7 +306,8 @@ public sealed class ApiCompositionTests
     {
         var mail = new Mailbox();
         using var certificate = CreateCertificate();
-        await using var app = await StartAsync(mail, certificate);
+        int geoapifyCalls = 0;
+        await using var app = await StartAsync(mail, certificate, onGeoapifyCall: () => Interlocked.Increment(ref geoapifyCalls));
         using var client = CreateClient(app, certificate);
         await using var scope = app.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -370,9 +371,17 @@ public sealed class ApiCompositionTests
                 SELECT EXISTS (SELECT 1 FROM platform.inbox WHERE event_id=$1 AND consumer='matching-inputs-v1')
                 """, replay.MessageId, ct));
         }
-        using var visible = await SendAsync(client, HttpMethod.Get,
-            Root + $"/matching-jobs/{current.Job}/recommendations/{current.Recommendation}", driver.AccessToken);
-        await ReadAsync(visible, HttpStatusCode.OK);
+        string recommendationPath = Root + $"/matching-jobs/{current.Job}/recommendations/{current.Recommendation}";
+        int beforeRead = Volatile.Read(ref geoapifyCalls);
+        using var visible = await SendAsync(client, HttpMethod.Get, recommendationPath, driver.AccessToken);
+        var proposal = (await ReadAsync(visible, HttpStatusCode.OK)).GetProperty("route").GetProperty("coordinates");
+        using var reopened = await SendAsync(client, HttpMethod.Get, recommendationPath, driver.AccessToken);
+        Assert.Equal(proposal.GetRawText(), (await ReadAsync(reopened, HttpStatusCode.OK))
+            .GetProperty("route").GetProperty("coordinates").GetRawText());
+        Assert.Equal(beforeRead, Volatile.Read(ref geoapifyCalls));
+        Assert.True(visible.Headers.CacheControl is { Private: true, NoStore: true });
+        using var forbidden = await SendAsync(client, HttpMethod.Get, recommendationPath, shipper.AccessToken);
+        await ReadAsync(forbidden, HttpStatusCode.Forbidden);
 
         string pendingPath = Root + $"/transport-applications/{pendingId}";
         using var pending = await SendAsync(client, HttpMethod.Get, pendingPath, driver.AccessToken);
@@ -407,6 +416,9 @@ public sealed class ApiCompositionTests
         using var committedResponse = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
         var committed = (await ReadAsync(committedResponse, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
         Assert.Single(committed.Commitments);
+        Assert.Equal(proposal.EnumerateArray().SelectMany(line => line.EnumerateArray())
+                .SelectMany(point => point.EnumerateArray()).Select(axis => axis.GetDouble()),
+            committed.Plan!.Route.Lines.SelectMany(line => line).SelectMany(point => new[] { point.Longitude, point.Latitude }));
         using var committedChange = await SendAsync(client, HttpMethod.Patch, tripPath + "/search-radius", driver.AccessToken,
             Json("""{"searchRadiusKm":500}"""), version: committedResponse.Headers.ETag!.Tag);
         var afterCommitted = (await ReadAsync(committedChange, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;

@@ -18,18 +18,28 @@ using WayCargo.Trips.Contracts.V1;
 namespace WayCargo.Matching.Presentation;
 
 public sealed record StopEstimate(StopKind Kind, DateTimeOffset Arrival, DateTimeOffset Departure, Window Window, string Zone);
+public sealed record NewCargoStop(StopKind Kind, Point Location);
 public sealed record RecommendationView(Guid Id, Guid CargoId, DateTimeOffset ValidUntil, Money Revenue,
     Economics Economics, long AdditionalMeters, long DrivingSeconds, long TotalSeconds, decimal MinimumKg,
-    decimal MinimumM3, ImmutableArray<string> Warnings, GeoJsonMultiLineString Route, ImmutableArray<StopEstimate> Stops,
-    long? CargoVersion = null)
+    decimal MinimumM3, ImmutableArray<string> Warnings, GeoJsonMultiLineString? Route, ImmutableArray<StopEstimate> Stops,
+    long CargoVersion, long TripVersion, GeoJsonMultiLineString? BaselineRoute,
+    ImmutableArray<Point> BaselineStops, ImmutableArray<NewCargoStop> CargoStops)
 {
-    internal static RecommendationView From(RecommendationSnapshot r) => new(r.Id, r.Terms.CargoId, r.ValidUntil,
-        r.Terms.Price, r.Economics, r.AdditionalMeters, r.AdditionalDrivingSeconds, r.AdditionalTotalSeconds,
-        r.ProposedRoute.Capacity.Min(c => c.RemainingKg), r.ProposedRoute.Capacity.Min(c => c.RemainingM3), r.Warnings,
-        GeoJsonMultiLineString.FromLines([.. r.ProposedRoute.Route.Lines.Select(line =>
-            line.Select(p => new Point(Math.Round(p.Latitude, 1), Math.Round(p.Longitude, 1))).ToImmutableArray())]),
-        [.. r.ProposedRoute.Stops.Select(s => new StopEstimate(s.Stop.Kind, s.Arrival, s.Departure, s.Stop.Visit.Window, s.Stop.Visit.Place.TimeZoneId))],
-        r.Inputs.CargoVersion);
+    internal static RecommendationView From(RecommendationSnapshot r, TripSnapshot trip, ActiveRouteComparison? comparison)
+    {
+        if (trip.State == TripState.Planned)
+            comparison = new(trip.CurrentRoute.Route.Lines, r.ProposedRoute.Route.Lines,
+                [.. trip.CurrentRoute.Stops.Select(s => s.Stop.Visit.Place.Location)]);
+        return new(r.Id, r.Terms.CargoId, r.ValidUntil, r.Terms.Price, r.Economics, r.AdditionalMeters,
+            r.AdditionalDrivingSeconds, r.AdditionalTotalSeconds, r.ProposedRoute.Capacity.Min(c => c.RemainingKg),
+            r.ProposedRoute.Capacity.Min(c => c.RemainingM3), r.Warnings,
+            comparison is null ? null : GeoJsonMultiLineString.FromLines(comparison.Proposal),
+            [.. r.ProposedRoute.Stops.Select(s => new StopEstimate(s.Stop.Kind, s.Arrival, s.Departure, s.Stop.Visit.Window, s.Stop.Visit.Place.TimeZoneId))],
+            r.Inputs.CargoVersion, r.Inputs.TripVersion,
+            comparison is null ? null : GeoJsonMultiLineString.FromLines(comparison.Baseline), comparison?.Stops ?? [],
+            comparison is null ? [] : [.. r.ProposedRoute.Stops.Where(s => s.Stop.CargoId == r.Terms.CargoId)
+                .Select(s => new NewCargoStop(s.Stop.Kind, s.Stop.Visit.Place.Location))]);
+    }
 }
 
 public sealed record RecommendationsPage(RecommendationSummary[] Items, string? NextCursor);
@@ -79,12 +89,12 @@ public static class MatchingEndpoints
                 page.Count > limit ? WebEncoders.Base64UrlEncode(page[limit - 1].Id.ToByteArray()) : null);
         }).WithName("MatchingList");
         group.MapGet("/matching-jobs/{id:guid}/recommendations/{recommendationId:guid}", async (Guid id, Guid recommendationId,
-            MatchingJobs jobs, ICurrentActor actor, CancellationToken ct) =>
+            HttpContext http, MatchingJobs jobs, ICurrentActor actor, CancellationToken ct) =>
         {
-            var driver = Driver(actor);
-            await jobs.JobAsync(id, driver, ct);
-            var r = await jobs.GetCurrentAsync(recommendationId, driver, ct);
-            return r?.JobId == id ? RecommendationView.From(r) : throw new ContractFailure(ErrorCodes.NotFound);
+            http.Response.Headers.CacheControl = "private, no-store";
+            var detail = await jobs.GetCurrentAsync(id, recommendationId, Driver(actor), ct);
+            return detail is { } result ? RecommendationView.From(result.Snapshot, result.Trip, result.ActiveRoutes)
+                : throw new ContractFailure(ErrorCodes.NotFound);
         }).WithName("MatchingDetail");
     }
 
