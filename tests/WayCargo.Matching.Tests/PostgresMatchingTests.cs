@@ -163,6 +163,18 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         Assert.NotNull(await jobs.GetAsync(page[0].Id, driver, default));
         Assert.Null(await jobs.GetAsync(page[0].Id, Guid.NewGuid(), default));
         await CheckHttpAsync(jobs, driver, job, page[0].Id);
+        Assert.NotNull(await jobs.GetCurrentAsync(page[0].Id, driver, default));
+        await using (var expiry = db.CreateCommand(
+            "UPDATE matching.recommendations SET valid_until=@until WHERE id=@id"))
+        {
+            expiry.Parameters.AddWithValue("id", page[0].Id);
+            var until = expiry.Parameters.AddWithValue("until", DateTimeOffset.UnixEpoch);
+            await expiry.ExecuteNonQueryAsync();
+            Assert.Null(await jobs.GetCurrentAsync(page[0].Id, driver, default));
+            Assert.NotNull(await jobs.GetAsync(page[0].Id, driver, default));
+            until.Value = page[0].ValidUntil;
+            await expiry.ExecuteNonQueryAsync();
+        }
         await SetLegacyRadiusAsync(25_001);
         Assert.Empty(await jobs.PageAsync(job, driver, null, 10, default));
         Assert.Null(await jobs.GetCurrentAsync(page[0].Id, driver, default));

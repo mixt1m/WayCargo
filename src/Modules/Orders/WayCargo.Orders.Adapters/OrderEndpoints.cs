@@ -26,7 +26,8 @@ public static class OrderEndpoints
     {
         var group = endpoints.MapGroup("/api/v1/orders").WithTags("Orders").RequireAuthorization();
         group.MapGet("/mine", List).WithName("OrdersMine").Produces<OrderPage<OrderView>>();
-        group.MapGet("/{id:guid}", Get).WithName("OrderGet").Produces<OrderView>().ProducesProblem(404);
+        group.MapGet("/{id:guid}", Get).WithName("OrderGet").Produces<OrderView>()
+            .ProducesProblem(401).ProducesProblem(403).ProducesProblem(404);
         group.MapGet("/{id:guid}/history", History).WithName("OrderHistory").Produces<OrderPage<OrderHistoryEntry>>()
             .ProducesProblem(400).ProducesProblem(404);
         MapTransition(group, "cancel", OrderState.Cancelled).Accepts<OrderCancelRequest>("application/json");
@@ -81,13 +82,18 @@ public static class OrderEndpoints
     private static Task<IResult> Get(Guid id, HttpContext http, OrderAccess orders, CancellationToken ct) =>
         ApplicationEndpoints.Guard(http, async () =>
         {
+            http.Response.Headers.CacheControl = "private, no-store";
             var result = await orders.DetailAsync(id, IsAdministrator(http), ct);
             http.Response.Headers.ETag = VersionETag.Format(result.Order.Version);
             return TypedResults.Ok(result);
         });
 
     private static Task<IResult> GetForAdministration(Guid id, HttpContext http, OrderAccess orders, CancellationToken ct) =>
-        ApplicationEndpoints.Guard(http, async () => TypedResults.Ok(await orders.DetailForAdministrationAsync(id, ct)));
+        ApplicationEndpoints.Guard(http, async () =>
+        {
+            http.Response.Headers.CacheControl = "private, no-store";
+            return TypedResults.Ok(await orders.DetailForAdministrationAsync(id, ct));
+        });
 
     private static Task<IResult> List(HttpContext http, OrderAccess orders, CancellationToken ct) =>
         ListCore(http, orders.ListAsync, ct);

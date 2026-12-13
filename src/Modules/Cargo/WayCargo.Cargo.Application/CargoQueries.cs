@@ -16,13 +16,16 @@ public sealed record CargoView(CargoDetails? Owner, CargoCard? Card)
 
 public sealed record GetCargo(Guid Id) : IQuery<Result<CargoView>>;
 
+public sealed record GetPublishedCargoDetails(Guid Id) : IQuery<Result<PublishedCargoDetails>>;
+
 public sealed record ListMyCargo(CargoState? State, Guid? After, int Limit) : IQuery<Result<CargoPage<CargoDetails>>>;
 
 public sealed record ListPublishedCargo(Guid? After, int Limit) : IQuery<Result<CargoPage<CargoCard>>>;
 
 public sealed class CargoQueries(ICurrentActor currentActor, IActorReader actors, ICargoStore store,
-    ICargoTransaction transaction, CargoSettings settings)
+    ICargoTransaction transaction, CargoSettings settings, IPublicProfileReader profiles)
     : IQueryHandler<GetCargo, Result<CargoView>>,
+      IQueryHandler<GetPublishedCargoDetails, Result<PublishedCargoDetails>>,
       IQueryHandler<ListMyCargo, Result<CargoPage<CargoDetails>>>,
       IQueryHandler<ListPublishedCargo, Result<CargoPage<CargoCard>>>
 {
@@ -41,12 +44,33 @@ public sealed class CargoQueries(ICurrentActor currentActor, IActorReader actors
         }
 
         // A carrier sees a card only while the cargo is in search; anything else is hidden as missing.
-        bool visible = state is { State: CargoState.Published, ExpiresAt: { } expiresAt } &&
-            actor.Roles.Contains(BusinessRole.Driver) && expiresAt > await transaction.UtcNowAsync(ct);
-        return visible
+        return await IsPublishedForCarrierAsync(state, actor, ct)
             ? Result<CargoView>.Success(new(null, CargoViews.Card(state!)))
             : Result<CargoView>.Failure(new(ErrorCodes.NotFound, query.Id));
     }
+
+    public async Task<Result<PublishedCargoDetails>> HandleAsync(GetPublishedCargoDetails query, CancellationToken ct)
+    {
+        if (await ActorAsync(ct) is not { } actor)
+        {
+            return Result<PublishedCargoDetails>.Failure(new(currentActor.UserId is null
+                ? ErrorCodes.Unauthorized : ErrorCodes.AccountSuspended));
+        }
+
+        var state = await store.GetAsync(query.Id, ReadMode.Snapshot, ct);
+        if (state is null || !await IsPublishedForCarrierAsync(state, actor, ct))
+        {
+            return Result<PublishedCargoDetails>.Failure(new(ErrorCodes.NotFound, query.Id));
+        }
+
+        var profile = await profiles.GetAsync(state.OwnerId, ct);
+        return Result<PublishedCargoDetails>.Success(new(CargoViews.Card(state), state.Terms.Pickup.Place,
+            state.Terms.Delivery.Place, profile?.DisplayName));
+    }
+
+    private async Task<bool> IsPublishedForCarrierAsync(CargoListingState? state, ActorSnapshot actor, CancellationToken ct) =>
+        state is { State: CargoState.Published, ExpiresAt: { } expiresAt } &&
+        actor.Roles.Contains(BusinessRole.Driver) && expiresAt > await transaction.UtcNowAsync(ct);
 
     public async Task<Result<CargoPage<CargoDetails>>> HandleAsync(ListMyCargo query, CancellationToken ct)
     {

@@ -19,6 +19,7 @@ import {
   type Job, type Recommendation,
 } from "./matching-model";
 import { useCargo } from "./use-cargo";
+import { PublishedCargoDetails } from "./published-cargo-details";
 
 const POLL_MS = 2000;
 const RETRY_MS = 5000;
@@ -113,7 +114,7 @@ export function TripSearch({ tripId, jobId, onStart, children }: {
       {(failure ?? jobFailure) && <p className="notice tone-danger" role="alert">{failure ?? jobFailure}</p>}
       {job && <JobStatus job={job} busy={busy} onChange={action => void change(action)} />}
     </Card>
-    {job && page && (page.items.length > 0 && current
+    {!jobFailure && job && page && (page.items.length > 0 && current
       ? <div className="matching-layout">
         <div>
           <ul className="offers" aria-label="Подходящие грузы">{page.items.map(item => <li key={item.id}>
@@ -162,10 +163,12 @@ function Offer({ offer, pressed, onSelect }: { offer: Recommendation; pressed: b
 function Details({ jobId, id, trip, applied, onApplied }: {
   jobId: string; id: string; trip?: Trip; applied?: string; onApplied: (id: string) => void;
 }) {
-  const { data, failure, reload } = useResource(useCallback((signal: AbortSignal) => loadRecommendation(jobId, id, signal), [jobId, id]));
-  const proposal = useMemo(() => data && routeLines(data), [data]);
+  const { data, failure, reload } = useResource(
+    useCallback((signal: AbortSignal) => loadRecommendation(jobId, id, signal), [jobId, id]), 15_000);
+  const proposal = useMemo(() => data ? routeLines(data) : undefined, [data]);
   const stops = useMemo(() => trip?.plan?.stops.map(({ stop }) => stop.visit.place.location), [trip]);
   if (failure) return <Card><ErrorState title="Расчёт не загрузился"><p>{failure}</p><Button onClick={reload}>Повторить</Button></ErrorState></Card>;
+  if (data === null) return <Card><EmptyState title="Рекомендация недоступна"><p>Начните новый поиск.</p></EmptyState></Card>;
   if (!data || !trip) return <Card className="panel"><Spinner /></Card>;
 
   const { economics } = data;
@@ -173,6 +176,7 @@ function Details({ jobId, id, trip, applied, onApplied }: {
   const notes = warningList(data.warnings);
   return <div className="stack">
     <ApplyCard recommendationId={id} price={data.revenue} applied={applied} onApplied={onApplied} />
+    <Card className="panel"><h2>Подробности груза</h2><PublishedCargoDetails id={data.cargoId} expectedVersion={data.cargoVersion} /></Card>
     <Card className="panel"><h2>Как изменится маршрут</h2>
       <RouteMap label="Карта с новым грузом" stops={stops} lines={trip.plan?.route.lines} proposal={proposal} />
       <p className="legend"><span>сейчас</span><span className="new">с грузом, примерно</span></p>
@@ -198,7 +202,7 @@ function Schedule({ stops, cargoId }: { stops: ReturnType<typeof matchStops>; ca
     const { kind, zone, arrival, departure, window } = estimate;
     return <li key={index} className={planned ? undefined : "added"}>
       <small>{stopKinds[kind]}{!planned && " нового груза"}</small>
-      <strong>{planned?.visit.place.displayAddress ?? (kind === "Pickup" ? cargo?.pickup : cargo?.delivery)?.locality ?? "Точное место откроется после подтверждения"}</strong>
+      <strong>{planned?.visit.place.displayAddress ?? (kind === "Pickup" ? cargo?.pickup : cargo?.delivery)?.locality ?? "Место недоступно"}</strong>
       <p>{arrival === departure ? formatDateTime(arrival, zone) : formatWindow({ start: arrival, end: departure }, zone)} <span className="muted">· {timeZoneLabel(zone)}</span></p>
       {!planned && <p className="muted text-small">Отправитель ждёт {formatWindow(window, zone)}</p>}
     </li>;

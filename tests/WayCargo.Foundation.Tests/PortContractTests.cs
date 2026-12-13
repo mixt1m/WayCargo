@@ -22,6 +22,7 @@ public sealed class PortContractTests
         const string catalog = """
             ICurrentActor: Guid? UserId { get; }
             IActorReader: Task<ActorSnapshot?> GetAsync(Guid userId, ReadMode mode, CancellationToken ct);
+            IPublicProfileReader: Task<PublicUserProfile?> GetAsync(Guid userId, CancellationToken ct);
             IContactReader: Task<UserContact?> GetAsync(Guid userId, CancellationToken ct);
             ICargoTitleReader: Task<ImmutableDictionary<Guid, string>> GetAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct);
             ICargoReadService: Task<CargoSnapshot?> GetAsync(Guid cargoId, ReadMode mode, CancellationToken ct); Task<ImmutableArray<CargoSnapshot>> GetPublishedAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct);

@@ -89,7 +89,8 @@ public sealed class ApiCompositionTests
         var paths = description.RootElement.GetProperty("paths");
         foreach (var route in new[] { "/auth/login", "/cargo", "/vehicles", "/trips", "/geo/search",
                      "/matching-jobs/{id}", "/transport-applications", "/orders/{id}/history", "/documents",
-                     "/cargo/published/summary", "/orders/{id}/timeline", "/orders/{orderId}/tracking/latest", "/notifications", "/drivers/{id}/reviews", "/disputes/{id}" })
+                     "/cargo/published/summary", "/cargo/{id}/published-details", "/orders/{id}/timeline",
+                     "/orders/{orderId}/tracking/latest", "/notifications", "/drivers/{id}/reviews", "/disputes/{id}" })
             Assert.True(paths.TryGetProperty(Root + route, out _), route);
         Assert.True(paths.GetProperty(Root + "/geo/search").GetProperty("get").TryGetProperty("security", out _));
         var schemas = description.RootElement.GetProperty("components").GetProperty("schemas");
@@ -179,6 +180,64 @@ public sealed class ApiCompositionTests
         using var suspendedLookup = await SendAsync(client, HttpMethod.Get, Root + "/geo/search?text=Synthetic",
             otherDriver.AccessToken);
         Assert.Equal("AccountSuspended", (await ReadAsync(suspendedLookup, HttpStatusCode.Forbidden)).GetProperty("code").GetString());
+    }
+
+    [ApiCompositionFact]
+    public async Task PublishedDetailsUseAuthoritativeCargoAndIdentityWithoutConsultingGeoapify()
+    {
+        int geoapifyCalls = 0;
+        var mail = new Mailbox();
+        using var certificate = CreateCertificate();
+        await using var app = await StartAsync(mail, certificate,
+            onGeoapifyCall: () => Interlocked.Increment(ref geoapifyCalls));
+        using var client = CreateClient(app, certificate);
+        var shipper = await RegisterAsync(client, mail, BusinessRole.Shipper);
+        var driver = await RegisterAsync(client, mail, BusinessRole.Driver);
+        var (cargo, _) = SyntheticInput(Guid.Empty);
+        var cargoId = await PublishCargoAsync(client, shipper, cargo);
+        var path = Root + $"/cargo/{cargoId}";
+        await using var scope = app.Services.CreateAsyncScope();
+        var cards = scope.ServiceProvider.GetRequiredService<IMongoDatabase>()
+            .GetCollection<CargoCardDocument>(MongoReadModels.CargoCollection);
+        var projection = new CargoCardDocument(cargoId, 2, new("Projected pickup", "Projected delivery",
+            cargo.Pickup.Window.End.UtcDateTime, cargo.Delivery.Window.End.UtcDateTime,
+            cargo.Pickup.Window.End.UtcDateTime, 250m, 1m, cargo.Price.Amount, "RUB"));
+        await cards.InsertOneAsync(projection);
+
+        try
+        {
+            using var summary = await SendAsync(client, HttpMethod.Get, Root + "/cargo/published/summary?limit=100",
+                driver.AccessToken);
+            var item = Assert.Single((await ReadAsync(summary, HttpStatusCode.OK)).GetProperty("items").EnumerateArray(),
+                row => row.GetProperty("id").GetGuid() == cargoId);
+            Assert.Equal("Projected pickup", item.GetProperty("pickupLocality").GetString());
+            Assert.DoesNotContain("Synthetic pickup", item.GetRawText(), StringComparison.Ordinal);
+            Assert.DoesNotContain(shipper.Profile.Email, item.GetRawText(), StringComparison.OrdinalIgnoreCase);
+            Assert.False(item.TryGetProperty("shipperDisplayName", out _));
+
+            using var response = await SendAsync(client, HttpMethod.Get, path + "/published-details", driver.AccessToken);
+            var detail = await ReadAsync(response, HttpStatusCode.OK);
+            Assert.Equal(cargo.Pickup.Place.DisplayAddress, detail.GetProperty("pickup").GetProperty("displayAddress").GetString());
+            Assert.Equal(shipper.Profile.DisplayName, detail.GetProperty("shipperDisplayName").GetString());
+            Assert.DoesNotContain(shipper.Profile.Email, detail.GetRawText(), StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(0, Volatile.Read(ref geoapifyCalls));
+
+            using var cancelled = await SendAsync(client, HttpMethod.Post, path + "/cancel", shipper.AccessToken,
+                key: "cancel-cargo", version: "\"2\"");
+            await ReadAsync(cancelled, HttpStatusCode.OK);
+            Assert.NotNull((await cards.Find(card => card.Id == cargoId).SingleAsync()).Card);
+            using var hidden = await SendAsync(client, HttpMethod.Get, path + "/published-details", driver.AccessToken);
+            await ReadAsync(hidden, HttpStatusCode.NotFound);
+            using var staleSummary = await SendAsync(client, HttpMethod.Get, Root + "/cargo/published/summary?limit=100",
+                driver.AccessToken);
+            Assert.DoesNotContain((await ReadAsync(staleSummary, HttpStatusCode.OK)).GetProperty("items").EnumerateArray(),
+                row => row.GetProperty("id").GetGuid() == cargoId);
+            Assert.Equal(0, Volatile.Read(ref geoapifyCalls));
+        }
+        finally
+        {
+            await cards.DeleteOneAsync(card => card.Id == cargoId);
+        }
     }
 
     [ApiCompositionFact]
@@ -548,6 +607,16 @@ public sealed class ApiCompositionTests
         Assert.Equal("Invalidated", (await ReadAsync(loser, HttpStatusCode.OK)).GetProperty("state").GetString());
 
         var orderPath = Root + $"/orders/{orderId}";
+        var carrier = firstWon ? driver : otherDriver;
+        var outsider = firstWon ? otherDriver : driver;
+        using var assignedDetails = await SendAsync(client, HttpMethod.Get, cargoPath + "/published-details", outsider.AccessToken);
+        await ReadAsync(assignedDetails, HttpStatusCode.NotFound);
+        using var shipperDetail = await SendAsync(client, HttpMethod.Get, orderPath, shipper.AccessToken);
+        Assert.Equal(carrier.Profile.Email, (await ReadAsync(shipperDetail, HttpStatusCode.OK))
+            .GetProperty("contact").GetProperty("email").GetString());
+        using var carrierDetail = await SendAsync(client, HttpMethod.Get, orderPath, carrier.AccessToken);
+        Assert.Equal(shipper.Profile.Email, (await ReadAsync(carrierDetail, HttpStatusCode.OK))
+            .GetProperty("contact").GetProperty("email").GetString());
         using var shipperHistory = await SendAsync(client, HttpMethod.Get, orderPath + "/history", shipper.AccessToken);
         Assert.Equal("Confirmed", (await ReadAsync(shipperHistory, HttpStatusCode.OK))
             .GetProperty("items")[0].GetProperty("state").GetString());
@@ -1005,7 +1074,7 @@ public sealed class ApiCompositionTests
     }
 
     private static async Task<WebApplication> StartAsync(Mailbox mail, X509Certificate2 certificate,
-        string? jwtSigningKey = null, bool mongoUnavailable = false)
+        string? jwtSigningKey = null, bool mongoUnavailable = false, Action? onGeoapifyCall = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -1014,7 +1083,7 @@ public sealed class ApiCompositionTests
         });
         builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0,
             endpoint => endpoint.UseHttps(certificate)));
-        ConfigureIntegration(builder);
+        ConfigureIntegration(builder, onGeoapifyCall);
         if (jwtSigningKey is not null)
             builder.Configuration["Identity:Jwt:SigningKey"] = jwtSigningKey;
         if (mongoUnavailable)
@@ -1048,11 +1117,11 @@ public sealed class ApiCompositionTests
             BaseAddress = new Uri(app.Urls.Single())
         };
 
-    private static void ConfigureIntegration(WebApplicationBuilder builder)
+    private static void ConfigureIntegration(WebApplicationBuilder builder, Action? onGeoapifyCall = null)
     {
         builder.Configuration.AddInMemoryCollection(IntegrationSettings());
         builder.Services.PostConfigure<HttpClientFactoryOptions>("WayCargo.Routing.Geoapify", options =>
-            options.HttpMessageHandlerBuilderActions.Add(handler => handler.PrimaryHandler = new Replay()));
+            options.HttpMessageHandlerBuilderActions.Add(handler => handler.PrimaryHandler = new Replay(onGeoapifyCall)));
     }
 
     internal static Dictionary<string, string?> IntegrationSettings() =>
@@ -1205,10 +1274,11 @@ public sealed class ApiCompositionTests
         }
     }
 
-    private sealed class Replay : HttpMessageHandler
+    private sealed class Replay(Action? onCall) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            onCall?.Invoke();
             string path = request.RequestUri!.AbsolutePath;
             HttpContent response = path switch
             {

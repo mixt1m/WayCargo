@@ -39,8 +39,19 @@ public sealed class PostgresOrderLifecycleTests(OrdersDatabase fixture) : IClass
         Assert.Equal(delivered, await Move(scenario, moving, driver, OrderState.Delivered, delivery, evidence, key: "deliver"));
         await Refused(() => Move(scenario, delivered, driver, OrderState.Delivered, delivery, evidence), ErrorCodes.StateConflict);
         Assert.NotNull(await Window(scenario, order));
+        var deliveredView = await scenario.As(order.ShipperId, sp => sp.GetRequiredService<OrderAccess>()
+            .DetailAsync(order.Id, false, default));
+        Assert.Equal("driver@waycargo.test", deliveredView.Contact?.Email);
         var closed = await Move(scenario, delivered, order.ShipperId, OrderState.Closed);
         Assert.Equal(OrderState.Closed, closed.State);
+        foreach (var participant in new[] { order.DriverId, order.ShipperId })
+        {
+            var closedView = await scenario.As(participant, sp => sp.GetRequiredService<OrderAccess>()
+                .DetailAsync(order.Id, false, default));
+            Assert.NotNull(closedView.Contact);
+            Assert.Null(closedView.Contact.Phone);
+            Assert.Null(closedView.Contact.Email);
+        }
         Assert.Null(await Window(scenario, order));
         Assert.Equal(CargoState.Completed, (await scenario.Read<CargoSnapshot>(order.CargoId)).State);
         var trip = await scenario.Read<TripSnapshot>(order.TripId);

@@ -30,6 +30,7 @@ public static class IdentityRegistration
         services.AddPlatformPersistence();
         services.TryAddScoped<IActorReader, PostgresActorReader>();
         services.TryAddScoped<IContactReader, PostgresContactReader>();
+        services.TryAddScoped<IPublicProfileReader, PostgresPublicProfileReader>();
         services.TryAddSingleton<ICurrentActor, NoCurrentActor>();
         return services;
     }
@@ -50,6 +51,7 @@ public static class IdentityRegistration
         services.AddScoped<ICurrentActor, HttpCurrentActor>();
         services.TryAddScoped<IActorReader, PostgresActorReader>();
         services.TryAddScoped<IContactReader, PostgresContactReader>();
+        services.TryAddScoped<IPublicProfileReader, PostgresPublicProfileReader>();
         services.AddDbContext<IdentityStoreContext>((provider, options) =>
             IdentityStoreContext.Configure(options, provider.GetRequiredService<NpgsqlDataSource>()));
 

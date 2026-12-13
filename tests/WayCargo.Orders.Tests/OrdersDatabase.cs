@@ -49,7 +49,9 @@ internal sealed class SqlPorts(PostgresUnitOfWork scope, Scenario scenario) : IA
     public Task<ImmutableDictionary<Guid, string>> GetAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct) =>
         Task.FromResult(cargoIds.ToImmutableDictionary(id => id, _ => "Synthetic cargo"));
     Task<UserContact?> IContactReader.GetAsync(Guid userId, CancellationToken ct) =>
-        Task.FromResult<UserContact?>(new(userId == scenario.Shipper ? "Synthetic Shipper" : "Synthetic Driver", "+7 900 000-00-00"));
+        Task.FromResult<UserContact?>(userId == scenario.Shipper
+            ? new("Synthetic Shipper", null, "shipper@waycargo.test")
+            : new("Synthetic Driver", "+7 900 000-00-00", "driver@waycargo.test"));
 
     public async Task<T?> Read<T>(Guid id, ReadMode mode, CancellationToken ct)
     {

@@ -201,6 +201,7 @@ h2 .row-link { font-size: 17px; }
 .timeline li::before { content: ""; box-sizing: border-box; position: absolute; left: 3px; top: 4px; width: 14px; height: 14px; border: 3px solid var(--primary); border-radius: 50%; background: var(--surface); }
 .timeline li:not(:last-child)::after { content: ""; position: absolute; left: 9px; top: 20px; bottom: -22px; width: 2px; background: var(--accent-border); }
 .timeline strong { font-size: 16px; font-weight: 650; }
+.published-cargo-details, .order-contact-value { overflow-wrap: anywhere; }
 .timeline .done::before { background: var(--primary); }
 .timeline [aria-current]::before { box-shadow: 0 0 0 4px var(--accent-border); }
 .dialog .form { margin-top: 16px; }

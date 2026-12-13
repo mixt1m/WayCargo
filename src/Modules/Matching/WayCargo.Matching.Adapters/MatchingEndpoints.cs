@@ -20,14 +20,16 @@ namespace WayCargo.Matching.Presentation;
 public sealed record StopEstimate(StopKind Kind, DateTimeOffset Arrival, DateTimeOffset Departure, Window Window, string Zone);
 public sealed record RecommendationView(Guid Id, Guid CargoId, DateTimeOffset ValidUntil, Money Revenue,
     Economics Economics, long AdditionalMeters, long DrivingSeconds, long TotalSeconds, decimal MinimumKg,
-    decimal MinimumM3, ImmutableArray<string> Warnings, GeoJsonMultiLineString Route, ImmutableArray<StopEstimate> Stops)
+    decimal MinimumM3, ImmutableArray<string> Warnings, GeoJsonMultiLineString Route, ImmutableArray<StopEstimate> Stops,
+    long? CargoVersion = null)
 {
     internal static RecommendationView From(RecommendationSnapshot r) => new(r.Id, r.Terms.CargoId, r.ValidUntil,
         r.Terms.Price, r.Economics, r.AdditionalMeters, r.AdditionalDrivingSeconds, r.AdditionalTotalSeconds,
         r.ProposedRoute.Capacity.Min(c => c.RemainingKg), r.ProposedRoute.Capacity.Min(c => c.RemainingM3), r.Warnings,
         GeoJsonMultiLineString.FromLines([.. r.ProposedRoute.Route.Lines.Select(line =>
             line.Select(p => new Point(Math.Round(p.Latitude, 1), Math.Round(p.Longitude, 1))).ToImmutableArray())]),
-        [.. r.ProposedRoute.Stops.Select(s => new StopEstimate(s.Stop.Kind, s.Arrival, s.Departure, s.Stop.Visit.Window, s.Stop.Visit.Place.TimeZoneId))]);
+        [.. r.ProposedRoute.Stops.Select(s => new StopEstimate(s.Stop.Kind, s.Arrival, s.Departure, s.Stop.Visit.Window, s.Stop.Visit.Place.TimeZoneId))],
+        r.Inputs.CargoVersion);
 }
 
 public sealed record RecommendationsPage(RecommendationSummary[] Items, string? NextCursor);

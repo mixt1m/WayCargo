@@ -59,6 +59,8 @@ public static class CargoEndpoints
             .ProducesProblem(400).ProducesProblem(401).ProducesProblem(403);
         group.MapGet("/published", ListPublishedAsync).WithName("CargoListPublished")
             .Produces<CargoListPage<CargoCard>>().ProducesProblem(400).ProducesProblem(401).ProducesProblem(403);
+        group.MapGet("/{id:guid}/published-details", GetPublishedDetailsAsync).WithName("CargoPublishedDetails")
+            .Produces<PublishedCargoDetails>().ProducesProblem(401).ProducesProblem(403).ProducesProblem(404);
         group.MapGet("/{id:guid}", GetAsync).WithName(CargoRoute).Produces<CargoDetails>().Produces<CargoCard>()
             .ProducesProblem(401).ProducesProblem(403).ProducesProblem(404);
         group.MapPatch("/{id:guid}", ReviseAsync).WithName("CargoRevise").Accepts<CargoForm>(Json)
@@ -164,8 +166,22 @@ public static class CargoEndpoints
         }
 
         context.Response.Headers.ETag = VersionETag.Format(result.Value.Version);
-        context.Response.Headers.CacheControl = "private, no-cache";
+        context.Response.Headers.CacheControl = "private, no-store";
         return result.Value.Owner is { } owner ? TypedResults.Ok(owner) : TypedResults.Ok(result.Value.Card!);
+    }
+
+    private static async Task<IResult> GetPublishedDetailsAsync(Guid id, HttpContext context, CargoQueries queries,
+        CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl = "private, no-store";
+        var result = await queries.HandleAsync(new GetPublishedCargoDetails(id), ct);
+        if (!result.IsSuccess)
+        {
+            return HttpProblems.FromError(context, result.Error);
+        }
+
+        context.Response.Headers.ETag = VersionETag.Format(result.Value.Cargo.Version);
+        return TypedResults.Ok(result.Value);
     }
 
     private static async Task<IResult> ListMineAsync(HttpContext context, CargoQueries queries, CancellationToken ct,
@@ -177,6 +193,7 @@ public static class CargoEndpoints
         }
 
         var result = await queries.HandleAsync(new ListMyCargo(state, after, limit), ct);
+        context.Response.Headers.CacheControl = "private, no-store";
         return result.IsSuccess
             ? TypedResults.Ok(new CargoListPage<CargoDetails>(result.Value.Items, Cursor(result.Value.NextId)))
             : HttpProblems.FromError(context, result.Error);
@@ -257,6 +274,7 @@ public static class CargoEndpoints
         }
 
         context.Response.Headers.ETag = VersionETag.Format(result.Value.Version);
+        context.Response.Headers.CacheControl = "private, no-store";
         return success(result.Value);
     }
 

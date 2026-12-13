@@ -18,7 +18,7 @@ const own = trip.plan!.stops.map(({ stop, arrival, departure: leave }) =>
   ({ kind: stop.kind, arrival, departure: leave, window: stop.visit.window, zone: stop.visit.place.timeZoneId }));
 const window = { start: "2027-03-01T10:00:00Z", end: "2027-03-01T15:00:00Z" };
 const detail = (item: Recommendation): RecommendationDetail => ({
-  ...item, route: { type: "MultiLineString", coordinates: [[[37.6, 55.8], [40.4, 56.1]], [[40.4, 56.1], [50.2, 53.2]]] },
+  ...item, cargoVersion: "2", route: { type: "MultiLineString", coordinates: [[[37.6, 55.8], [40.4, 56.1]], [[40.4, 56.1], [50.2, 53.2]]] },
   stops: [own[0], { kind: "Pickup", arrival: "2027-03-01T10:30:00Z", departure: "2027-03-01T11:00:00Z", window, zone: "Europe/Moscow" }, own[1],
     { kind: "Delivery", arrival: "2027-03-02T04:00:00Z", departure: "2027-03-02T04:30:00Z", window: { start: "2027-03-02T04:00:00Z", end: "2027-03-02T09:00:00Z" }, zone: "Europe/Samara" }, own[2]],
 });
@@ -28,10 +28,18 @@ const cargo: CargoCard = {
   pickup: { approximateLocation: places.Moscow.location, locality: "Ногинск", serviceSeconds: "1800", timeZoneId: "Europe/Moscow", window },
   delivery: { approximateLocation: places.Samara.location, locality: "Тольятти", serviceSeconds: "1800", timeZoneId: "Europe/Samara", window },
 };
+const publishedDetailsPath = (id: string) => `GET /cargo/${id}/published-details`;
+const publishedDetails = {
+  cargo,
+  pickup: { ...places.Moscow, displayAddress: "Ногинск, Синтетический проезд, 42" },
+  delivery: { ...places.Samara, displayAddress: "Тольятти, Синтетическая улица, 18" },
+  shipperDisplayName: "Синтетический отправитель",
+};
 const item = { id, vehicleId: trip.vehicleId!, version: "2", state: "Planned", departure, latestEnd, origin: places.Moscow.displayAddress, destination: places.Samara.displayAddress };
 const basics: Record<string, unknown> = {
   "GET /trips/mine": { items: [{ ...item, id: uuid("e0"), state: "Draft" }, item, { ...item, id: uuid("e2"), departure: "2027-04-01T06:00:00Z" }], nextCursor: null },
   [`GET /trips/${id}`]: trip, [`GET /cargo/${offer.cargoId}`]: cargo, "GET /cargo/published": { items: [cargo], nextCursor: null },
+  [publishedDetailsPath(offer.cargoId)]: publishedDetails,
   [`GET /matching-jobs/${jobId}/recommendations/${offer.id}`]: detail(offer), [`GET /matching-jobs/${jobId}/recommendations/${second.id}`]: detail(second),
 };
 
@@ -96,12 +104,18 @@ test("a search runs, pauses, continues and survives a reload", async ({ page, co
 
   await expect(page.getByText("44 499,50 ₽")).toHaveCount(2);
   await expect(page.locator("path.map-line.proposal")).toHaveCount(2);
+  await expect(page.getByText(publishedDetails.pickup.displayAddress)).toBeVisible();
+  await expect(page.getByText(publishedDetails.delivery.displayAddress)).toBeVisible();
+  await expect(page.getByText(publishedDetails.shipperDisplayName)).toBeVisible();
+  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"]')).toHaveCount(0);
   await expect(page.getByRole("listitem").filter({ hasText: "Погрузка нового груза" })).toContainText("Ногинск");
   await page.reload();
   const other = page.getByRole("button", { name: /Груз больше не опубликован/ });
   await other.click();
   await expect(other).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("Не учтено: топливо, платные дороги")).toBeVisible();
+  await expect(page.getByText("Подробности груза недоступны", { exact: true })).toBeVisible();
+  await expect(page.getByText(publishedDetails.shipperDisplayName)).toHaveCount(0);
   await page.getByText("Почему не подошли").click();
   await expect(page.getByText("Не успеть или слишком большой крюк: 2")).toBeVisible();
 
@@ -155,6 +169,72 @@ test("an empty list explains itself", async ({ page, context }) => {
   await expect(page.getByText("Подходящих грузов нет")).toBeVisible();
 });
 
+test("open recommendation details hide exact addresses after a cargo revision or expiry", async ({ page, context }) => {
+  let version = "2";
+  let expired = false;
+  const recommendationPath = `GET /matching-jobs/${jobId}/recommendations/${offer.id}`;
+  await backend(context, {
+    handle: (route, call) => {
+      if (call === `GET /matching-jobs/${jobId}`) return route.fulfill({ json: job(), headers: { ETag: '"1"' } });
+      if (call === `GET /matching-jobs/${jobId}/recommendations`) return route.fulfill({ json: { items: [offer], nextCursor: null } });
+      if (call === recommendationPath && expired) return problem(route, 404, "NotFound");
+      if (call === publishedDetailsPath(offer.cargoId)) return route.fulfill({ json: { ...publishedDetails, cargo: { ...cargo, version } } });
+      return route.fulfill({ json: basics[call] ?? {}, headers: { ETag: '"2"' } });
+    },
+  });
+  await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
+  const address = page.getByText(publishedDetails.pickup.displayAddress);
+  await expect(address).toBeVisible();
+  version = "3";
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText("Груз изменился", { exact: true })).toBeVisible();
+  await expect(address).toHaveCount(0);
+  expired = true;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText("Рекомендация недоступна", { exact: true })).toBeVisible();
+  await expect(address).toHaveCount(0);
+});
+
+for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 800]]) {
+  test(`published cargo details open from the catalog at ${width}×${height}`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height });
+    let respond!: () => void;
+    const loading = new Promise<void>(resolve => { respond = resolve; });
+    let available = true;
+    const { calls } = await backend(context, {
+      handle: async (route, call) => {
+        if (call === publishedDetailsPath(offer.cargoId)) {
+          await loading;
+          return available ? route.fulfill({ json: publishedDetails }) : problem(route, 404, "NotFound");
+        }
+        return route.fulfill({ json: basics[call] ?? { items: [], nextCursor: null } });
+      },
+    });
+    await page.goto("/carrier/matching");
+    await page.getByRole("tab", { name: "Все грузы" }).click();
+    const open = page.getByRole("button", { name: /Подробнее о грузе/ });
+    await expect(open).toBeVisible();
+    expect(calls).not.toContain(publishedDetailsPath(offer.cargoId));
+    await open.focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Подробности груза" });
+    await expect(dialog.getByRole("status")).toHaveText("Загрузка…");
+    respond();
+    await expect(dialog.getByText(publishedDetails.pickup.displayAddress)).toBeVisible();
+    await expect(dialog.getByText(publishedDetails.delivery.displayAddress)).toBeVisible();
+    await expect(dialog.getByText(publishedDetails.shipperDisplayName)).toBeVisible();
+    await expect(dialog.locator('a[href^="tel:"], a[href^="mailto:"]')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+
+    available = false;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(dialog.getByText("Подробности груза недоступны", { exact: true })).toBeVisible();
+    await expect(dialog.getByText(publishedDetails.pickup.displayAddress)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(open).toBeFocused();
+  });
+}
+
 for (const initialState of ["Partial", "Completed", "Cancelled"] as const) {
   test(`an open ${initialState} result drops its offer and pending action when the trip changes`, async ({ page, context }) => {
     let state = job({ state: initialState, reason: initialState === "Partial" ? "Deadline" : null });
@@ -191,6 +271,12 @@ test("matching fits 1280 px and passes accessibility checks", async ({ page, con
   await expect(page.getByText("Подложка карты недоступна")).toBeVisible();
   await page.getByText("Почему не подошли").click();
   await checkPage(page);
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.getByText(publishedDetails.pickup.displayAddress)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole("tab", { name: "Все грузы" }).click();
   await expect(page.getByRole("rowheader", { name: /Оборудование в ящиках/ })).toBeVisible();
   await checkPage(page);

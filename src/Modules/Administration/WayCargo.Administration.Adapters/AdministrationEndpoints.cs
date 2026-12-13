@@ -16,7 +16,7 @@ public sealed record OpenDisputeRequest(string Reason, Guid[]? EvidenceIds = nul
 public sealed record ResolveDisputeRequest(string Resolution);
 
 // Only an administrator gets the contacts of both participants.
-public sealed record DisputeCase(Dispute Dispute, UserContact? Shipper, UserContact? Driver);
+public sealed record DisputeCase(Dispute Dispute, AdministrativeContact? Shipper, AdministrativeContact? Driver);
 
 public static class AdministrationEndpoints
 {
@@ -102,8 +102,10 @@ public static class AdministrationEndpoints
         await commands.RequireActorAsync(UserId(current), true, ReadMode.Snapshot, ct);
         var dispute = await store.GetAsync(id, false, ct) ?? throw new ContractFailure(ErrorCodes.NotFound);
         http.Response.Headers.ETag = VersionETag.Format(dispute.Version);
-        return TypedResults.Ok(new DisputeCase(dispute, await contacts.GetAsync(dispute.ShipperId, ct),
-            await contacts.GetAsync(dispute.DriverId, ct)));
+        http.Response.Headers.CacheControl = "private, no-store";
+        return TypedResults.Ok(new DisputeCase(dispute,
+            AdministrativeContact.From(await contacts.GetAsync(dispute.ShipperId, ct)),
+            AdministrativeContact.From(await contacts.GetAsync(dispute.DriverId, ct))));
     });
 
     private static Task<IResult> List(HttpContext http, ICurrentActor current, DisputeCommands commands,

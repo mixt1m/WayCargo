@@ -17,6 +17,7 @@ using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Cargo.Domain;
 using WayCargo.Cargo.Infrastructure;
 using WayCargo.Cargo.Presentation;
+using WayCargo.Identity.Contracts.V1;
 using WayCargo.Orders.Contracts.V1;
 using WayCargo.TestKit;
 
@@ -67,6 +68,13 @@ internal sealed class CargoHost : IAsyncDisposable
     public TestActors Actors { get; }
     public Invalidations Invalidations { get; }
     public HttpClient Client { get; }
+    public const string ShipperName = "Synthetic shipper";
+
+    private sealed class PublicProfiles : IPublicProfileReader
+    {
+        public Task<PublicUserProfile?> GetAsync(Guid userId, CancellationToken ct) =>
+            Task.FromResult<PublicUserProfile?>(new(ShipperName));
+    }
 
     public static async Task<CargoHost> StartAsync(TestDatabase database)
     {
@@ -78,6 +86,7 @@ internal sealed class CargoHost : IAsyncDisposable
         builder.Services.AddSingleton<NpgsqlDataSource>(_ => NpgsqlDataSource.Create(database.ConnectionString));
         builder.Services.ConfigureHttpJsonOptions(options => WireJson.Configure(options.SerializerOptions));
         builder.Services.AddTestIdentity(actors);
+        builder.Services.AddSingleton<IPublicProfileReader, PublicProfiles>();
         builder.Services.AddSingleton<IApplicationInvalidationPort>(invalidations);
         builder.Services.AddCargoModule(builder.Configuration);
         var app = builder.Build();

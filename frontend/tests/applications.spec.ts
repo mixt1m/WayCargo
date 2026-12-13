@@ -44,6 +44,7 @@ test("a carrier reads every page and withdraws an application", async ({ page, c
   await page.goto("/carrier/applications");
   const rows = page.getByRole("row");
   await expect(rows.nth(1)).toContainText("Оборудование в ящиках");
+  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"]')).toHaveCount(0);
   await expect(rows.nth(2)).toContainText("Груз больше не опубликован");
   await expect(rows.nth(2)).toContainText("Нужен рефрижератор");
   await page.getByRole("button", { name: "Отозвать" }).click();
@@ -90,6 +91,7 @@ test("a shipper rejects one application and approves another", async ({ page, co
   const known = page.getByRole("row").filter({ hasText: "отзывов: 12" });
   const unknown = page.getByRole("row").filter({ hasText: "Новый перевозчик" });
   await expect(known).toContainText("4,5");
+  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"]')).toHaveCount(0);
   await unknown.getByRole("button", { name: "Отклонить" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Отклонить" }).click();

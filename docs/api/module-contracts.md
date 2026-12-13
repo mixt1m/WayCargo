@@ -38,7 +38,12 @@ public interface IActorReader {
     Task<ActorSnapshot?> GetAsync(Guid userId, ReadMode mode, CancellationToken ct);
 }
 
-public sealed record UserContact(string DisplayName, string? Phone);
+public sealed record PublicUserProfile(string DisplayName);
+public interface IPublicProfileReader {
+    Task<PublicUserProfile?> GetAsync(Guid userId, CancellationToken ct);
+}
+
+public sealed record UserContact(string DisplayName, string? Phone, string? Email = null);
 public interface IContactReader {
     Task<UserContact?> GetAsync(Guid userId, CancellationToken ct);
 }
@@ -74,7 +79,8 @@ Identity определяет UserId из проверенной сессии, n
 |---|---|---|
 | ICurrentActor | Presentation и Application всех модулей, без I/O | Подача использует UserId сессии; иной driverId в теле не меняет владельца. null → 401 на защищённом API |
 | IActorReader | Orders, Trips, Tracking, Documents; авторизованный сценарий, Snapshot/ForUpdate | Блокировка водителя между расчётом и выбором → Forbidden после повторного чтения; несколько пользователей блокируются в порядке UUID |
-| IContactReader | Только Orders, после проверки участника заказа | Участник видит имя второй стороны, а телефон — пока заказ не Closed/Cancelled. В списках и у администратора контакта нет |
+| IPublicProfileReader | Cargo после проверки доступа к опубликованному грузу | Содержит только displayName отправителя. Отсутствующий профиль → null |
+| IContactReader | Orders и служебные сценарии с отдельной проверкой доступа | В деталях своего заказа участник получает имя второй стороны. Телефон и email доступны в Confirmed, Loaded, InTransit и Delivered. В Closed/Cancelled оба поля равны null. Списки заказов и отклики возвращаются без контактов. Администратор получает имя и телефон обеих сторон в отдельном служебном представлении |
 | ICargoTitleReader | Orders; названия грузов для страницы заказов | Отсутствующий груз пропускается в словаре |
 | ICargoReadService | Matching и Orders; доверенное внутреннее чтение по заданию/отклику | GetPublishedAsync пачкой до 200 уникальных ID возвращает только актуальные Published, доступные по сроку, в порядке входа; отсутствующие пропускает. Тест: проекция ещё содержит Assigned |
 | ICargoAssignmentPort | Только координатор Orders в общей транзакции, после проверки участников и версии | Published v7 → Assigned v8 с orderId; отмена до погрузки проверяет тот же orderId, выбирает Published/Expired по часам БД; завершение → Completed. Чужой заказ, повтор с другой версией или гонка → StateConflict/StaleVersion и rollback |
@@ -308,6 +314,7 @@ Matching сравнивает `aggregateVersion` из Fleet и Trips с `Inputs.
 ### Источники проекций MongoDB
 
 - `ICargoCardProjectionSource` отдаёт текущую версию груза по ID и страницы по возрастанию ID. Для состояния Published снимок содержит населённые пункты, окончания окон, срок публикации, массу, объём и цену с валютой. В остальных состояниях снимок отсутствует, а ID и версия образуют tombstone. Просроченная публикация исключается при чтении карточек.
+- `GET /api/v1/cargo/{id}/published-details` читает актуальное состояние Cargo в PostgreSQL. Для активного Driver сервер проверяет Published и срок по часам БД, затем берёт имя из Identity. Совпадение ID с записью MongoDB не влияет на доступ.
 - `IOrderHistoryProjectionSource` отдаёт текущую версию заказа, страницы переходов одного заказа в заданном интервале версий и страницы по курсору `(orderId, version)`. История содержит состояние и время в UTC. Перед выдачей участнику хост проверяет его доступ через авторитетный сценарий Orders.
 - Оба источника читают зафиксированные данные PostgreSQL пачками до 200. Во время перестроения новые изменения продолжает доставлять очередь проекций. Курсор перестроения фиксируется после успешной записи всей пачки.
 

@@ -90,6 +90,8 @@ public sealed record CargoCard(Guid Id, long Version, string Title, string? Desc
     CargoArea Delivery, ImmutableArray<CargoCardGroup> Groups, Money Price, decimal TotalMassKg, decimal TotalVolumeM3,
     int PieceCount, DateTimeOffset ExpiresAt);
 
+public sealed record PublishedCargoDetails(CargoCard Cargo, Place Pickup, Place Delivery, string? ShipperDisplayName);
+
 public sealed record CargoArea(string Locality, Point ApproximateLocation, string TimeZoneId,
     Window Window, long ServiceSeconds);
 

@@ -196,7 +196,8 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
         await using var cmd = db.CreateCommand("""
             SELECT r.snapshot,(j.settings #>> '{budget,radiusMeters}')::double precision
             FROM matching.recommendations r JOIN matching.jobs j ON j.id=r.job_id
-            WHERE r.id=@id AND j.driver_id=@driver AND (NOT @current OR NOT j.inputs_invalidated)
+            WHERE r.id=@id AND j.driver_id=@driver
+              AND (NOT @current OR (NOT j.inputs_invalidated AND r.valid_until > statement_timestamp()))
             """);
         Sql.Bind(cmd, ("id", recommendationId), ("driver", driverId), ("current", currentOnly));
         RecommendationSnapshot recommendation;

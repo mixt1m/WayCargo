@@ -5,12 +5,13 @@ import { useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { useCursorPages, useResource } from "@/api/use-resource";
 import { FormField, Select } from "@/components/ui/fields";
-import { Tabs } from "@/components/ui/interactive";
+import { Dialog, Tabs } from "@/components/ui/interactive";
 import { Button, Card, CursorPagination, EmptyState, ErrorState, Spinner, Table } from "@/components/ui/primitives";
 import { loadOpenTrips } from "@/features/trips/trip-api";
 import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
 import { defaultTimeZone } from "@/lib/time-zones";
 import { loadPublished } from "./matching-api";
+import { PublishedCargoDetails } from "./published-cargo-details";
 import { TripSearch } from "./trip-search";
 
 export function MatchingView() {
@@ -53,7 +54,7 @@ function PublishedCargo() {
   return <Card className="panel">
     <p className="muted text-small table-note">Чтобы откликнуться, подберите груз к рейсу: сервер проверит, что он помещается и вы успеваете.</p>
     <Table label="Опубликованные грузы">
-      <thead><tr><th scope="col">Груз</th><th scope="col">Погрузка</th><th scope="col">Выгрузка</th><th scope="col">Места</th><th scope="col">Цена</th></tr></thead>
+      <thead><tr><th scope="col">Груз</th><th scope="col">Погрузка</th><th scope="col">Выгрузка</th><th scope="col">Места</th><th scope="col">Цена</th><th scope="col">Действия</th></tr></thead>
       <tbody>{data.items.map(cargo => <tr key={cargo.id}>
         <th scope="row"><strong>{cargo.title}</strong>
           <small>{cargo.pickup.locality} <ArrowRight size={12} aria-label="—" /> {cargo.delivery.locality}</small></th>
@@ -61,6 +62,10 @@ function PublishedCargo() {
         <td>{formatWindow(cargo.delivery.window, cargo.delivery.timeZoneId)}</td>
         <td>{cargo.pieceCount} шт.<small>{formatDecimal(cargo.totalMassKg)} кг · {formatDecimal(cargo.totalVolumeM3)} м³</small></td>
         <td className="no-wrap"><strong>{formatRubles(cargo.price)}</strong></td>
+        <td><Dialog title="Подробности груза" description="Адреса, время и условия перевозки"
+          trigger={<Button variant="secondary" aria-label={`Подробнее о грузе «${cargo.title}»`}>Подробнее</Button>}>
+          <PublishedCargoDetails id={cargo.id} />
+        </Dialog></td>
       </tr>)}</tbody>
     </Table>
     {(onPrevious || onNext) && <CursorPagination onPrevious={onPrevious} onNext={onNext} />}

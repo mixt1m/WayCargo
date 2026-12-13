@@ -403,6 +403,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cargo/{id}/published-details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["CargoPublishedDetails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cargo/{id}/transport-applications": {
         parameters: {
             query?: never;
@@ -1493,6 +1509,10 @@ export interface components {
             resourceId: string;
             userName?: null | string;
         };
+        AdministrativeContact: {
+            displayName: string;
+            phone: null | string;
+        };
         AdministrativePageOfAdministrativeAudit: {
             items: components["schemas"]["AdministrativeAudit"][];
             nextCursor: null | string;
@@ -1502,9 +1522,9 @@ export interface components {
             nextCursor: null | string;
         };
         AdminOrderView: {
-            driver: null | components["schemas"]["UserContact"];
+            driver: null | components["schemas"]["AdministrativeContact"];
             order: components["schemas"]["OrderView"];
-            shipper: null | components["schemas"]["UserContact"];
+            shipper: null | components["schemas"]["AdministrativeContact"];
         };
         AdminReview: {
             comment: null | string;
@@ -1756,8 +1776,8 @@ export interface components {
         };
         DisputeCase: {
             dispute: components["schemas"]["Dispute"];
-            driver: null | components["schemas"]["UserContact"];
-            shipper: null | components["schemas"]["UserContact"];
+            driver: null | components["schemas"]["AdministrativeContact"];
+            shipper: null | components["schemas"]["AdministrativeContact"];
         };
         DocumentDetails: {
             /** Format: date-time */
@@ -2010,6 +2030,7 @@ export interface components {
         };
         OrderContact: {
             displayName: string;
+            email?: null | string;
             phone: null | string;
         };
         OrderHistoryEntry: {
@@ -2171,6 +2192,12 @@ export interface components {
             /** Format: int32 */
             rating: number;
         };
+        PublishedCargoDetails: {
+            cargo: components["schemas"]["CargoCard"];
+            delivery: components["schemas"]["Place"];
+            pickup: components["schemas"]["Place"];
+            shipperDisplayName: null | string;
+        };
         PublishRequest: {
             /** Format: date-time */
             expiresAt?: null | string;
@@ -2209,6 +2236,7 @@ export interface components {
             additionalMeters: string;
             /** Format: uuid */
             cargoId: string;
+            cargoVersion?: null | string;
             drivingSeconds: string;
             economics: components["schemas"]["Economics"];
             /** Format: uuid */
@@ -2445,10 +2473,6 @@ export interface components {
             grossKg: null | string;
             revision: string;
         };
-        UserContact: {
-            displayName: string;
-            phone: null | string;
-        };
         VehicleDetails: {
             eligible: boolean;
             vehicle: components["schemas"]["VehicleSpecSnapshot"];
@@ -2635,6 +2659,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description Current resource version */
                     ETag?: string;
                     [name: string]: unknown;
@@ -3100,6 +3126,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3895,6 +3923,8 @@ export interface operations {
             /** @description Created */
             201: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description Strong resource version. */
                     ETag?: string;
                     /** @description URI of the created resource. */
@@ -3984,6 +4014,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description Strong resource version. */
                     ETag?: string;
                     [name: string]: unknown;
@@ -4276,6 +4308,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description Strong resource version. */
                     ETag?: string;
                     [name: string]: unknown;
@@ -4395,6 +4429,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description Strong resource version. */
                     ETag?: string;
                     [name: string]: unknown;
@@ -4491,6 +4527,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description Strong resource version. */
                     ETag?: string;
                     [name: string]: unknown;
@@ -4564,6 +4602,59 @@ export interface operations {
             };
             /** @description Precondition Required */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    CargoPublishedDetails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    /** @description Strong resource version. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedCargoDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4659,6 +4750,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5849,12 +5942,32 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description Strong resource version. */
                     ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["OrderView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Not Found */

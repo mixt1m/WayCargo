@@ -15,10 +15,12 @@ export const loadRecommendations = async (id: string, cursor?: string, signal?: 
     params: { path: { id }, query: { cursor, limit: PAGE_SIZE } }, signal,
   })).data!;
 
-export const loadRecommendation = async (id: string, recommendationId: string, signal: AbortSignal): Promise<RecommendationDetail> =>
-  readApiResponse(await api.GET("/api/v1/matching-jobs/{id}/recommendations/{recommendationId}", {
+export async function loadRecommendation(id: string, recommendationId: string, signal: AbortSignal): Promise<RecommendationDetail | null> {
+  const result = await api.GET("/api/v1/matching-jobs/{id}/recommendations/{recommendationId}", {
     params: { path: { id, recommendationId } }, signal,
-  })).data!;
+  });
+  return result.response.status === 404 ? null : readApiResponse(result).data!;
+}
 
 export const startJob = async (tripId: string, key: string): Promise<Job> =>
   readApiResponse(await api.POST("/api/v1/trips/{id}/matching-jobs", { params: { path: { id: tripId }, header: commandHeaders(key) } })).data!;
@@ -50,3 +52,8 @@ export async function loadCargo(id: string, signal: AbortSignal): Promise<CargoB
 
 export const loadPublished = async (cursor: string | undefined, signal: AbortSignal): Promise<CursorPage<CargoCard>> =>
   readApiResponse(await api.GET("/api/v1/cargo/published", { params: { query: { cursor, limit: 20 } }, signal })).data!;
+
+export const loadPublishedDetails = async (id: string, signal: AbortSignal) =>
+  readApiResponse(await api.GET("/api/v1/cargo/{id}/published-details", { params: { path: { id } }, signal })).data!;
+
+export type PublishedDetails = Awaited<ReturnType<typeof loadPublishedDetails>>;
