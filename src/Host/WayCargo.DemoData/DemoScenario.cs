@@ -103,7 +103,8 @@ internal sealed class DemoScenario(DemoClient client, DemoProgress progress, str
         await FinishTripAsync(marina, disputed.TripId, ct);
 
         progress.Report("Sending a vehicle on the road...");
-        var road = await PlanTripAsync(ivan, ivanTruck, [Moscow, Vladimir, NizhnyNovgorod, Cheboksary, Kazan], now, ct);
+        var roadWindow = TripWindow(now);
+        var road = await PlanTripAsync(ivan, ivanTruck, [Moscow, Vladimir, NizhnyNovgorod, Cheboksary, Kazan], roadWindow, ct);
         var moving = await ConfirmAsync(ivan, road, olga, Moscow, NizhnyNovgorod, now,
             Load("Мебель в упаковке", 3, 240, new(1800, 800, 1500), 48_000), ct);
         var stops = await ActivateAsync(ivan, road, ct);
@@ -111,13 +112,14 @@ internal sealed class DemoScenario(DemoClient client, DemoProgress progress, str
         await SendPositionsAsync(ivan, road, Moscow, NizhnyNovgorod, ct);
 
         progress.Report("Planning the next trips and offers...");
-        var north = await PlanTripAsync(ivan, ivanVan, [Moscow, Tver, Volochyok, Petersburg], tomorrow, ct);
-        await ConfirmAsync(ivan, north, dmitry, Tver, Volochyok, tomorrow,
+        var northWindow = TripWindow(roadWindow.End);
+        var north = await PlanTripAsync(ivan, ivanVan, [Moscow, Tver, Volochyok, Petersburg], northWindow, ct);
+        await ConfirmAsync(ivan, north, dmitry, Tver, Volochyok, northWindow.Start,
             Load("Офисная техника", 8, 30, new(800, 600, 600), 26_500), ct);
-        var northTwo = await PlanTripAsync(marina, marinaTruck, [Moscow, Tver, Petersburg], tomorrow, ct);
+        var northTwo = await PlanTripAsync(marina, marinaTruck, [Moscow, Tver, Petersburg], northWindow, ct);
 
         // Two carriers compete for one load, the shipper has not chosen yet.
-        var contested = await PublishAsync(olga, Moscow, Petersburg, tomorrow,
+        var contested = await PublishAsync(olga, Moscow, Petersburg, northWindow.Start,
             Load("Книги для библиотек", 24, 15, new(600, 400, 400), 29_900), ct);
         await ApplyAsync(ivan, north, contested, ct);
         await ApplyAsync(marina, northTwo, contested, ct);
@@ -125,7 +127,7 @@ internal sealed class DemoScenario(DemoClient client, DemoProgress progress, str
         progress.Report("Filling the catalog...");
         await PublishAsync(olga, Vladimir, Kazan, now, Load("Кабель на паллетах", 2, 420, new(1200, 800, 900), 31_000), ct);
         await PublishAsync(dmitry, NizhnyNovgorod, Cheboksary, now, Load("Бытовая химия", 24, 20, new(600, 400, 400), 12_800), ct);
-        await PublishAsync(dmitry, Tver, Petersburg, tomorrow, Load("Посуда", 16, 18, new(600, 400, 400), 18_400), ct);
+        await PublishAsync(dmitry, Tver, Petersburg, northWindow.Start, Load("Посуда", 16, 18, new(600, 400, 400), 18_400), ct);
         await PublishAsync(olga, Tula, Voronezh, tomorrow.AddDays(1), Load("Строительные смеси", 2, 900, new(1200, 800, 900), 27_500), ct);
         await PublishAsync(dmitry, Moscow, Kazan, tomorrow.AddDays(2), Load("Запчасти", 2, 380, new(1200, 800, 1100), 39_000), ct);
         await CreateDraftAsync(olga, Moscow, Vladimir, tomorrow.AddDays(3), Load("Выставочные стенды", 2, 140, new(2000, 800, 1200), 15_000), ct);
@@ -179,10 +181,11 @@ internal sealed class DemoScenario(DemoClient client, DemoProgress progress, str
         return id;
     }
 
-    private async Task<Guid> PlanTripAsync(DemoUser driver, Guid vehicle, City[] cities, DateTimeOffset departure,
+    private static Window TripWindow(DateTimeOffset departure) => new(departure, departure.AddHours(36));
+
+    private async Task<Guid> PlanTripAsync(DemoUser driver, Guid vehicle, City[] cities, Window window,
         CancellationToken ct)
     {
-        var window = new Window(departure, departure.AddHours(36));
         var input = new TripInput(vehicle, window.Start, window.End,
             [.. cities.Select((city, index) => new StopInput(null, index == 0 ? StopKind.Start
                 : index == cities.Length - 1 ? StopKind.End : StopKind.Waypoint, new(PlaceOf(city), window, 0)))],
@@ -246,7 +249,7 @@ internal sealed class DemoScenario(DemoClient client, DemoProgress progress, str
     private async Task<DemoOrder> DeliverAsync(DemoUser driver, Guid vehicle, DemoUser shipper, City start, City finish,
         City pickup, City delivery, Goods goods, CancellationToken ct)
     {
-        var trip = await PlanTripAsync(driver, vehicle, [start, finish], now, ct);
+        var trip = await PlanTripAsync(driver, vehicle, [start, finish], TripWindow(now), ct);
         var order = await ConfirmAsync(driver, trip, shipper, pickup, delivery, now, goods, ct);
         var stops = await ActivateAsync(driver, trip, ct);
         order = await LoadAsync(driver, order, stops, ct);

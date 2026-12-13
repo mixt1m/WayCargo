@@ -119,15 +119,21 @@ internal sealed class PostgresTripStore(IDbContextFactory<TripsDbContext> contex
         {
             throw new ContractFailure(ErrorCodes.StaleVersion, trip.Id);
         }
-        catch (Exception exception) when (IsConflict(exception))
+        catch (Exception exception) when (ConflictCode(exception, expectedVersion is null && trip.PrimaryOrderId.HasValue) is { } code)
         {
-            throw new ContractFailure(ErrorCodes.StateConflict, trip.Id);
+            throw new ContractFailure(code, trip.Id);
         }
     }
 
-    private static bool IsConflict(Exception exception) =>
-        (exception as PostgresException ?? exception.InnerException as PostgresException)?.ConstraintName
-            is "ex_trips_vehicle_range" or "ux_trips_active_vehicle" or "stop_operations_pkey";
+    private static string? ConflictCode(Exception exception, bool initialAssignment) =>
+        (exception as PostgresException ?? exception.InnerException as PostgresException)?.ConstraintName switch
+        {
+            "ex_trips_driver_range" => ErrorCodes.DriverBusy,
+            "ex_trips_vehicle_range" or "ux_trips_active_vehicle" =>
+                initialAssignment ? ErrorCodes.VehicleBusy : ErrorCodes.StateConflict,
+            "stop_operations_pkey" => ErrorCodes.StateConflict,
+            _ => null
+        };
 
     private static async Task ArchiveAsync(TripsDbContext db, Trip trip, RoutePlanSnapshot plan, CancellationToken ct)
     {

@@ -44,7 +44,8 @@ internal sealed class TestCurrentActor : ICurrentActor { public Guid? UserId { g
 // the same transaction as Orders. These are not end-to-end tests of the real Cargo/Trips modules.
 internal sealed class SqlPorts(PostgresUnitOfWork scope, Scenario scenario) : IActorReader, ICargoReadService,
     IVehicleReadService, ITripSnapshotReader, IDocumentReader, ICargoAssignmentPort, ITripPlanPort,
-    IRecommendationReader, IRecommendationRevalidator, ITripReplanner, ITripOrderLifecyclePort, ICargoTitleReader, IContactReader
+    IRecommendationReader, IRecommendationRevalidator, ITripReplanner, ITripOrderLifecyclePort, ICargoTitleReader, IContactReader,
+    IPrimaryCargoCalculationReader, IPrimaryCargoRevalidator, IInitialTripPort, ITripAvailabilityReader
 {
     public Task<ImmutableDictionary<Guid, string>> GetAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct) =>
         Task.FromResult(cargoIds.ToImmutableDictionary(id => id, _ => "Synthetic cargo"));
@@ -150,6 +151,29 @@ internal sealed class SqlPorts(PostgresUnitOfWork scope, Scenario scenario) : IA
         if (scenario.ChangeTerms) result = result with { Terms = result.Terms with { TermsHash = "changed" } };
         return result with { PlanHash = WireJson.Sha256(PlanHashInput.Create(result.Inputs, result.ProposedRoute, result.Packing, [])) };
     }
+
+    public Task<PrimaryCargoCalculation> GetCurrentAsync(Guid driverId, Guid calculationId, CancellationToken ct)
+    {
+        if (!scenario.PrimaryCalculations.TryGetValue(calculationId, out var item) || item.Terms.DriverId != driverId)
+            throw new ContractFailure(ErrorCodes.NotFound);
+        if (item.ValidUntil <= DateTimeOffset.UtcNow) throw new ContractFailure(ErrorCodes.Expired);
+        return Task.FromResult(item);
+    }
+
+    public Task<PrimaryCargoCalculation> RecalculateAsync(PrimaryCargoCalculation submitted, CancellationToken ct)
+    {
+        Assert.Null(scope.CurrentTransaction);
+        if (scenario.ProviderFailure is { } failure) throw new ContractFailure(failure);
+        return Task.FromResult(scenario.ChangeTerms
+            ? submitted with { Terms = submitted.Terms with { TermsHash = "changed" } }
+            : submitted);
+    }
+    public Task CreateAsync(InitialTripAssignment assignment, CargoSnapshot cargo, CancellationToken ct) =>
+        throw new NotSupportedException();
+    public Task CancelAsync(Guid tripId, long expectedVersion, Guid orderId, CancellationToken ct) =>
+        throw new NotSupportedException();
+    public Task<TripAvailability> GetAsync(Guid driverId, Guid vehicleId, Window interval, CancellationToken ct) =>
+        Task.FromResult(new TripAvailability(false, false));
 }
 
 internal sealed class Scenario : IAsyncDisposable
@@ -183,10 +207,15 @@ internal sealed class Scenario : IAsyncDisposable
         services.AddScoped<ITripOrderLifecyclePort>(sp => sp.GetRequiredService<SqlPorts>());
         services.AddScoped<IRecommendationReader>(sp => sp.GetRequiredService<SqlPorts>());
         services.AddScoped<IRecommendationRevalidator>(sp => sp.GetRequiredService<SqlPorts>());
+        services.AddScoped<IPrimaryCargoCalculationReader>(sp => sp.GetRequiredService<SqlPorts>());
+        services.AddScoped<IPrimaryCargoRevalidator>(sp => sp.GetRequiredService<SqlPorts>());
+        services.AddScoped<IInitialTripPort>(sp => sp.GetRequiredService<SqlPorts>());
+        services.AddScoped<ITripAvailabilityReader>(sp => sp.GetRequiredService<SqlPorts>());
     }
     public ServiceProvider Provider { get; }
     public TestDatabase Database { get; }
     public ConcurrentDictionary<Guid, RecommendationSnapshot> Recommendations { get; } = new();
+    public ConcurrentDictionary<Guid, PrimaryCargoCalculation> PrimaryCalculations { get; } = new();
     public Dictionary<Guid, Guid> DocumentKeys { get; } = new();
     public bool FailAfterCargo { get; set; }
     public bool FailAfterTrip { get; set; }
@@ -250,6 +279,33 @@ internal sealed class Scenario : IAsyncDisposable
     public Task<OrdersReply> Approve(Guid id, string? key = null, Guid? actor = null) => As(actor ?? Shipper,
         sp => sp.GetRequiredService<ApplicationCommands>().ApproveAsync(id, version => version == 1 ? null : new(ErrorCodes.PreconditionFailed),
             Request(actor ?? Shipper, "approve", key, id.ToString()), default));
+    public Task<OrdersReply> SubmitPrimary(PrimaryCargoCalculation item, string? key = null) => As(item.Terms.DriverId,
+        sp => sp.GetRequiredService<ApplicationCommands>().SubmitPrimaryAsync(item.Id,
+            Request(item.Terms.DriverId, "submit", key, item.Id.ToString()), default));
+
+    public async Task<PrimaryCargoCalculation> PrimaryAsync()
+    {
+        var terms = First.Terms;
+        var visit = Cargo.Pickup;
+        var departure = DateTimeOffset.UtcNow.AddMinutes(10);
+        PrimaryCargoRequest request = new(Cargo.Id, terms.VehicleId, visit.Place, departure, Cargo.ExpiresAt, []);
+        var eligibility = await Read<DocumentEligibility>(DocumentKeys[terms.VehicleId]);
+        PrimaryCargoInputs inputs = new(Cargo.Version, 1, 1, eligibility.DriverDocumentId, eligibility.DriverDocumentVersion,
+            eligibility.VehicleDocumentId, eligibility.VehicleDocumentVersion, "test", "test");
+        var plan = First.ProposedRoute with
+        {
+            Version = 1,
+            Stops = [.. new[] { StopKind.Start, StopKind.Pickup, StopKind.Delivery, StopKind.End }.Select(kind =>
+                new TimedStop(new(Guid.NewGuid(), kind, StopState.Pending, null, null, visit, null), departure, departure))]
+        };
+        var packing = First.Packing;
+        PrimaryCargoCalculation calculation = new(Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(15), request, inputs,
+            new(terms.CargoId, terms.VehicleId, terms.DriverId, terms.ShipperId, terms.Price, terms.Pickup, terms.Delivery, "terms"),
+            plan, packing, new(new(0m, "RUB"), terms.Price, null, []),
+            WireJson.Sha256(new PrimaryCargoPlanHashInput("PrimaryCargoPlan.v1", inputs, plan, packing)), []);
+        PrimaryCalculations[calculation.Id] = calculation;
+        return calculation;
+    }
     public static OrdersRequest Request(Guid actor, string operation, string? key = null, string hash = "request") =>
         new(actor, "application." + operation, key ?? Guid.NewGuid().ToString(), hash);
     public ValueTask DisposeAsync() => Provider.DisposeAsync();

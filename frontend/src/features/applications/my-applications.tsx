@@ -57,7 +57,8 @@ function Row({ item, decision, onChange }: { item: Application; decision: Decisi
     <th scope="row"><strong>{cargo?.title ?? (failure ? "Груз больше не опубликован" : "Груз")}</strong>
       {cargo && <small>{cargo.pickup.locality} <ArrowRight size={12} aria-label="—" /> {cargo.delivery.locality}</small>}
       <small>{item.orderId ? <Link href={`/carrier/orders/${item.orderId}`}>Открыть заказ</Link>
-        : <Link href={`/carrier/trips/${item.tripId}`}>Открыть рейс</Link>}</small></th>
+        : item.tripId ? <Link href={`/carrier/trips/${item.tripId}`}>Открыть рейс</Link>
+        : "Основной груз"}</small></th>
     {when(item.pickup, cargo?.pickupZone)}
     {when(item.delivery, cargo?.deliveryZone)}
     <td className="no-wrap"><strong>{formatRubles(item.price)}</strong></td>

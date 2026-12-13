@@ -1668,12 +1668,13 @@ export interface components {
             orderId: null | string;
             pickup: components["schemas"]["Window"];
             price: components["schemas"]["Money"];
+            primary?: null | components["schemas"]["PrimaryCargoOffer"];
             reason: null | string;
             /** Format: uuid */
             shipperId: string;
             state: components["schemas"]["ApplicationState"];
             /** Format: uuid */
-            tripId: string;
+            tripId: null | string;
             version: string;
         };
         /** @enum {unknown} */
@@ -2277,6 +2278,18 @@ export interface components {
             vehicleDocumentVersion: string;
             vehicleVersion: string;
         };
+        PrimaryCargoOffer: {
+            /** Format: date-time */
+            deliveryDeparture: string;
+            /** Format: date-time */
+            departure: string;
+            /** Format: date-time */
+            latestEnd: string;
+            /** Format: date-time */
+            pickupArrival: string;
+            /** Format: uuid */
+            vehicleId: string;
+        };
         PrimaryCargoReceipt: {
             /** Format: uuid */
             id: string;
@@ -2569,8 +2582,18 @@ export interface components {
         StopState: "Pending" | "Arrived" | "Completed" | "Skipped";
         SubmitApplicationRequest: {
             /** Format: uuid */
+            primaryCalculationId?: null | string;
+            /** Format: uuid */
+            recommendationId?: null | string;
+        } & ({
+            primaryCalculationId?: null;
+            /** Format: uuid */
             recommendationId: string;
-        };
+        } | {
+            /** Format: uuid */
+            primaryCalculationId: string;
+            recommendationId?: null;
+        });
         Support: {
             maxReactionKg: string;
             tareReactionKg: string;
@@ -2605,6 +2628,8 @@ export interface components {
             onboard: components["schemas"]["ImmutableArrayOfPlacement"];
             packing: null | components["schemas"]["PackingPlan"];
             plan: null | components["schemas"]["RoutePlanSnapshot"];
+            /** Format: uuid */
+            primaryOrderId?: null | string;
             state: components["schemas"]["TripState"];
             /** Format: uuid */
             vehicleId?: string;

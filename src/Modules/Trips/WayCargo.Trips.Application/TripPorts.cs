@@ -13,7 +13,7 @@ namespace WayCargo.Trips.Application;
 
 public sealed class TripPorts(ITripStore store, IVehicleReadService vehicles, TripEvents events, ITripsCommandScope scope,
     ITripFingerprint fingerprint)
-    : ITripSnapshotReader, ITripPlanPort, ITripOrderLifecyclePort
+    : ITripSnapshotReader, ITripPlanPort, ITripOrderLifecyclePort, IInitialTripPort
 {
     public async Task<TripSnapshot?> GetAsync(Guid tripId, ReadMode mode, CancellationToken ct)
     {
@@ -32,6 +32,26 @@ public sealed class TripPorts(ITripStore store, IVehicleReadService vehicles, Tr
         ChangeAsync(change, assignedCargo, ct);
 
     public Task RemoveAssignmentAsync(TripChange change, CancellationToken ct) => ChangeAsync(change, null, ct);
+
+    public async Task CreateAsync(InitialTripAssignment assignment, CargoSnapshot cargo, CancellationToken ct)
+    {
+        var vehicle = await vehicles.GetAsync(assignment.VehicleId, ReadMode.Snapshot, ct);
+        if (vehicle is not { Active: true } || vehicle.DriverId != assignment.DriverId ||
+            vehicle.Version != assignment.VehicleVersion)
+            throw new ContractFailure(ErrorCodes.StaleVersion, assignment.VehicleId);
+        var trip = Trip.CreateInitial(assignment, cargo, TripPlanner.Profile(vehicle));
+        trip.Require(assignment.Route.Capacity.SequenceEqual(TripPlanner.Capacity(assignment.Route, vehicle, trip.Commitments)));
+        await store.SaveAsync(trip, null, ct);
+        await events.AppendAsync(trip, TripsEventTypes.Planned, ct);
+    }
+
+    public async Task CancelAsync(Guid tripId, long expectedVersion, Guid orderId, CancellationToken ct)
+    {
+        var current = await LockAsync(tripId, expectedVersion, ct);
+        var cancelled = current.CancelInitial(orderId);
+        await store.SaveAsync(cancelled, expectedVersion, ct);
+        await events.AppendAsync(cancelled, TripsEventTypes.Cancelled, ct);
+    }
 
     public async Task CompleteStopAsync(Guid tripId, long expectedVersion, Guid orderId, Guid stopId,
         StopKind kind, DateTimeOffset occurredAt, CancellationToken ct)

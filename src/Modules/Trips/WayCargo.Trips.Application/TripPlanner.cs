@@ -16,34 +16,9 @@ public sealed class TripPlanner(IRoutingProvider routing) : IInitialTripPlanner
     public async Task<RoutePlanSnapshot> BuildAsync(VehicleSpecSnapshot vehicle, CargoSnapshot cargo,
         ImmutableArray<Stop> stops, Window interval, ImmutableArray<Window> unavailable, CancellationToken ct)
     {
-        var points = stops.Select(stop => stop.Visit.Place.Location).ToImmutableArray();
-        var roadStops = points.Where((point, index) => index == 0 || point != points[index - 1]).ToImmutableArray();
-        // Keep the logical stops and insert zero-length legs for adjacent stops at the same point.
-        var road = roadStops.Length == 1
-            ? new RouteResult([], [], new(0, 0), Territory.Unknown, false, false, null, "stationary-v1", null, [])
-            : await routing.RouteAsync(new(roadStops, Profile(vehicle)), ct);
-        if (road.Legs.IsDefault || road.Lines.IsDefault || road.Legs.Length != roadStops.Length - 1 ||
-            road.Lines.Length != road.Legs.Length)
-            throw new ContractFailure(ErrorCodes.InvalidProviderResponse);
-        if (road.Territory == Territory.ForeignDetected) throw new ContractFailure(ErrorCodes.NoRoute);
-
-        var legs = ImmutableArray.CreateBuilder<Leg>(points.Length - 1);
-        var lines = ImmutableArray.CreateBuilder<ImmutableArray<Point>>(points.Length - 1);
-        for (int i = 1, roadIndex = 0; i < points.Length; i++)
-        {
-            if (points[i] == points[i - 1])
-            {
-                legs.Add(new(0, 0));
-                lines.Add([points[i], points[i]]);
-            }
-            else
-            {
-                legs.Add(road.Legs[roadIndex]);
-                lines.Add(road.Lines[roadIndex++]);
-            }
-        }
-
-        var route = road with { Legs = legs.MoveToImmutable(), Lines = lines.MoveToImmutable() };
+        var route = await routing.RouteLogicalStopsAsync(new([.. stops.Select(stop => stop.Visit.Place.Location)],
+            Profile(vehicle)), ct);
+        if (route.Territory == Territory.ForeignDetected) throw new ContractFailure(ErrorCodes.NoRoute);
         var plan = TripSchedule.Build(1, stops, route, interval.Start, interval.End, unavailable, []);
         // Provider totals and legs round independently. Use the same leg durations as the schedule.
         return plan with
@@ -78,8 +53,10 @@ public sealed class TripPlanner(IRoutingProvider routing) : IInitialTripPlanner
             remaining = remaining.Insert(0, origin);
         }
 
-        var route = await routing.RouteAsync(new([.. remaining.Select(stop => stop.Visit.Place.Location)],
-            Profile(vehicle)), ct);
+        RouteRequest request = new([.. remaining.Select(stop => stop.Visit.Place.Location)], Profile(vehicle));
+        var route = trip.PrimaryOrderId.HasValue
+            ? await routing.RouteLogicalStopsAsync(request, ct)
+            : await routing.RouteAsync(request, ct);
         var version = NextPlanVersion(old);
         var schedule = TripSchedule.Build(version, remaining, route,
             useBase ? operationalBase!.At : trip.Input.Departure, trip.Input.LatestEnd, trip.Input.Unavailable, []);

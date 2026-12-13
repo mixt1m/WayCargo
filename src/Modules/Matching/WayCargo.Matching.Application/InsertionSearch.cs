@@ -96,7 +96,7 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
                 baseRoute = cached.Route;
             else
             {
-                baseRoute = await routing.RouteAsync(Request(remaining), ct);
+                baseRoute = await RouteAsync(remaining);
                 activeBaseline = new(trip.Id, trip.Version, vehicle.Version, baseRoute);
             }
         }
@@ -168,7 +168,7 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             }
             if (!verifier.Verify(input, packing, ct).Passed) throw new ContractFailure(ErrorCodes.NeedsManualReview);
             RouteResult route;
-            try { route = await routing.RouteAsync(Request(stops), ct); }
+            try { route = await RouteAsync(stops); }
             catch (ContractFailure e) when (e.Code == ErrorCodes.NoRoute) { nonPhysical = true; failure = e.Code; continue; }
             var timed = Schedule(stops, route.Legs, trip);
             if (timed.IsEmpty || route.Territory == Territory.ForeignDetected) { nonPhysical = true; failure = ErrorCodes.NoRoute; continue; }
@@ -215,7 +215,13 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             candidates.Count > limits.FinalVariants || uncertain ? ErrorCodes.NotFoundWithinBudget :
             nonPhysical ? ErrorCodes.NoRoute : failure);
 
-        RouteRequest Request(ImmutableArray<Stop> items) => new([.. items.Select(s => s.Visit.Place.Location)], profile);
+        Task<RouteResult> RouteAsync(ImmutableArray<Stop> items)
+        {
+            RouteRequest request = new([.. items.Select(stop => stop.Visit.Place.Location)], profile);
+            return trip.PrimaryOrderId.HasValue
+                ? routing.RouteLogicalStopsAsync(request, ct)
+                : routing.RouteAsync(request, ct);
+        }
     }
 
     private static (bool Incomplete, decimal NegativeProfit, long Seconds, long Meters) Rank(RecommendationSnapshot r) =>

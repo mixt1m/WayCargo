@@ -13,10 +13,11 @@ public sealed record MoveOrder(Guid Id, OrderState Target, Guid? StopId = null, 
 
 public sealed class OrderLifecycle(OrderAccess access, IOrderStore store, IOrdersScope scope, OrdersEvents events,
     ICargoReadService cargo, ICargoAssignmentPort assignments, ITripSnapshotReader trips, IVehicleReadService vehicles,
-    ITripReplanner replanner, ITripPlanPort plans, ITripOrderLifecyclePort stops, IDocumentReader documents, OrdersSettings settings)
+    ITripReplanner replanner, ITripPlanPort plans, ITripOrderLifecyclePort stops, IDocumentReader documents,
+    OrdersSettings settings, IInitialTripPort initialTrips)
     : IOrderDisputePort
 {
-    private sealed record CancellationPlan(TripChange Change, long CargoVersion);
+    private sealed record CancellationPlan(long TripVersion, long VehicleVersion, long CargoVersion, TripChange? Change);
 
     public async Task<OrderAccessSnapshot> MoveAsync(MoveOrder command, Func<long, Error?> checkVersion,
         OrdersRequest request, CancellationToken ct)
@@ -63,8 +64,8 @@ public sealed class OrderLifecycle(OrderAccess access, IOrderStore store, IOrder
             var order = await ReadRequiredAsync(command.Id, ReadMode.ForUpdate, token);
             RequireAuthority(order, lockedActor, command.Target);
             CheckVersion(order, checkVersion);
-            if (proposal is not null && (order.Version != hint.Version || vehicle?.Version != proposal.Change.VehicleVersion ||
-                load?.Version != proposal.CargoVersion || trip?.Version != proposal.Change.ExpectedVersion))
+            if (proposal is not null && (order.Version != hint.Version || vehicle?.Version != proposal.VehicleVersion ||
+                load?.Version != proposal.CargoVersion || trip?.Version != proposal.TripVersion))
                 throw new ContractFailure(ErrorCodes.StaleVersion, order.Id);
 
             if (command.Target == OrderState.Delivered)
@@ -81,7 +82,10 @@ public sealed class OrderLifecycle(OrderAccess access, IOrderStore store, IOrder
                 case OrderState.Cancelled:
                     RequireAssigned(load, order);
                     RequireTrip(trip, order, activeOnly: false);
-                    await plans.RemoveAssignmentAsync(proposal!.Change, token);
+                    if (proposal!.Change is { } change)
+                        await plans.RemoveAssignmentAsync(change, token);
+                    else
+                        await initialTrips.CancelAsync(order.TripId, proposal.TripVersion, order.Id, token);
                     await assignments.CancelAssignmentAsync(order.CargoId, load!.Version, order.Id, token);
                     break;
                 case OrderState.Loaded:
@@ -115,9 +119,12 @@ public sealed class OrderLifecycle(OrderAccess access, IOrderStore store, IOrder
         RequireTrip(trip, order, activeOnly: false);
         if (vehicle is not { Active: true } || vehicle.DriverId != order.DriverId)
             throw new ContractFailure(ErrorCodes.StateConflict, order.Id);
-        var result = await replanner.WithoutOrderAsync(trip!, vehicle, order.Id, ct);
-        return new(new(order.TripId, trip!.Version, order.Id, order.CargoId, vehicle.Version,
-            result.Route, result.Packing, result.PlanHash), load!.Version);
+        if (trip!.PrimaryOrderId == order.Id && trip.Commitments.Length == 1)
+            return new(trip.Version, vehicle.Version, load!.Version, null);
+        var result = await replanner.WithoutOrderAsync(trip, vehicle, order.Id, ct);
+        return new(trip.Version, vehicle.Version, load!.Version,
+            new(order.TripId, trip.Version, order.Id, order.CargoId, vehicle.Version,
+                result.Route, result.Packing, result.PlanHash));
     }
 
     public async Task SetOpenDisputeAsync(Guid orderId, long expectedVersion, bool isOpen, CancellationToken ct)

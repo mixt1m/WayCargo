@@ -9,6 +9,11 @@ public static class OrdersOpenApi
     {
         options.AddSchemaTransformer((schema, context, _) =>
         {
+            if (context.JsonTypeInfo.Type == typeof(SubmitApplicationRequest) && context.JsonPropertyInfo is null)
+            {
+                schema.OneOf = [Submission("recommendationId", "primaryCalculationId"),
+                    Submission("primaryCalculationId", "recommendationId")];
+            }
             if (context.JsonPropertyInfo?.DeclaringType.Namespace?.StartsWith("WayCargo.", StringComparison.Ordinal) == true)
             {
                 var propertyType = context.JsonPropertyInfo.PropertyType;
@@ -41,6 +46,17 @@ public static class OrdersOpenApi
             return Task.CompletedTask;
         });
     }
+
+    private static OpenApiSchema Submission(string id, string unusedId) => new()
+    {
+        Type = JsonSchemaType.Object,
+        Required = new HashSet<string>(StringComparer.Ordinal) { id },
+        Properties = new Dictionary<string, IOpenApiSchema>(StringComparer.Ordinal)
+        {
+            [id] = new OpenApiSchema { Type = JsonSchemaType.String, Format = "uuid" },
+            [unusedId] = new OpenApiSchema { Type = JsonSchemaType.Null }
+        }
+    };
 
     private static void Header(OpenApiOperation operation, string name)
     {

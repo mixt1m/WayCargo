@@ -13,7 +13,7 @@ public sealed class ApplicationMaintenance(IOrdersStore store, IOrdersScope scop
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         foreach (var item in await store.LockCargoAsync(cargoId, ct))
-            if (item.State == ApplicationState.Pending && item.Submitted.Inputs.CargoVersion < newCargoVersion)
+            if (item.State == ApplicationState.Pending && item.CargoVersion < newCargoVersion)
                 await FinishAsync(item, ApplicationState.Invalidated, reason, null, ct);
     }
 
@@ -26,7 +26,7 @@ public sealed class ApplicationMaintenance(IOrdersStore store, IOrdersScope scop
             if (hint is null) continue;
             await scope.ExecuteAsync(async token =>
             {
-                await cargo.GetAsync(hint.Submitted.Terms.CargoId, ReadMode.ForUpdate, token);
+                await cargo.GetAsync(hint.Terms.CargoId, ReadMode.ForUpdate, token);
                 var item = await store.GetAsync(id, ReadMode.ForUpdate, token);
                 if (item is { State: ApplicationState.Pending } && item.ExpiresAt <= await scope.UtcNowAsync(token))
                     await FinishAsync(item, ApplicationState.Expired, ErrorCodes.Expired, null, token);

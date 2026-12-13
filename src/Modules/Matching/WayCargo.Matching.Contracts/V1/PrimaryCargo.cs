@@ -25,6 +25,9 @@ public sealed record PrimaryCargoCalculation(Guid Id, DateTimeOffset ValidUntil,
     PrimaryCargoInputs Inputs, PrimaryCargoTerms Terms, RoutePlanSnapshot ProposedRoute, PackingPlan Packing,
     PrimaryCargoEconomics Economics, string PlanHash, ImmutableArray<string> Warnings);
 
+public sealed record PrimaryCargoPlanHashInput(string Schema, PrimaryCargoInputs Inputs,
+    RoutePlanSnapshot Plan, PackingPlan Packing);
+
 public interface IPrimaryCargoCalculationReader
 {
     Task<PrimaryCargoCalculation> GetCurrentAsync(Guid driverId, Guid calculationId, CancellationToken ct);

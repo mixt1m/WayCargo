@@ -27,8 +27,9 @@ public sealed class TransportApplicationTests
     public void ExpiredRecommendationCannotBeSubmitted()
     {
         var pending = Pending();
+        var submitted = Assert.IsType<RecommendationSnapshot>(pending.Submitted);
         Assert.Equal(ErrorCodes.Expired, Assert.Throws<ContractFailure>(() => TransportApplication.Submit(
-            pending.Submitted, pending.Eligibility, pending.Submitted.ValidUntil, TimeSpan.FromHours(2))).Code);
+            submitted, pending.Eligibility, submitted.ValidUntil, TimeSpan.FromHours(2))).Code);
     }
 
     [Theory]

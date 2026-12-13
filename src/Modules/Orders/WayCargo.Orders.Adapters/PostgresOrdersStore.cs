@@ -17,7 +17,7 @@ namespace WayCargo.Orders.Infrastructure;
 
 public sealed partial class PostgresOrdersStore(PostgresUnitOfWork scope) : IOrdersStore
 {
-    private const string Columns = "id, version, state, submitted::text, eligibility::text, created_at, expires_at, order_id, reason";
+    private const string Columns = "id, version, state, submitted::text, eligibility::text, created_at, expires_at, order_id, reason, primary_submitted::text, trip_id";
     public async Task<ApplicationRecord?> GetAsync(Guid id, ReadMode mode, CancellationToken ct)
     {
         if (mode == ReadMode.ForUpdate) scope.RequireTransaction();
@@ -31,11 +31,11 @@ public sealed partial class PostgresOrdersStore(PostgresUnitOfWork scope) : IOrd
         return ReadAsync($"SELECT {Columns} FROM orders.transport_applications WHERE cargo_id=$1 AND state='Pending' ORDER BY id FOR UPDATE", ct, cargoId);
     }
 
-    public Task<ImmutableArray<ApplicationRecord>> LockSubmissionAsync(Guid cargoId, Guid tripId, Guid driverId, CancellationToken ct)
+    public Task<ImmutableArray<ApplicationRecord>> LockSubmissionAsync(Guid cargoId, Guid? tripId, CancellationToken ct)
     {
         scope.RequireTransaction();
         return ReadAsync($"SELECT {Columns} FROM orders.transport_applications WHERE state='Pending' AND " +
-            "(cargo_id=$1 OR trip_id=$2 OR (driver_id=$3 AND cargo_id=$1)) ORDER BY id FOR UPDATE", ct, cargoId, tripId, driverId);
+            "(cargo_id=$1 OR trip_id=$2) ORDER BY id FOR UPDATE", ct, cargoId, NullableId(tripId));
     }
 
     public Task<ImmutableArray<ApplicationRecord>> ListAsync(Guid actorId, Guid? cargoId, Guid? after, int limit, CancellationToken ct) =>
@@ -59,14 +59,16 @@ public sealed partial class PostgresOrdersStore(PostgresUnitOfWork scope) : IOrd
         scope.RequireTransaction();
         if (expectedVersion is null)
         {
-            var terms = item.Submitted.Terms;
+            var terms = item.Terms;
             await using var insert = Command("""
                 INSERT INTO orders.transport_applications
-                (id,version,cargo_id,trip_id,driver_id,shipper_id,recommendation_id,cargo_version,state,created_at,expires_at,submitted,eligibility)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb)
-                """, item.Id, item.Version, terms.CargoId, terms.TripId, terms.DriverId, terms.ShipperId,
-                item.Submitted.Id, item.Submitted.Inputs.CargoVersion, item.State.ToString(), item.CreatedAt, item.ExpiresAt,
-                JsonSerializer.Serialize(item.Submitted, WireJson.Options), JsonSerializer.Serialize(item.Eligibility, WireJson.Options));
+                (id,version,cargo_id,trip_id,driver_id,shipper_id,recommendation_id,cargo_version,state,created_at,expires_at,
+                 submitted,eligibility,primary_calculation_id,primary_submitted)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15)
+                """, item.Id, item.Version, terms.CargoId, NullableId(item.TripId), terms.DriverId, terms.ShipperId,
+                NullableId(item.Submitted?.Id), item.CargoVersion, item.State.ToString(), item.CreatedAt, item.ExpiresAt,
+                Snapshot(item.Submitted), JsonSerializer.Serialize(item.Eligibility, WireJson.Options),
+                NullableId(item.Primary?.Id), Snapshot(item.Primary));
             try { await insert.ExecuteNonQueryAsync(ct); }
             catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
             { throw new ContractFailure(ErrorCodes.StateConflict, item.Id); }
@@ -75,11 +77,12 @@ public sealed partial class PostgresOrdersStore(PostgresUnitOfWork scope) : IOrd
         {
             // The immutable recommendation and eligibility snapshot are never updated.
             await using var update = Command("""
-                UPDATE orders.transport_applications SET version=$3,state=$4,order_id=$5,reason=$6
+                UPDATE orders.transport_applications SET version=$3,state=$4,order_id=$5,reason=$6,trip_id=$7
                 WHERE id=$1 AND version=$2 AND state='Pending'
                 """, item.Id, expectedVersion.Value, item.Version, item.State.ToString(),
                 new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Uuid, Value = (object?)item.OrderId ?? DBNull.Value },
-                new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)item.Reason ?? DBNull.Value });
+                new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Text, Value = (object?)item.Reason ?? DBNull.Value },
+                NullableId(item.TripId));
             if (await update.ExecuteNonQueryAsync(ct) != 1) throw new ContractFailure(ErrorCodes.StaleVersion, item.Id);
         }
         await using var history = Command("""
@@ -114,15 +117,25 @@ public sealed partial class PostgresOrdersStore(PostgresUnitOfWork scope) : IOrd
         return command;
     }
 
+    private static NpgsqlParameter NullableId(Guid? id) =>
+        new() { NpgsqlDbType = NpgsqlDbType.Uuid, Value = (object?)id ?? DBNull.Value };
+
+    private static NpgsqlParameter Snapshot<T>(T? value) where T : class =>
+        new() { NpgsqlDbType = NpgsqlDbType.Jsonb, Value = value is null ? DBNull.Value : JsonSerializer.Serialize(value, WireJson.Options) };
+
     private async Task<ImmutableArray<ApplicationRecord>> ReadAsync(string sql, CancellationToken ct, params object[] parameters)
     {
         await using var command = Command(sql, parameters);
         await using var reader = await command.ExecuteReaderAsync(ct);
         var result = ImmutableArray.CreateBuilder<ApplicationRecord>();
         while (await reader.ReadAsync(ct)) result.Add(new(reader.GetGuid(0), reader.GetInt64(1),
-            Enum.Parse<ApplicationState>(reader.GetString(2)), JsonSerializer.Deserialize<RecommendationSnapshot>(reader.GetString(3), WireJson.Options)!,
+            Enum.Parse<ApplicationState>(reader.GetString(2)), reader.IsDBNull(3) ? null :
+                JsonSerializer.Deserialize<RecommendationSnapshot>(reader.GetString(3), WireJson.Options)!,
             JsonSerializer.Deserialize<DocumentEligibility>(reader.GetString(4), WireJson.Options)!, reader.GetFieldValue<DateTimeOffset>(5),
-            reader.GetFieldValue<DateTimeOffset>(6), reader.IsDBNull(7) ? null : reader.GetGuid(7), reader.IsDBNull(8) ? null : reader.GetString(8)));
+            reader.GetFieldValue<DateTimeOffset>(6), reader.IsDBNull(7) ? null : reader.GetGuid(7),
+            reader.IsDBNull(8) ? null : reader.GetString(8), reader.IsDBNull(9) ? null :
+                JsonSerializer.Deserialize<PrimaryCargoCalculation>(reader.GetString(9), WireJson.Options)!,
+            reader.IsDBNull(9) || reader.IsDBNull(10) ? null : reader.GetGuid(10)));
         return result.ToImmutable();
     }
 }

@@ -37,6 +37,7 @@ public sealed class PortContractTests
             ITripSnapshotReader: Task<TripSnapshot?> GetAsync(Guid tripId, ReadMode mode, CancellationToken ct); Task<bool> HasCommitmentsAsync(Guid vehicleId, CancellationToken ct);
             ITripAvailabilityReader: Task<TripAvailability> GetAsync(Guid driverId, Guid vehicleId, Window interval, CancellationToken ct);
             IInitialTripPlanner: Task<RoutePlanSnapshot> BuildAsync(VehicleSpecSnapshot vehicle, CargoSnapshot cargo, ImmutableArray<Stop> stops, Window interval, ImmutableArray<Window> unavailable, CancellationToken ct);
+            IInitialTripPort: Task CreateAsync(InitialTripAssignment assignment, CargoSnapshot cargo, CancellationToken ct); Task CancelAsync(Guid tripId, long expectedVersion, Guid orderId, CancellationToken ct);
             ITripPlanPort: Task ApplyAssignmentAsync(TripChange change, CargoSnapshot assignedCargo, CancellationToken ct); Task RemoveAssignmentAsync(TripChange change, CancellationToken ct);
             ITripOrderLifecyclePort: Task CompleteStopAsync(Guid tripId, long expectedVersion, Guid orderId, Guid stopId, StopKind kind, DateTimeOffset occurredAt, CancellationToken ct);
             IRecommendationReader: Task<RecommendationSnapshot?> GetAsync(Guid recommendationId, Guid driverId, CancellationToken ct);

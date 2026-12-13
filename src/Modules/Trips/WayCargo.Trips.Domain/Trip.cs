@@ -32,12 +32,58 @@ public sealed record Commitment(Guid OrderId, CargoSnapshot Cargo);
 public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State, TripInput Input,
     long? VehicleVersion, RoutePlanSnapshot? Plan, PackingPlan? Packing,
     ImmutableArray<Commitment> Commitments, ImmutableArray<Placement> Onboard, OperationalBase? Base,
-    TruckProfile? AppliedProfile = null)
+    TruckProfile? AppliedProfile = null, Guid? PrimaryOrderId = null)
 {
     public Guid VehicleId => Input.VehicleId;
 
     public static Trip Create(Guid driverId, TripInput input) =>
         new(Guid.CreateVersion7(), driverId, 1, TripState.Draft, Normalize(input, null), null, null, null, [], [], null);
+
+    public static Trip CreateInitial(InitialTripAssignment initial, CargoSnapshot cargo, TruckProfile profile)
+    {
+        var plan = initial.Route;
+        if (initial.TripId == Guid.Empty || initial.OrderId == Guid.Empty || initial.DriverId == Guid.Empty ||
+            initial.VehicleVersion <= 0 || cargo.State != CargoState.Published || plan.Version != 1 ||
+            plan.Stops.Length != 4 || plan.Route.Territory == Territory.ForeignDetected ||
+            plan.Route.Legs.Length != 3 || plan.Route.Lines.Length != 3 ||
+            !plan.Stops.Select(item => item.Stop.Kind).SequenceEqual(
+                [StopKind.Start, StopKind.Pickup, StopKind.Delivery, StopKind.End]) ||
+            plan.Stops.Select(item => item.Stop.Id).Distinct().Count() != 4 ||
+            plan.Stops.Any(item => item.Stop.Id == Guid.Empty || item.Stop.OrderId is not null ||
+                item.Stop.State != StopState.Pending || item.Stop.ActualAt is not null) ||
+            plan.Stops.Zip(plan.Stops.Skip(1)).Any(pair => pair.First.Departure > pair.Second.Arrival))
+            throw new ContractFailure(ErrorCodes.StateConflict, initial.TripId);
+
+        var start = plan.Stops[0].Stop;
+        var pickup = plan.Stops[1].Stop;
+        var delivery = plan.Stops[2].Stop;
+        var end = plan.Stops[3].Stop;
+        var interval = new Window(initial.Departure, initial.LatestEnd);
+        if (pickup.CargoId != cargo.Id || delivery.CargoId != cargo.Id || pickup.Visit != cargo.Pickup ||
+            delivery.Visit != cargo.Delivery || start.CargoId is not null || end.CargoId is not null ||
+            start.Visit != new Visit(initial.Origin, interval, 0) || end.Visit != new Visit(cargo.Delivery.Place, interval, 0) ||
+            plan.Route.Legs[^1] != new Leg(0, 0) || plan.Stops[^1].Departure != plan.Stops[2].Departure)
+            throw new ContractFailure(ErrorCodes.StateConflict, initial.TripId);
+
+        var input = new TripInput(initial.VehicleId, initial.Departure, initial.LatestEnd,
+            [new(start.Id, StopKind.Start, start.Visit), new(end.Id, StopKind.End, end.Visit)], initial.Unavailable,
+            Costs: initial.Costs);
+        var anchored = plan with
+        {
+            Stops = [.. plan.Stops.Select(item => item.Stop.CargoId is null
+                ? item : item with { Stop = item.Stop with { OrderId = initial.OrderId } })]
+        };
+        return new(initial.TripId, initial.DriverId, 1, TripState.Planned, Normalize(input, input), initial.VehicleVersion,
+            anchored, initial.Packing, [new(initial.OrderId, cargo)], [], null, profile, initial.OrderId);
+    }
+
+    public Trip CancelInitial(Guid orderId)
+    {
+        Require(PrimaryOrderId == orderId && State is TripState.Planned or TripState.Active &&
+            Commitments.Length == 1 && Commitments[0].OrderId == orderId && Onboard.IsEmpty &&
+            Plan!.Stops.Count(item => item.Stop.OrderId == orderId && item.Stop.State == StopState.Pending) == 2);
+        return Next() with { State = TripState.Cancelled, Commitments = [] };
+    }
 
     public Trip Edit(TripInput input)
     {
@@ -141,7 +187,7 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
             Input.LatestEnd, Input.Unavailable, Input.MaxExtraMeters, Input.MaxExtraSeconds,
             Input.FrozenHorizonSeconds, Input.Costs!, Plan!, Packing,
             [.. Commitments.Select(item => item.Cargo)], Onboard,
-            Input.SearchRadiusKm * TripSearchRadius.MetersPerKm);
+            Input.SearchRadiusKm * TripSearchRadius.MetersPerKm, PrimaryOrderId);
     }
 
     public void Require(bool condition)

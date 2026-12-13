@@ -131,7 +131,7 @@ public sealed class PrimaryCargoMatching(MatchingAccess access, ICargoReadServic
         var ttl = clock.GetUtcNow().AddSeconds(limits.RecommendationTtlSeconds);
         var validUntil = submitted?.ValidUntil ?? (ttl < cargo.ExpiresAt ? ttl : cargo.ExpiresAt);
         return new(id, validUntil, request, inputs, terms, plan, packing, economics,
-            fingerprint.Sha256(new { Schema = "PrimaryCargoPlan.v1", inputs, plan, packing }), warnings);
+            fingerprint.Sha256(new PrimaryCargoPlanHashInput("PrimaryCargoPlan.v1", inputs, plan, packing)), warnings);
 
         Stop MakeStop(int index, StopKind kind, Visit visit, Guid? cargoId) =>
             new(submitted?.ProposedRoute.Stops[index].Stop.Id ?? Guid.CreateVersion7(),

@@ -64,7 +64,8 @@ public sealed record TripSnapshot(Guid Id, long Version, Guid DriverId, Guid Veh
     long MaxExtraSeconds, long FrozenHorizonSeconds, CostProfile Costs,
     RoutePlanSnapshot CurrentRoute, PackingPlan? CurrentPacking,
     ImmutableArray<CargoSnapshot> Commitments, ImmutableArray<Placement> Onboard,
-    int SearchRadiusMeters = TripSearchRadius.DefaultKm * TripSearchRadius.MetersPerKm);
+    int SearchRadiusMeters = TripSearchRadius.DefaultKm * TripSearchRadius.MetersPerKm,
+    Guid? PrimaryOrderId = null);
 
 public interface ITripSnapshotReader
 {

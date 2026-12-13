@@ -17,10 +17,11 @@ public static class Order
 {
     public static OrderRecord Confirm(Guid id, ApplicationRecord approved, DateTimeOffset now)
     {
-        if (id == Guid.Empty || approved.State != ApplicationState.Approved || approved.OrderId != id)
+        if (id == Guid.Empty || approved.State != ApplicationState.Approved || approved.OrderId != id ||
+            approved.TripId is not { } tripId || tripId == Guid.Empty)
             throw new ContractFailure(ErrorCodes.StateConflict, approved.Id);
-        var terms = approved.Submitted.Terms;
-        return new(id, 1, approved.Id, terms.CargoId, terms.TripId, terms.VehicleId,
+        var terms = approved.Terms;
+        return new(id, 1, approved.Id, terms.CargoId, tripId, terms.VehicleId,
             terms.DriverId, terms.ShipperId, terms.Price, OrderState.Confirmed,
             now.ToUniversalTime(), now.ToUniversalTime());
     }

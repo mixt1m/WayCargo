@@ -54,6 +54,11 @@ public sealed class ApplicationHttpTests(OrdersDatabase fixture) : IClassFixture
         }
         using var anonymous = await Send(HttpMethod.Get, root + "/mine", null);
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using var noSource = await Send(HttpMethod.Post, root, recommendation.Terms.DriverId, new { }, "no-source");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, noSource.StatusCode);
+        using var both = await Send(HttpMethod.Post, root, recommendation.Terms.DriverId,
+            new { recommendationId = recommendation.Id, primaryCalculationId = Guid.NewGuid() }, "both");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, both.StatusCode);
         using var missingKey = await Send(HttpMethod.Post, root, recommendation.Terms.DriverId, new { recommendationId = recommendation.Id });
         Assert.Equal(HttpStatusCode.BadRequest, missingKey.StatusCode);
         using var created = await Send(HttpMethod.Post, root, recommendation.Terms.DriverId, new { recommendationId = recommendation.Id }, "submit");

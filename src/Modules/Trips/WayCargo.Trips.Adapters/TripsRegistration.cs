@@ -27,6 +27,7 @@ public static class TripsRegistration
         services.AddScoped<TripPorts>();
         services.AddScoped<ITripSnapshotReader>(provider => provider.GetRequiredService<TripPorts>());
         services.AddScoped<ITripPlanPort>(provider => provider.GetRequiredService<TripPorts>());
+        services.AddScoped<IInitialTripPort>(provider => provider.GetRequiredService<TripPorts>());
         services.AddScoped<ITripOrderLifecyclePort>(provider => provider.GetRequiredService<TripPorts>());
         services.AddScoped<ITripReplanner, TripReplanner>();
         return services;

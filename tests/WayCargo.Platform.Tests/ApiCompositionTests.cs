@@ -27,6 +27,7 @@ using WayCargo.BuildingBlocks.Domain;
 using WayCargo.BuildingBlocks.Infrastructure;
 using WayCargo.BuildingBlocks.Persistence.Messaging;
 using WayCargo.Cargo.Contracts.V1;
+using WayCargo.Cargo.Infrastructure;
 using WayCargo.Cargo.Presentation;
 using WayCargo.Documents.Contracts.V1;
 using WayCargo.Documents.Application;
@@ -63,7 +64,7 @@ public sealed class ApiCompositionFactAttribute : FactAttribute
 }
 
 [Collection("API composition")]
-public sealed class ApiCompositionTests
+public sealed partial class ApiCompositionTests
 {
     private const string Password = "synthetic-password-42";
     private const string Root = "/api/v1";
@@ -388,6 +389,17 @@ public sealed class ApiCompositionTests
         var db = scope.ServiceProvider.GetRequiredService<NpgsqlDataSource>();
         var cards = scope.ServiceProvider.GetRequiredService<IMongoDatabase>()
             .GetCollection<CargoCardDocument>(MongoReadModels.CargoCollection);
+        // The catalog uses PostgreSQL for the entire page if any projection in it is missing or stale.
+        // Other API tests can leave undispatched outbox messages in the shared test database.
+        var source = scope.ServiceProvider.GetRequiredService<PostgresCargoCardSource>();
+        var pageCards = await source.ListPublishedCardsAsync(null, 101, default);
+        foreach (var card in pageCards.Where(card => card.Id != cargoId))
+        {
+            await cards.ReplaceOneAsync(row => row.Id == card.Id, new CargoCardDocument(card.Id, card.Version,
+                new(card.PickupLocality, card.DeliveryLocality, card.PickupEnd.UtcDateTime,
+                    card.DeliveryEnd.UtcDateTime, card.ExpiresAt.UtcDateTime,
+                    card.MassKg, card.VolumeM3, card.PriceAmount, card.Currency)), new ReplaceOptions { IsUpsert = true });
+        }
         var projection = new CargoCardDocument(cargoId, 2, new("Projected pickup", "Projected delivery",
             cargo.Pickup.Window.End.UtcDateTime, cargo.Delivery.Window.End.UtcDateTime,
             cargo.Pickup.Window.End.UtcDateTime, 250m, 1m, cargo.Price.Amount, "RUB"));
