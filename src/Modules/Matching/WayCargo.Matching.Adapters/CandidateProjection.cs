@@ -56,7 +56,7 @@ public sealed class CandidateProjection(NpgsqlDataSource db, ICargoReadService c
     }
 
     public async Task<List<CandidateKey>> PageAsync(TripSnapshot trip, VehicleSpecSnapshot vehicle,
-        CandidateKey? cursor, int count, double radius, CancellationToken ct)
+        CandidateKey? cursor, int count, CancellationToken ct)
     {
         var completed = trip.CurrentRoute.Stops.TakeWhile(s => s.Stop.State == StopState.Completed).Count();
         var lines = trip.CurrentRoute.Route.Lines.Skip(Math.Max(0, completed - 1)).ToArray();
@@ -98,7 +98,8 @@ public sealed class CandidateProjection(NpgsqlDataSource db, ICargoReadService c
             ("min", vehicle.OperatingRange?.MinCelsius), ("max", vehicle.OperatingRange?.MaxCelsius));
         Sql.Bind(cmd, ("kg", vehicle.MaxPayloadKg), ("volume", size is null ? decimal.MaxValue :
             (decimal)size.LengthMm * size.WidthMm * size.HeightMm / 1_000_000_000m),
-            ("start", trip.StartForCalculation), ("end", trip.LatestEnd), ("line", geojson), ("radius", radius),
+            ("start", trip.StartForCalculation), ("end", trip.LatestEnd), ("line", geojson),
+            ("radius", (double)trip.SearchRadiusMeters),
             ("window", cursor?.WindowEnd), ("id", cursor?.Id), ("count", count));
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         var result = new List<CandidateKey>(count);

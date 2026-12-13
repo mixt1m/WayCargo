@@ -16,6 +16,11 @@ type CostName = keyof Schemas["CostProfile"];
 export const MAX_STOPS = 20;
 const MAX_MINUTES = 10_080;
 const MAX_TRIP_MS = 365 * 86_400_000;
+export const DEFAULT_SEARCH_RADIUS_KM = 25;
+export const MIN_SEARCH_RADIUS_KM = 1;
+export const MAX_SEARCH_RADIUS_KM = 500;
+export const searchRadiusError = (value: string) => integer(value, MIN_SEARCH_RADIUS_KM, MAX_SEARCH_RADIUS_KM)
+  ? undefined : "Введите целое число от 1 до 500 км.";
 
 export const tripStates: Record<TripState, { label: string; tone: Tone }> = {
   Draft: { label: "Черновик", tone: "neutral" },
@@ -60,7 +65,7 @@ export type StopForm = PlaceForm & {
 export type RestForm = { key: string; start: string; end: string };
 export type TripFormValue = {
   vehicleId: string; departure: string; latestEnd: string; stops: StopForm[]; unavailable: RestForm[];
-  extraKm: string; extraMinutes: string; frozenMinutes: string; costs: Record<CostName, string>;
+  searchRadiusKm: string; extraKm: string; extraMinutes: string; frozenMinutes: string; costs: Record<CostName, string>;
 };
 
 export const emptyStop = (kind: StopKind): StopForm => ({
@@ -71,7 +76,7 @@ export const emptyRest = (): RestForm => ({ key: crypto.randomUUID(), start: "",
 
 export const emptyTrip = (vehicleId = ""): TripFormValue => ({
   vehicleId, departure: "", latestEnd: "", stops: [emptyStop("Start"), emptyStop("End")], unavailable: [],
-  extraKm: "50", extraMinutes: "120", frozenMinutes: "30",
+  searchRadiusKm: String(DEFAULT_SEARCH_RADIUS_KM), extraKm: "50", extraMinutes: "120", frozenMinutes: "30",
   costs: { litersPer100Km: "", rubPerLiter: "", operatingRubPerKm: "", drivingRubPerHour: "", serviceWaitRubPerHour: "" },
 });
 
@@ -91,6 +96,7 @@ export function toForm({ input }: Trip): TripFormValue {
     }),
     unavailable: input.unavailable.map(rest =>
       ({ key: crypto.randomUUID(), start: toLocalInput(rest.start, start), end: toLocalInput(rest.end, start) })),
+    searchRadiusKm: String(input.searchRadiusKm ?? DEFAULT_SEARCH_RADIUS_KM),
     extraKm: decimalInput((Number(input.maxExtraMeters) / 1000).toFixed(3)) || "0",
     extraMinutes: minutes(input.maxExtraSeconds), frozenMinutes: minutes(input.frozenHorizonSeconds),
     costs: Object.fromEntries(costNames.map(name => [name, decimalInput(input.costs?.[name])])) as TripFormValue["costs"],
@@ -139,6 +145,8 @@ export function validateTrip(form: TripFormValue): FormErrors {
     }
   });
 
+  const radiusError = searchRadiusError(form.searchRadiusKm);
+  if (radiusError) errors.searchRadiusKm = radiusError;
   if (!decimal(form.extraKm, 3, 0, 10_000)) errors.maxExtraMeters = "От 0 до 10 000 км.";
   if (!integer(form.extraMinutes, 0, MAX_MINUTES)) errors.maxExtraSeconds = `Целое число минут, до ${MAX_MINUTES}.`;
   if (!integer(form.frozenMinutes, 0, MAX_MINUTES)) errors.frozenHorizonSeconds = `Целое число минут, до ${MAX_MINUTES}.`;
@@ -161,6 +169,7 @@ export function toBody(form: TripFormValue): Schemas["TripInput"] {
       },
     })),
     unavailable: form.unavailable.map(rest => interval(rest, zone)!),
+    searchRadiusKm: Number(form.searchRadiusKm),
     maxExtraMeters: String(Math.round(Number(normalize(form.extraKm)) * 1000)),
     maxExtraSeconds: seconds(form.extraMinutes), frozenHorizonSeconds: seconds(form.frozenMinutes),
     costs: Object.fromEntries(costNames.map(name => [name, normalize(form.costs[name]) || null])) as Schemas["CostProfile"],

@@ -155,6 +155,26 @@ test("an empty list explains itself", async ({ page, context }) => {
   await expect(page.getByText("Подходящих грузов нет")).toBeVisible();
 });
 
+for (const initialState of ["Partial", "Completed", "Cancelled"] as const) {
+  test(`an open ${initialState} result drops its offer and pending action when the trip changes`, async ({ page, context }) => {
+    let state = job({ state: initialState, reason: initialState === "Partial" ? "Deadline" : null });
+    await backend(context, {
+      handle: (route, call) => call === `GET /matching-jobs/${jobId}` ? route.fulfill({ json: state, headers: { ETag: '"1"' } })
+        : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer], nextCursor: null } })
+        : basics[call] ? route.fulfill({ json: basics[call], headers: { ETag: '"2"' } }) : undefined,
+    });
+    await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
+    await page.getByRole("button", { name: "Откликнуться" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    state = job({ state: initialState === "Cancelled" ? "Cancelled" : "Failed", reason: "StaleVersion", version: "2" });
+    await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByText("Результаты устарели")).toBeVisible();
+    for (const name of ["Откликнуться", "Продолжить", "Отправить"]) {
+      await expect(page.getByRole("button", { name })).toHaveCount(0);
+    }
+  });
+}
+
 async function checkPage(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
   const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();

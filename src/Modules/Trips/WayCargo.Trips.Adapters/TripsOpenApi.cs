@@ -3,6 +3,9 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
 
+using WayCargo.Trips.Contracts.V1;
+using WayCargo.Trips.Domain;
+
 namespace WayCargo.Trips.Presentation;
 
 public static class TripsOpenApi
@@ -12,6 +15,18 @@ public static class TripsOpenApi
         options.AddSchemaTransformer((schema, context, _) =>
         {
             var owner = context.JsonPropertyInfo?.DeclaringType;
+            if ((owner == typeof(TripInput) || owner == typeof(ChangeTripSearchRadius)) &&
+                context.JsonPropertyInfo!.Name == "searchRadiusKm")
+            {
+                schema.Minimum = "1";
+                schema.Maximum = "500";
+                schema.MultipleOf = 1;
+                if (owner == typeof(TripInput))
+                {
+                    schema.Description = $"Defaults to {TripSearchRadius.DefaultKm} km on create. Omit on edit to preserve the stored radius.";
+                }
+            }
+
             if (owner?.Namespace?.StartsWith("WayCargo.", StringComparison.Ordinal) == true)
             {
                 var propertyType = context.JsonPropertyInfo!.PropertyType;

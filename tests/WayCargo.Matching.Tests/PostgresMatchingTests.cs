@@ -84,23 +84,29 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         foreach (var c in ports.Cargos.Values) await Project(c, 1, CargoState.Published);
         await Project(ports.Cargos[SearchTests.Id(14)], 2, CargoState.Cancelled);
         await Project(ports.Cargos[SearchTests.Id(14)], 1, CargoState.Published);
-        var keys = await index.PageAsync(ports.Trip, SearchTests.Vehicle, null, 10, 25000, default);
+        var keys = await index.PageAsync(ports.Trip, SearchTests.Vehicle, null, 10, default);
         Assert.Equal([SearchTests.Id(10), SearchTests.Id(11)], keys.Select(k => k.Id));
+        var oldTrip = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(ports.Trip, WireJson.Options))!.AsObject();
+        oldTrip.Remove("searchRadiusMeters");
+        var restored = oldTrip.Deserialize<TripSnapshot>(WireJson.Options)!;
+        Assert.Equal(25_000, restored.SearchRadiusMeters);
+        Assert.Equal(keys, await index.PageAsync(restored, SearchTests.Vehicle, null, 10, default));
+        await CheckRadiusAsync();
 
         var detourCargo = ports.Cargos[SearchTests.Id(10)];
         var detourMap = new DetourMap(detourCargo);
         var activeIndex = new CandidateProjection(db, ports, detourMap);
-        var activeTrip = ports.Trip with { State = TripState.Active, Version = 2,
+        var activeTrip = ports.Trip with { State = TripState.Active, Version = 2, SearchRadiusMeters = 1000,
             OriginForCalculation = new(54, 36),
             CurrentRoute = ports.Trip.CurrentRoute with { Stops = ports.Trip.CurrentRoute.Stops.SetItem(0,
                 ports.Trip.CurrentRoute.Stops[0] with { Stop = ports.Trip.CurrentRoute.Stops[0].Stop with
                     { State = StopState.Completed, ActualAt = SearchTests.Start } }) } };
         // Both candidate endpoints lie on the road detour, away from the straight chord to the old line.
-        var detourKeys = await activeIndex.PageAsync(activeTrip, SearchTests.Vehicle, null, 10, 10, default);
+        var detourKeys = await activeIndex.PageAsync(activeTrip, SearchTests.Vehicle, null, 10, default);
         Assert.Contains(detourKeys, k => k.Id == detourCargo.Id);
-        await activeIndex.PageAsync(activeTrip, SearchTests.Vehicle, null, 10, 10, default);
+        await activeIndex.PageAsync(activeTrip, SearchTests.Vehicle, null, 10, default);
         Assert.Equal(1, detourMap.Calls);
-        await activeIndex.PageAsync(activeTrip with { Version = 3 }, SearchTests.Vehicle, null, 10, 10, default);
+        await activeIndex.PageAsync(activeTrip with { Version = 3 }, SearchTests.Vehicle, null, 10, default);
         Assert.Equal(2, detourMap.Calls);
 
         var commandKey = Guid.NewGuid().ToString();
@@ -132,9 +138,10 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         var partial = await jobs.JobAsync(job, driver, default);
         Assert.Equal("Partial", partial.State);
         Assert.Equal(1, partial.Processed);
-        ports.Trip = ports.Trip with { Version = 2 };
+        await SetLegacyRadiusAsync(25_000);
+        ports.Trip = ports.Trip with { Version = 2, SearchRadiusMeters = 100_000 };
         Assert.Equal(ErrorCodes.StaleVersion, (await Assert.ThrowsAsync<ContractFailure>(() => Continue(partial))).Code);
-        ports.Trip = ports.Trip with { Version = 1 };
+        ports.Trip = ports.Trip with { Version = 1, SearchRadiusMeters = 25_000 };
         await Continue(partial);
         // A dead worker lost its connection after claiming and before publishing a result.
         await using (var abandon = db.CreateCommand("""
@@ -156,6 +163,12 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         Assert.NotNull(await jobs.GetAsync(page[0].Id, driver, default));
         Assert.Null(await jobs.GetAsync(page[0].Id, Guid.NewGuid(), default));
         await CheckHttpAsync(jobs, driver, job, page[0].Id);
+        await SetLegacyRadiusAsync(25_001);
+        Assert.Empty(await jobs.PageAsync(job, driver, null, 10, default));
+        Assert.Null(await jobs.GetCurrentAsync(page[0].Id, driver, default));
+        Assert.Equal(ErrorCodes.StaleVersion, (await Assert.ThrowsAsync<ContractFailure>(
+            () => jobs.GetAsync(page[0].Id, driver, default))).Code);
+        await SetLegacyRadiusAsync(25_000);
 
         commandKey = Guid.NewGuid().ToString();
         var cancelled = await Start();
@@ -206,8 +219,87 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         output.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"postgres jobs=30 warmup=3 candidates=2 p50={durations[14]:F3}ms p95={durations[28]:F3}ms p99={durations[29]:F3}ms"));
 
+        commandKey = Guid.NewGuid().ToString();
+        var racing = await Start();
+        map.Block();
+        var oldPass = handler.HandleAsync(new(racing.Id), default);
+        await map.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var previousTrip = ports.Trip;
+        var revisedTrip = previousTrip with { Version = previousTrip.Version + 1, SearchRadiusMeters = 100_000 };
+        ports.Trip = revisedTrip;
+        Assert.Equal(ErrorCodes.StaleVersion, (await jobs.JobAsync(job, driver, default)).Reason);
+        Assert.Empty(await jobs.PageAsync(job, driver, null, 10, default));
+        Assert.Null(await jobs.GetCurrentAsync(page[0].Id, driver, default));
+        var oldPartial = await jobs.JobAsync(retry.Id, driver, default);
+        Assert.Equal(ErrorCodes.StaleVersion, (await Assert.ThrowsAsync<ContractFailure>(() => Continue(oldPartial))).Code);
+        map.Resume();
+        await oldPass;
+        Assert.Equal(0, (await jobs.JobAsync(racing.Id, driver, default)).Processed);
+        await using (var connection = await db.OpenConnectionAsync())
+        await using (var transaction = await connection.BeginTransactionAsync())
+        {
+            await new RecommendationInvalidation().InvalidateTripAsync(revisedTrip.Id, driver, revisedTrip.Version,
+                transaction, default);
+            await transaction.CommitAsync();
+        }
+        Assert.Null(await jobs.GetCurrentAsync(page[0].Id, driver, default));
+        Assert.Equal(ErrorCodes.StaleVersion, (await Assert.ThrowsAsync<ContractFailure>(
+            () => jobs.GetAsync(page[0].Id, driver, default))).Code);
+        Assert.Equal(ErrorCodes.PreconditionFailed,
+            (await Assert.ThrowsAsync<ContractFailure>(() => Continue(oldPartial))).Code);
+
         Task<JobView> Continue(JobView view) => jobs.CommandAsync(driver, view.Id, "continue", Guid.NewGuid().ToString(),
             view.Version.ToString(), v => v == view.Version ? null : new(ErrorCodes.PreconditionFailed), default);
+        async Task SetLegacyRadiusAsync(int meters)
+        {
+            await using var legacy = db.CreateCommand("""
+                UPDATE matching.jobs SET settings=jsonb_set(settings,'{budget,radiusMeters}',to_jsonb($2::int))
+                WHERE id=$1
+                """);
+            legacy.Parameters.Add(new NpgsqlParameter { Value = job });
+            legacy.Parameters.Add(new NpgsqlParameter { Value = meters });
+            await legacy.ExecuteNonQueryAsync();
+        }
+        async Task CheckRadiusAsync()
+        {
+            (int Pickup, int Dropoff)[] distances = [(25000, 25000), (25000, 25001), (25000, 450000), (500001, 25000)];
+            foreach (var (distance, indexOfDistance) in distances.Select((distance, i) => (distance, i)))
+            {
+                var cargo = SearchTests.Cargo(40 + indexOfDistance);
+                ports.Cargos.Add(cargo.Id, cargo);
+                await Project(cargo, 1, CargoState.Published);
+                await using var shift = db.CreateCommand("""
+                    UPDATE matching.cargo_candidates SET
+                      pickup=ST_Project('SRID=4326;POINT(37 55)'::geography,$2,-pi()/2),
+                      dropoff=ST_Project('SRID=4326;POINT(37 55)'::geography,$3,-pi()/2)
+                    WHERE cargo_id=$1
+                    """);
+                shift.Parameters.Add(new NpgsqlParameter { Value = cargo.Id });
+                shift.Parameters.Add(new NpgsqlParameter { Value = (double)distance.Pickup });
+                shift.Parameters.Add(new NpgsqlParameter { Value = (double)distance.Dropoff });
+                await shift.ExecuteNonQueryAsync();
+            }
+            await AssertIds(25_000, 10, 11, 40);
+            await AssertIds(100_000, 10, 11, 40, 41);
+            await AssertIds(500_000, 10, 11, 40, 41, 42);
+            foreach (int n in new[] { 40, 41, 42, 43 })
+                await Project(ports.Cargos[SearchTests.Id(n)], 2, CargoState.Cancelled);
+
+            async Task AssertIds(int meters, params int[] expected)
+            {
+                var trip = ports.Trip with { SearchRadiusMeters = meters };
+                List<Guid> ids = [];
+                CandidateKey? cursor = null;
+                while (true)
+                {
+                    var batch = await index.PageAsync(trip, SearchTests.Vehicle, cursor, 2, default);
+                    if (batch.Count == 0) break;
+                    ids.AddRange(batch.Select(key => key.Id));
+                    cursor = batch[^1];
+                }
+                Assert.Equal(expected.Select(SearchTests.Id), ids);
+            }
+        }
         async Task Project(CargoSnapshot c, long version, CargoState state)
         {
             await using var connection = await db.OpenConnectionAsync();

@@ -17,6 +17,7 @@ import { timeZoneLabel } from "@/lib/time-zones";
 import { useFormErrors, type FormErrors } from "@/lib/use-form-errors";
 import { api } from "@/session/session";
 import { loadTrip, tripFailure, type LoadedTrip } from "./trip-api";
+import { SearchRadiusField } from "./search-radius-field";
 import {
   costLabels, emptyRest, emptyStop, emptyTrip, isChangeable, MAX_STOPS, stopKinds, toBody, toForm, validateTrip,
   type RestForm, type StopForm, type TripFormValue,
@@ -69,8 +70,18 @@ function TripForm({ vehicles, initial }: { vehicles: Vehicle[]; initial?: Loaded
     setBusy(true);
     try {
       const body = toBody(form);
+      const original = initial && toBody(toForm(initial.trip));
+      const { searchRadiusKm, ...otherFields } = body;
+      const radiusChanged = searchRadiusKm !== original?.searchRadiusKm;
       const { data } = readApiResponse(id
-        ? await api.PATCH("/api/v1/trips/{id}", { params: { path: { id }, header: { "If-Match": etag! } }, body })
+        ? original && radiusChanged &&
+          JSON.stringify({ ...body, searchRadiusKm: original.searchRadiusKm }) === JSON.stringify(original)
+          ? await api.PATCH("/api/v1/trips/{id}/search-radius", {
+            params: { path: { id }, header: { "If-Match": etag! } }, body: { searchRadiusKm: Number(searchRadiusKm) },
+          })
+          : await api.PATCH("/api/v1/trips/{id}", {
+            params: { path: { id }, header: { "If-Match": etag! } }, body: radiusChanged ? body : otherFields,
+          })
         : await api.POST("/api/v1/trips", { params: { header: commandHeaders(commandKey(body)) }, body }));
       router.push(`/carrier/trips/${data!.id}`);
     } catch (error) {
@@ -131,6 +142,8 @@ function TripForm({ vehicles, initial }: { vehicles: Vehicle[]; initial?: Loaded
     </Card>
     <Card className="panel form" role="group" aria-labelledby="matching-title">
       <div><h2 id="matching-title">Попутные грузы</h2><p className="muted text-small">Насколько можно отклониться от маршрута ради груза</p></div>
+      <SearchRadiusField value={form.searchRadiusKm} error={errors.searchRadiusKm}
+        onChange={searchRadiusKm => change({ searchRadiusKm })} />
       <div className="form-row">
         {([["maxExtraMeters", "extraKm", "Крюк до, км"], ["maxExtraSeconds", "extraMinutes", "Лишнее время до, мин"], ["frozenHorizonSeconds", "frozenMinutes", "Не менять ближайшие, мин"]] as const).map(([path, name, label]) =>
           <FormField key={path} id={path} label={label} error={errors[path]}>

@@ -57,6 +57,86 @@ public sealed partial class PostgresTripsTests
     private const string Trips = "/api/v1/trips";
 
     [TripsPostgresFact]
+    public async Task SearchRadiusSupportsLegacySnapshotsAndConditionalWrites()
+    {
+        await using var app = await StartAsync();
+        var ports = app.Services.GetRequiredService<TestPorts>();
+        var db = app.Services.GetRequiredService<NpgsqlDataSource>();
+        using var client = new HttpClient { BaseAddress = new(app.Urls.Single()) };
+        var oldInput = System.Text.Json.Nodes.JsonNode.Parse(
+            JsonSerializer.Serialize(TripTests.Spec(ports.Vehicle), WireJson.Options))!.AsObject();
+        oldInput.Remove("searchRadiusKm");
+        using var created = await SendAsync(client, HttpMethod.Post, Trips, ports.Driver, oldInput, "radius-create");
+        var draft = await ReadAsync(created, HttpStatusCode.Created);
+        Assert.Equal(25, draft.Input.SearchRadiusKm);
+        string path = created.Headers.Location!.ToString();
+
+        await using (var age = db.CreateCommand("""
+            UPDATE trips.trips SET snapshot=snapshot #- '{input,searchRadiusKm}' WHERE id=$1
+            """))
+        {
+            age.Parameters.Add(new NpgsqlParameter { Value = draft.Id });
+            await age.ExecuteNonQueryAsync();
+        }
+        using var legacy = await SendAsync(client, HttpMethod.Get, path, ports.Driver);
+        Assert.Equal(25, (await ReadAsync(legacy, HttpStatusCode.OK)).Input.SearchRadiusKm);
+        await StatusAsync(client, HttpMethod.Patch, path + "/search-radius", ports.Driver, (HttpStatusCode)428);
+        using var foreign = await Change(100, 1, ports.Other);
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+
+        foreach (var invalid in new object?[] { null, 1.5, 0, -1, 501, "100", true })
+        {
+            oldInput["searchRadiusKm"] = JsonSerializer.SerializeToNode(invalid);
+            using var invalidCreate = await SendAsync(client, HttpMethod.Post, Trips, ports.Driver, oldInput, "invalid");
+            using var invalidEdit = await SendAsync(client, HttpMethod.Patch, path, ports.Driver, oldInput, version: 1);
+            using var invalidChange = await Change(invalid, 1);
+            var status = invalid is int ? HttpStatusCode.UnprocessableEntity : HttpStatusCode.BadRequest;
+            Assert.All(new[] { invalidCreate, invalidEdit, invalidChange }, reply => Assert.Equal(status, reply.StatusCode));
+        }
+        using var missing = await SendAsync(client, HttpMethod.Patch, path + "/search-radius", ports.Driver, new { }, version: 1);
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        using var one = await Change(1, 1);
+        Assert.Equal(1, (await ReadAsync(one, HttpStatusCode.OK)).Input.SearchRadiusKm);
+        using var same = await Change(1, 2);
+        Assert.Equal(one.Headers.ETag, same.Headers.ETag);
+
+        var concurrent = await Task.WhenAll(Change(500, 2), Change(100, 2));
+        using var winner = Assert.Single(concurrent, reply => reply.StatusCode == HttpStatusCode.OK);
+        using var loser = Assert.Single(concurrent, reply => reply.StatusCode == HttpStatusCode.PreconditionFailed);
+        var changed = await ReadAsync(winner, HttpStatusCode.OK);
+        int saved = changed.Input.SearchRadiusKm;
+        using var otherBoundary = await Change(saved == 500 ? 100 : 500, changed.Version);
+        changed = await ReadAsync(otherBoundary, HttpStatusCode.OK);
+        saved = changed.Input.SearchRadiusKm;
+        var edit = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(changed.Input, WireJson.Options))!.AsObject();
+        edit.Remove("searchRadiusKm");
+        edit["maxExtraMeters"] = "50001";
+        using var updated = await SendAsync(client, HttpMethod.Patch, path, ports.Driver, edit, version: changed.Version);
+        var edited = await ReadAsync(updated, HttpStatusCode.OK);
+        Assert.Equal(saved, edited.Input.SearchRadiusKm);
+
+        using var plannedResponse = await SendAsync(client, HttpMethod.Post, path + "/plan", ports.Driver,
+            key: "radius-plan", version: edited.Version);
+        var planned = await ReadAsync(plannedResponse, HttpStatusCode.OK);
+        using var plannedEdit = await SendAsync(client, HttpMethod.Patch, path, ports.Driver,
+            planned.Input with { SearchRadiusKm = 25 }, version: planned.Version);
+        var plannedChanged = await ReadAsync(plannedEdit, HttpStatusCode.OK);
+        Assert.Equal(25, plannedChanged.Input.SearchRadiusKm);
+        Assert.Equal(WireJson.Sha256(planned.Plan), WireJson.Sha256(plannedChanged.Plan));
+        Assert.Equal(1, ports.RouteCalls);
+
+        using var cancelled = await SendAsync(client, HttpMethod.Post, path + "/cancel", ports.Driver,
+            key: "radius-cancel", version: plannedChanged.Version);
+        var cancelledTrip = await ReadAsync(cancelled, HttpStatusCode.OK);
+        using var afterCancel = await Change(100, cancelledTrip.Version);
+        Assert.Equal(HttpStatusCode.Conflict, afterCancel.StatusCode);
+
+        Task<HttpResponseMessage> Change(object? value, long version, Guid? actor = null) =>
+            SendAsync(client, HttpMethod.Patch, path + "/search-radius", actor ?? ports.Driver,
+                new { SearchRadiusKm = value }, version: version);
+    }
+
+    [TripsPostgresFact]
     public async Task HttpLifecycleChecksAccessReplaysPersistsPlanAndProtectsVehicle()
     {
         await using var app = await StartAsync();
@@ -123,6 +203,9 @@ public sealed partial class PostgresTripsTests
                 HttpStatusCode.OK, $"stop-{index}", 3 + index);
         }
         await StatusAsync(client, HttpMethod.Post, path + "/finish", id, HttpStatusCode.OK, "finish", 5);
+        using var afterFinish = await SendAsync(client, HttpMethod.Patch, path + "/search-radius", id,
+            new { SearchRadiusKm = 100 }, version: 6);
+        Assert.Equal(HttpStatusCode.Conflict, afterFinish.StatusCode);
 
         using var list = await SendAsync(client, HttpMethod.Get, Trips + "/mine?limit=1", id);
         var page = (await list.Content.ReadFromJsonAsync<TripPage>(WireJson.Options))!;
@@ -260,6 +343,19 @@ public sealed partial class PostgresTripsTests
         await Complete(committed.Version, pickup);
         var loaded = (await reader.GetAsync(started.Id, ReadMode.Snapshot, default))!;
         Assert.Equal(placement, Assert.Single(loaded.Onboard));
+        using var client = new HttpClient { BaseAddress = new(app.Urls.Single()) };
+        var path = $"{Trips}/{started.Id}/search-radius";
+        int routeCalls = ports.RouteCalls;
+        using var radius = await SendAsync(client, HttpMethod.Patch, path, ports.Driver,
+            new { SearchRadiusKm = 500 }, version: loaded.Version);
+        var active = await ReadAsync(radius, HttpStatusCode.OK);
+        Assert.Equal(500, active.Input.SearchRadiusKm);
+        Assert.Equal(routeCalls, ports.RouteCalls);
+        var afterRadius = (await reader.GetAsync(started.Id, ReadMode.Snapshot, default))!;
+        Assert.Equal(500_000, afterRadius.SearchRadiusMeters);
+        Assert.Equal(WireJson.Sha256(loaded with { Version = afterRadius.Version, SearchRadiusMeters = 500_000 }),
+            WireJson.Sha256(afterRadius));
+        loaded = afterRadius;
         await Assert.ThrowsAsync<ContractFailure>(() => replanner.WithoutOrderAsync(loaded, ports.Spec, orderId, default));
         await Assert.ThrowsAsync<ContractFailure>(() => Complete(loaded.Version, pickup));
         await Complete(loaded.Version, delivery);

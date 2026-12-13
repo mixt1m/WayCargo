@@ -1309,6 +1309,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/trips/{id}/search-radius": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["TripsChangeSearchRadius"];
+        trace?: never;
+    };
     "/api/v1/trips/{id}/stops/{stopId}/complete": {
         parameters: {
             query?: never;
@@ -1698,6 +1714,10 @@ export interface components {
             place: components["schemas"]["Place"];
             serviceSeconds: string;
             window: components["schemas"]["Window"];
+        };
+        ChangeTripSearchRadius: {
+            /** Format: int32 */
+            searchRadiusKm: number;
         };
         Commitment: {
             cargo: components["schemas"]["CargoSnapshot"];
@@ -2390,6 +2410,11 @@ export interface components {
             maxExtraMeters: string;
             /** @default 7200 */
             maxExtraSeconds: string;
+            /**
+             * Format: int32
+             * @description Defaults to 25 km on create. Omit on edit to preserve the stored radius.
+             */
+            searchRadiusKm?: number;
             stops: components["schemas"]["ImmutableArrayOfStopInput"];
             unavailable: components["schemas"]["ImmutableArrayOfWindow"];
             /** Format: uuid */
@@ -7667,6 +7692,7 @@ export interface operations {
                  *       "vehicleId": "019ac811-eeee-7000-8000-000000000001",
                  *       "departure": "2026-12-09T10:00:00Z",
                  *       "latestEnd": "2026-12-09T14:00:00Z",
+                 *       "searchRadiusKm": 25,
                  *       "unavailable": [],
                  *       "stops": [
                  *         {
@@ -8708,6 +8734,150 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ReplanTrip"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description Strong ETag for this trip version. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trip"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    TripsChangeSearchRadius: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Strong ETag for the current trip version. */
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "searchRadiusKm": 100
+                 *     }
+                 */
+                "application/json": components["schemas"]["ChangeTripSearchRadius"];
             };
         };
         responses: {

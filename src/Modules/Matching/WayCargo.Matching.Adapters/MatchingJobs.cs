@@ -50,6 +50,23 @@ public sealed class MatchingAccess(IActorReader actors, ITripSnapshotReader trip
             eligibility.DriverDocumentId == eligibility.VehicleDocumentId)
             throw new ContractFailure(ErrorCodes.Forbidden);
     }
+
+    public async Task<bool> IsCurrentAsync(Guid driver, Guid tripId, long tripVersion, long vehicleVersion,
+        double? legacyRadius, CancellationToken ct)
+    {
+        try
+        {
+            var trip = await trips.GetAsync(tripId, ReadMode.Snapshot, ct);
+            return trip is not null && trip.DriverId == driver && trip.Version == tripVersion &&
+                (!legacyRadius.HasValue || legacyRadius == trip.SearchRadiusMeters) &&
+                await vehicles.GetAsync(trip.VehicleId, ReadMode.Snapshot, ct) is { Active: true } vehicle &&
+                vehicle.DriverId == driver && vehicle.Version == vehicleVersion;
+        }
+        catch (ContractFailure e) when (e.Code is ErrorCodes.StaleVersion or ErrorCodes.StateConflict)
+        {
+            return false;
+        }
+    }
 }
 
 public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMatchingOutbox outbox)
@@ -96,21 +113,27 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
         }
         else
         {
-            command.CommandText = $"SELECT {Columns},trip_version,vehicle_version FROM matching.jobs WHERE id=@id AND driver_id=@driver FOR UPDATE";
+            command.CommandText = $$"""
+                SELECT {{Columns}},trip_version,vehicle_version,(settings #>> '{budget,radiusMeters}')::double precision
+                FROM matching.jobs WHERE id=@id AND driver_id=@driver FOR UPDATE
+                """;
             JobView existing;
             long tripVersion, vehicleVersion;
+            double? legacyRadius;
             await using (var reader = await command.ExecuteReaderAsync(ct))
             {
                 if (!await reader.ReadAsync(ct)) throw new ContractFailure(ErrorCodes.NotFound);
                 existing = Read(reader);
                 tripVersion = reader.GetInt64(7);
                 vehicleVersion = reader.GetInt64(8);
+                legacyRadius = reader.IsDBNull(9) ? null : reader.GetDouble(9);
             }
             if (checkVersion(existing.Version) is { } error) throw new ContractFailure(error.Code);
             if (action == "continue" && existing.State == "Partial")
             {
                 var (trip, vehicle) = await access.InputsAsync(driver, existing.TripId, ct);
-                if (trip.Version != tripVersion || vehicle.Version != vehicleVersion)
+                if (trip.Version != tripVersion || vehicle.Version != vehicleVersion ||
+                    legacyRadius is { } radius && radius != trip.SearchRadiusMeters)
                     throw new ContractFailure(ErrorCodes.StaleVersion);
             }
             else if (action != "cancel" || existing.State is not ("Queued" or "Running" or "Partial"))
@@ -136,10 +159,29 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
     public async Task<JobView> JobAsync(Guid id, Guid driver, CancellationToken ct)
     {
         await access.DriverAsync(driver, ct);
-        await using var cmd = db.CreateCommand($"SELECT {Columns} FROM matching.jobs WHERE id=@id AND driver_id=@driver");
+        await using var cmd = db.CreateCommand($$"""
+            SELECT {{Columns}},trip_version,vehicle_version,inputs_invalidated,
+              (settings #>> '{budget,radiusMeters}')::double precision
+            FROM matching.jobs WHERE id=@id AND driver_id=@driver
+            """);
         Sql.Bind(cmd, ("id", id), ("driver", driver));
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? Read(reader) : throw new ContractFailure(ErrorCodes.NotFound);
+        JobView job;
+        long tripVersion, vehicleVersion;
+        bool invalidated;
+        double? legacyRadius;
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            if (!await reader.ReadAsync(ct)) throw new ContractFailure(ErrorCodes.NotFound);
+            job = Read(reader);
+            tripVersion = reader.GetInt64(7);
+            vehicleVersion = reader.GetInt64(8);
+            invalidated = reader.GetBoolean(9);
+            legacyRadius = reader.IsDBNull(10) ? null : reader.GetDouble(10);
+        }
+
+        if (invalidated || !await access.IsCurrentAsync(driver, job.TripId, tripVersion, vehicleVersion, legacyRadius, ct))
+            return job with { State = job.State == "Cancelled" ? job.State : "Failed", Reason = ErrorCodes.StaleVersion };
+        return job;
     }
 
     public Task<RecommendationSnapshot?> GetAsync(Guid recommendationId, Guid driverId, CancellationToken ct) =>
@@ -152,19 +194,38 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
         bool currentOnly, CancellationToken ct)
     {
         await using var cmd = db.CreateCommand("""
-            SELECT r.snapshot FROM matching.recommendations r JOIN matching.jobs j ON j.id=r.job_id
+            SELECT r.snapshot,(j.settings #>> '{budget,radiusMeters}')::double precision
+            FROM matching.recommendations r JOIN matching.jobs j ON j.id=r.job_id
             WHERE r.id=@id AND j.driver_id=@driver AND (NOT @current OR NOT j.inputs_invalidated)
             """);
         Sql.Bind(cmd, ("id", recommendationId), ("driver", driverId), ("current", currentOnly));
-        return await cmd.ExecuteScalarAsync(ct) is string json
-            ? JsonSerializer.Deserialize<RecommendationSnapshot>(json, WireJson.Options) : null;
+        RecommendationSnapshot recommendation;
+        double? legacyRadius;
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            if (!await reader.ReadAsync(ct)) return null;
+            recommendation = JsonSerializer.Deserialize<RecommendationSnapshot>(reader.GetString(0), WireJson.Options)!;
+            legacyRadius = reader.IsDBNull(1) ? null : reader.GetDouble(1);
+        }
+
+        // Existing submissions carry their own snapshot. An old corridor in job settings must still be checked
+        // on new submissions, in addition to the version check Orders performs under its locks.
+        if ((currentOnly || legacyRadius.HasValue) &&
+            !await access.IsCurrentAsync(driverId, recommendation.Terms.TripId,
+                recommendation.Inputs.TripVersion, recommendation.Inputs.VehicleVersion, legacyRadius, ct))
+        {
+            if (currentOnly) return null;
+            throw new ContractFailure(ErrorCodes.StaleVersion, recommendationId);
+        }
+        return recommendation;
     }
 
     public async Task<List<RecommendationSummary>> PageAsync(Guid job, Guid driver, Guid? after,
         int limit, CancellationToken ct)
     {
-        await JobAsync(job, driver, ct);
         if (limit is < 1 or > 100) throw new ContractFailure(ErrorCodes.BadRequest);
+        var view = await JobAsync(job, driver, ct);
+        if (view.Reason == ErrorCodes.StaleVersion) return [];
         await using var cmd = db.CreateCommand("""
             SELECT summary FROM matching.recommendations r WHERE job_id=@job AND
               EXISTS (SELECT 1 FROM matching.jobs j WHERE j.id=r.job_id AND NOT j.inputs_invalidated) AND
@@ -174,10 +235,12 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
             ORDER BY profit DESC NULLS LAST,extra_seconds,extra_meters,cargo_id,id LIMIT @limit
             """);
         Sql.Bind(cmd, ("job", job), ("after", after), ("limit", limit + 1));
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
         List<RecommendationSummary> page = [];
-        while (await reader.ReadAsync(ct))
-            page.Add(JsonSerializer.Deserialize<RecommendationSummary>(reader.GetString(0), WireJson.Options)!);
-        return page;
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+                page.Add(JsonSerializer.Deserialize<RecommendationSummary>(reader.GetString(0), WireJson.Options)!);
+        }
+        return page.Count != 0 && (await JobAsync(job, driver, ct)).Reason == ErrorCodes.StaleVersion ? [] : page;
     }
 }

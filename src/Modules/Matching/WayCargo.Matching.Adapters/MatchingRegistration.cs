@@ -23,8 +23,7 @@ public static class MatchingRegistration
         budget ??= new();
         limits ??= new();
         if (budget.BatchSize is < 1 or > 200 || budget.Candidates is < 1 or > 1000 ||
-            budget.DeadlineSeconds is < 1 or > 300 || !double.IsFinite(budget.RadiusMeters) ||
-            budget.RadiusMeters is <= 0 or > 100000 || limits.FinalVariants is < 1 or > 100 ||
+            budget.DeadlineSeconds is < 1 or > 300 || limits.FinalVariants is < 1 or > 100 ||
             limits.MatrixCells is < 1 or > 1000 || limits.PackingExpansions is < 1 or > 1000000 ||
             limits.RecommendationTtlSeconds is < 1 or > 86400 || limits.MaxRoutingStops is < 2 or > 50)
             throw new ArgumentOutOfRangeException(nameof(budget));

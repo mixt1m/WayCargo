@@ -23,7 +23,7 @@ import { useCargo } from "./use-cargo";
 const POLL_MS = 2000;
 const RETRY_MS = 5000;
 
-// Follows the job until it stops. Results appear while it runs, because each suitable cargo is saved at once.
+// Keep checking completed and partial jobs while their results are open.
 function useJob(id: string | undefined) {
   const [state, setState] = useState<{ id: string; job: Job; page: CursorPage<Recommendation> }>();
   const [failure, setFailure] = useState<{ id: string; text: string }>();
@@ -34,16 +34,21 @@ function useJob(id: string | undefined) {
     const controller = new AbortController();
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout>;
-    let seen: number | undefined;
+    let seen: string | undefined;
     const poll = async () => {
       try {
         const { job } = await loadJob(id, signal);
-        const page = !isRunning(job) || job.processed !== seen ? await loadRecommendations(id, undefined, signal) : undefined;
+        const revision = `${job.state}/${job.processed}`;
+        const stale = job.reason === "StaleVersion";
+        const page = stale ? { items: [], nextCursor: null }
+          : revision !== seen ? await loadRecommendations(id, undefined, signal) : undefined;
         if (signal.aborted) return;
-        seen = job.processed;
+        seen = revision;
         setState(previous => ({ id, job, page: page ?? (previous?.id === id ? previous.page : { items: [], nextCursor: null }) }));
         setFailure(undefined);
-        if (isRunning(job)) timer = setTimeout(() => void poll(), POLL_MS);
+        if (!stale && (job.state !== "Cancelled" || foundCount(job) > 0)) {
+          timer = setTimeout(() => void poll(), isRunning(job) ? POLL_MS : RETRY_MS);
+        }
       } catch (error) {
         if (signal.aborted) return;
         setFailure({ id, text: errorMessage(error) });
@@ -61,7 +66,8 @@ function useJob(id: string | undefined) {
     failure: failure?.id === id ? failure?.text : undefined,
     refresh: useCallback(() => setAttempt(value => value + 1), []),
     append: (next: CursorPage<Recommendation>) => setState(previous => previous && previous.id === id
-      ? { ...previous, page: { items: [...previous.page.items, ...next.items], nextCursor: next.nextCursor } } : previous),
+        && previous.job.reason !== "StaleVersion"
+        ? { ...previous, page: { items: [...previous.page.items, ...next.items], nextCursor: next.nextCursor } } : previous),
   };
 }
 
@@ -84,9 +90,10 @@ export function TripSearch({ tripId, jobId, onStart, children }: {
     try {
       await action();
     } catch (error) {
+      if (error instanceof HttpError && (error.problem?.code === "StaleVersion" || error.problem?.code === "PreconditionFailed")) refresh();
       setFailure(tripFailure(error, {
         StateConflict: "Подбор сейчас недоступен. Рейс должен быть запланирован или в пути, а машина — включена.",
-        StaleVersion: "Рейс или машина изменились. Пересчитайте маршрут рейса и начните новый поиск.",
+        StaleVersion: "Рейс или машина изменились. Начните новый поиск.",
       }));
     }
     setBusy(false);
@@ -116,10 +123,10 @@ export function TripSearch({ tripId, jobId, onStart, children }: {
         </div>
         <Details key={current.id} jobId={job.id} id={current.id} trip={loaded?.trip} applied={applied} onApplied={setApplied} />
       </div>
-      : !running && <Card>{foundCount(job) > 0
+      : !running && <Card>{job.reason === "StaleVersion" || foundCount(job) > 0
         ? <EmptyState title="Результаты устарели"><p>Рейс или машина изменились после поиска. Начните новый.</p></EmptyState>
         : job.state !== "Completed" ? <EmptyState title="Пока ничего не нашлось"><p>Проверены не все грузы.</p></EmptyState>
-        : <EmptyState title="Подходящих грузов нет"><p>Попробуйте позже или увеличьте допустимый крюк и время в рейсе.</p></EmptyState>}</Card>)}
+        : <EmptyState title="Подходящих грузов нет"><p>Попробуйте позже или проверьте параметры подбора в рейсе.</p></EmptyState>}</Card>)}
   </div>;
 }
 

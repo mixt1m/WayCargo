@@ -7,10 +7,11 @@ using WayCargo.Trips.Domain;
 
 namespace WayCargo.Trips.Application;
 
-public enum TripAction { Create, Edit, Plan, Activate, Replan, Finish, Cancel, CompleteStop }
+public enum TripAction { Create, Edit, Plan, Activate, Replan, Finish, Cancel, CompleteStop, ChangeSearchRadius }
 
 public sealed record TripCommand(TripAction Action, Guid? Id, string? Key, string? VersionHeader,
-    Func<long, Error?> CheckVersion, TripInput? Input = null, OperationalBase? Base = null, Guid? StopId = null)
+    Func<long, Error?> CheckVersion, TripInput? Input = null, OperationalBase? Base = null, Guid? StopId = null,
+    int? SearchRadiusKm = null)
     : ICommand<Trip>;
 
 public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors, IVehicleReadService vehicles,
@@ -22,7 +23,7 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
     {
         var driver = await TripQueries.DriverAsync(currentActor, actors, ReadMode.Snapshot, ct);
         var request = command.Key is null ? null : new TripRequest(driver, $"trips.{command.Action}", command.Key,
-            fingerprint.Sha256(new { command.Id, command.VersionHeader, command.Input, command.Base, command.StopId }));
+            RequestHash(command));
         if (request is not null && await scope.FindReplayAsync(request, ct) is { } previous)
         {
             return Replay(previous, request);
@@ -50,12 +51,23 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
         {
             TripAction.Create => Trip.Create(driver, command.Input ?? throw new ContractFailure(ErrorCodes.InvalidInput)),
             TripAction.Edit => current!.Edit(command.Input ?? throw new ContractFailure(ErrorCodes.InvalidInput)),
+            TripAction.ChangeSearchRadius => current!.ChangeSearchRadius(
+                command.SearchRadiusKm ?? throw new ContractFailure(ErrorCodes.InvalidInput)),
             _ => current!
         };
-        bool editPlanned = command.Action == TripAction.Edit && edited.State == TripState.Planned;
+        bool radiusOnly = command.Action == TripAction.ChangeSearchRadius ||
+            command.Action == TripAction.Edit && command.Input!.HasSearchRadius &&
+            fingerprint.Sha256(edited.Input with { SearchRadiusKm = current!.Input.SearchRadiusKm }) ==
+            fingerprint.Sha256(current.Input);
+        if (radiusOnly)
+        {
+            edited = current!.ChangeSearchRadius(edited.Input.SearchRadiusKm);
+        }
+
+        bool editPlanned = !radiusOnly && command.Action == TripAction.Edit && edited.State == TripState.Planned;
         bool calculate = command.Action is TripAction.Plan or TripAction.Replan || editPlanned;
-        bool needsVehicle = command.Action is TripAction.Create or TripAction.Edit or TripAction.Plan or
-            TripAction.Replan or TripAction.Activate;
+        bool needsVehicle = !radiusOnly && command.Action is (TripAction.Create or TripAction.Edit or TripAction.Plan or
+            TripAction.Replan or TripAction.Activate);
         VehicleSpecSnapshot? vehicle = null;
         RoutePlanSnapshot? plan = null;
         var planningTrip = edited;
@@ -114,7 +126,7 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
             var updated = command.Action switch
             {
                 TripAction.Edit when editPlanned => edited with { Plan = plan, VehicleVersion = lockedVehicle!.Version },
-                TripAction.Create or TripAction.Edit => edited,
+                TripAction.Create or TripAction.Edit or TripAction.ChangeSearchRadius => edited,
                 TripAction.Plan => edited.WithPlan(plan!, lockedVehicle!.Version),
                 TripAction.Replan when edited.State == TripState.Active =>
                     (command.Base is null ? edited.Next() : edited.UpdateBase(command.Base, now)) with
@@ -131,15 +143,22 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
                 updated = updated with { AppliedProfile = TripPlanner.Profile(lockedVehicle!) };
             }
 
-            await store.SaveAsync(updated, locked?.Version, token);
+            if (updated.Version != locked?.Version)
+            {
+                await store.SaveAsync(updated, locked?.Version, token);
+            }
+
             var eventType = command.Action switch
             {
+                _ when radiusOnly && updated.Version != locked!.Version => TripsEventTypes.SearchRadiusChanged,
                 TripAction.Plan => TripsEventTypes.Planned,
                 TripAction.Activate => TripsEventTypes.Activated,
                 TripAction.Finish => TripsEventTypes.Completed,
                 TripAction.Cancel => TripsEventTypes.Cancelled,
                 TripAction.Replan or TripAction.CompleteStop => TripsEventTypes.PlanChanged,
                 TripAction.Edit when editPlanned => TripsEventTypes.PlanChanged,
+                TripAction.Edit when updated.Input.SearchRadiusKm != locked!.Input.SearchRadiusKm =>
+                    TripsEventTypes.SearchRadiusChanged,
                 _ => null
             };
             if (eventType is not null)
@@ -154,6 +173,31 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
 
             return updated;
         }, ct);
+    }
+
+    private string RequestHash(TripCommand command)
+    {
+        if (command.Action == TripAction.ChangeSearchRadius)
+        {
+            return fingerprint.Sha256(new { command.Id, command.VersionHeader, command.SearchRadiusKm });
+        }
+
+        // Keep the original fingerprint for retries of pre-R01 create requests.
+        if (command.Action == TripAction.Create && command.Input is { HasSearchRadius: false } input)
+        {
+            return fingerprint.Sha256(new
+            {
+                command.Id, command.VersionHeader,
+                Input = new
+                {
+                    input.VehicleId, input.Departure, input.LatestEnd, input.Stops, input.Unavailable,
+                    input.MaxExtraMeters, input.MaxExtraSeconds, input.FrozenHorizonSeconds, input.Costs
+                },
+                command.Base, command.StopId
+            });
+        }
+
+        return fingerprint.Sha256(new { command.Id, command.VersionHeader, command.Input, command.Base, command.StopId });
     }
 
     private async Task<VehicleSpecSnapshot> OwnVehicleAsync(Guid id, Guid driver, ReadMode mode, CancellationToken ct)

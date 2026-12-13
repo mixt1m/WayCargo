@@ -95,6 +95,7 @@ internal sealed class TestPorts : IActorReader, IVehicleReadService, IDocumentRe
     public Guid Shipper { get; } = Guid.NewGuid();
     public Guid Vehicle { get; } = Guid.NewGuid();
     public bool Eligible { get; set; } = true;
+    public int RouteCalls { get; private set; }
     public DateTimeOffset Now { get; set; } = TripTests.Start.AddHours(1);
     public long VehicleVersion { get; set; } = 1;
     public VehicleSpecSnapshot Spec => new(Vehicle, VehicleVersion, Driver, true, "Box",
@@ -113,8 +114,11 @@ internal sealed class TestPorts : IActorReader, IVehicleReadService, IDocumentRe
     Task<DocumentSnapshot?> IDocumentReader.GetAsync(Guid id, ReadMode mode, CancellationToken ct) =>
         throw new NotSupportedException();
 
-    public Task<RouteResult> RouteAsync(RouteRequest request, CancellationToken ct) =>
-        Task.FromResult(TripTests.Route(request.Stops));
+    public Task<RouteResult> RouteAsync(RouteRequest request, CancellationToken ct)
+    {
+        RouteCalls++;
+        return Task.FromResult(TripTests.Route(request.Stops));
+    }
 
     public Task<ImmutableArray<Cell>> MatrixAsync(MatrixRequest request, CancellationToken ct) =>
         Task.FromResult(request.Sources.SelectMany((_,i) => request.Targets.Select((_,j) =>

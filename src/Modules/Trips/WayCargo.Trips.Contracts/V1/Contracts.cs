@@ -50,12 +50,21 @@ public sealed record RoutePlanSnapshot(long Version, ImmutableArray<TimedStop> S
 public sealed record CostProfile(decimal? LitersPer100Km, decimal? RubPerLiter,
     decimal? OperatingRubPerKm, decimal? DrivingRubPerHour, decimal? ServiceWaitRubPerHour);
 
+public static class TripSearchRadius
+{
+    public const int MinimumKm = 1;
+    public const int MaximumKm = 500;
+    public const int DefaultKm = 25;
+    public const int MetersPerKm = 1000;
+}
+
 public sealed record TripSnapshot(Guid Id, long Version, Guid DriverId, Guid VehicleId,
     TripState State, Point OriginForCalculation, DateTimeOffset StartForCalculation,
     DateTimeOffset LatestEnd, ImmutableArray<Window> Unavailable, long MaxExtraMeters,
     long MaxExtraSeconds, long FrozenHorizonSeconds, CostProfile Costs,
     RoutePlanSnapshot CurrentRoute, PackingPlan? CurrentPacking,
-    ImmutableArray<CargoSnapshot> Commitments, ImmutableArray<Placement> Onboard);
+    ImmutableArray<CargoSnapshot> Commitments, ImmutableArray<Placement> Onboard,
+    int SearchRadiusMeters = TripSearchRadius.DefaultKm * TripSearchRadius.MetersPerKm);
 
 public interface ITripSnapshotReader
 {

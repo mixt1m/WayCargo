@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Domain;
@@ -12,7 +13,19 @@ namespace WayCargo.Trips.Domain;
 public sealed record StopInput(Guid? Id, StopKind Kind, Visit Visit);
 public sealed record TripInput(Guid VehicleId, DateTimeOffset Departure, DateTimeOffset LatestEnd,
     ImmutableArray<StopInput> Stops, ImmutableArray<Window> Unavailable, long MaxExtraMeters = 50_000,
-    long MaxExtraSeconds = 7_200, long FrozenHorizonSeconds = 1_800, CostProfile? Costs = null);
+    long MaxExtraSeconds = 7_200, long FrozenHorizonSeconds = 1_800, CostProfile? Costs = null)
+{
+    private readonly int? searchRadiusKm;
+
+    public int SearchRadiusKm
+    {
+        get => searchRadiusKm ?? TripSearchRadius.DefaultKm;
+        init => searchRadiusKm = value;
+    }
+
+    [JsonIgnore]
+    public bool HasSearchRadius => searchRadiusKm.HasValue;
+}
 public sealed record OperationalBase(Point Location, DateTimeOffset At);
 public sealed record Commitment(Guid OrderId, CargoSnapshot Cargo);
 
@@ -30,6 +43,15 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
     {
         Require(State is TripState.Draft or TripState.Planned && Commitments.IsEmpty);
         return Next() with { Input = Normalize(input, Input) };
+    }
+
+    public Trip ChangeSearchRadius(int radiusKm)
+    {
+        Require(State is TripState.Draft or TripState.Planned or TripState.Active);
+        ValidateSearchRadius(radiusKm);
+        return radiusKm == Input.SearchRadiusKm
+            ? this
+            : Next() with { Input = Input with { SearchRadiusKm = radiusKm } };
     }
 
     public Trip WithPlan(RoutePlanSnapshot plan, long vehicleVersion)
@@ -118,7 +140,8 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
         return new(Id, Version, DriverId, VehicleId, State, origin, Base?.At ?? Input.Departure,
             Input.LatestEnd, Input.Unavailable, Input.MaxExtraMeters, Input.MaxExtraSeconds,
             Input.FrozenHorizonSeconds, Input.Costs!, Plan!, Packing,
-            [.. Commitments.Select(item => item.Cargo)], Onboard);
+            [.. Commitments.Select(item => item.Cargo)], Onboard,
+            Input.SearchRadiusKm * TripSearchRadius.MetersPerKm);
     }
 
     public void Require(bool condition)
@@ -131,6 +154,8 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
 
     private static TripInput Normalize(TripInput input, TripInput? previous)
     {
+        var radiusKm = input.HasSearchRadius ? input.SearchRadiusKm : previous?.SearchRadiusKm ?? TripSearchRadius.DefaultKm;
+        ValidateSearchRadius(radiusKm);
         if (input.VehicleId == Guid.Empty || !ValidWindow(new(input.Departure, input.LatestEnd)) ||
             input.LatestEnd - input.Departure > TimeSpan.FromDays(365) ||
             input.Stops.IsDefault || input.Stops.Length is < 2 or > 50 ||
@@ -167,8 +192,17 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
         {
             Stops = [.. input.Stops.Select(stop => stop with { Id = stop.Id ?? Guid.CreateVersion7() })],
             Unavailable = unavailable,
-            Costs = costs
+            Costs = costs,
+            SearchRadiusKm = radiusKm
         };
+    }
+
+    private static void ValidateSearchRadius(int radiusKm)
+    {
+        if (radiusKm is < TripSearchRadius.MinimumKm or > TripSearchRadius.MaximumKm)
+        {
+            throw new ContractFailure(ErrorCodes.InvalidInput);
+        }
     }
 
     private static bool ValidWindow(Window window) => window.Start.Offset == TimeSpan.Zero &&

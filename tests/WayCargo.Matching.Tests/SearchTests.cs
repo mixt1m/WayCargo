@@ -93,10 +93,27 @@ public sealed class SearchTests(ITestOutputHelper output)
         var same = await search.RecalculateAsync(expired, Cargo(), Trip(), Vehicle, default);
         Assert.Equal(first.PlanHash, same.PlanHash);
         Assert.Equal(first.Terms.TermsHash, same.Terms.TermsHash);
+        var largerRadius = await search.RecalculateAsync(expired, Cargo(),
+            Trip() with { Version = 2, SearchRadiusMeters = 500_000 }, Vehicle, default);
+        Assert.Equal(first.Terms, largerRadius.Terms);
+        Assert.NotEqual(first.PlanHash, largerRadius.PlanHash);
+        Assert.Equal(2, largerRadius.Inputs.TripVersion);
         var changed = await search.RecalculateAsync(expired, Cargo() with { Version = 2, OfferPrice = new(123, "RUB") },
             Trip(), Vehicle, default);
         Assert.NotEqual(first.Terms.TermsHash, changed.Terms.TermsHash);
         Assert.NotEqual(first.PlanHash, changed.PlanHash);
+    }
+
+    [Theory]
+    [InlineData(0, 7200)]
+    [InlineData(50000, 0)]
+    public async Task LargeSearchRadiusDoesNotOverrideDetourOrTimeLimits(long maxMeters, long maxSeconds)
+    {
+        var cargo = Cargo();
+        cargo = cargo with { Pickup = cargo.Delivery, Delivery = cargo.Pickup };
+        var trip = Trip() with { SearchRadiusMeters = 500_000, MaxExtraMeters = maxMeters, MaxExtraSeconds = maxSeconds };
+        var failure = await Assert.ThrowsAsync<ContractFailure>(() => Compute(Search(new()), cargo, trip));
+        Assert.Equal(ErrorCodes.NoRoute, failure.Code);
     }
 
     [Fact]

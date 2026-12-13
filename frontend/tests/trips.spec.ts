@@ -31,6 +31,10 @@ test("validation follows the rules of the server", () => {
   expect(errors(stop({ latitude: "" }))).toEqual(["stops[1].visit.place.displayAddress"]);
   expect(errors({ unavailable: [rest, { ...rest, key: "2", start: "2027-03-02T05:00", end: "2027-03-02T07:00" }] })).toEqual(["unavailable[1]"]);
   expect(errors({ costs: { ...form.costs, rubPerLiter: "65,555" } })).toEqual(["costs.rubPerLiter"]);
+  for (const searchRadiusKm of ["1", "25", "100", "500"]) expect(errors({ searchRadiusKm })).toEqual([]);
+  for (const searchRadiusKm of ["", "0", "-1", "501", "1.5", "abc"]) {
+    expect(errors({ searchRadiusKm })).toEqual(["searchRadiusKm"]);
+  }
   expect(Object.keys(validateTrip({ ...emptyTrip(), stops: [emptyStop("Start"), emptyStop("End")] }))).toHaveLength(5);
 });
 
@@ -61,6 +65,7 @@ test("a trip is created with a point picked on the map", async ({ page, context 
     },
   });
   await page.goto("/carrier/trips/new");
+  await expect(page.getByLabel("Радиус поиска, км")).toHaveValue("25");
   await page.getByRole("button", { name: "Сохранить" }).click();
   const start = page.getByRole("group", { name: "Старт" });
   const end = page.getByRole("group", { name: "Финиш" });
@@ -77,10 +82,64 @@ test("a trip is created with a point picked on the map", async ({ page, context 
   await page.getByRole("button", { name: "Удалить остановку 2" }).click();
   await page.getByRole("button", { name: "Сохранить" }).click();
   await expect(page).toHaveURL(`/carrier/trips/${id}`);
-  expect(sent).toMatchObject({ vehicleId: vehicle.id, departure: "2027-03-01T06:00:00.000Z", latestEnd: "2027-03-02T16:00:00.000Z", maxExtraMeters: "50000" });
+  expect(sent).toMatchObject({ vehicleId: vehicle.id, departure: "2027-03-01T06:00:00.000Z", latestEnd: "2027-03-02T16:00:00.000Z", maxExtraMeters: "50000", searchRadiusKm: 25 });
   expect(sent!.stops.map(stop => [stop.id, stop.kind, stop.visit.place.timeZoneId])).toEqual([[null, "Start", "Europe/Moscow"], [null, "End", "Europe/Samara"]]);
   expect(sent!.stops[1].visit.place.location.latitude).not.toBe(places.Samara.location.latitude);
 });
+
+test("the full edit form opens the saved radius and can change it on its own", async ({ page, context }) => {
+  let trip = { ...draft, input: { ...draft.input, searchRadiusKm: 100 } };
+  await backend(context, { handle: (route, call) => {
+    if (call === "GET /vehicles/mine") return route.fulfill({ json: { items: [vehicle], nextCursor: null } });
+    if (call === `GET /vehicles/${vehicle.id}`) return route.fulfill({ json: { vehicle, eligible: true }, headers: { ETag: '"2"' } });
+    if (call === `GET /trips/${id}`) return route.fulfill(answer(trip));
+    if (call !== `PATCH /trips/${id}/search-radius`) return undefined;
+    expect(route.request().headers()["if-match"]).toBe('"1"');
+    expect(route.request().postDataJSON()).toEqual({ searchRadiusKm: 1 });
+    trip = { ...trip, version: "2", input: { ...trip.input, searchRadiusKm: 1 } };
+    return route.fulfill(answer(trip));
+  } });
+  await page.goto(`/carrier/trips/${id}/edit`);
+  const field = page.getByLabel("Радиус поиска, км");
+  await expect(field).toHaveValue("100");
+  await field.fill("101.5");
+  await page.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await expect(field).toBeFocused();
+  await expect(page.getByText("Введите целое число от 1 до 500 км.")).toBeVisible();
+  await field.fill("1");
+  await page.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await expect(page.getByText("Радиус поиска", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 км", { exact: true })).toBeVisible();
+});
+
+for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 800]]) {
+  test(`an active trip can change its radius at ${width}×${height}`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height });
+    let trip: Trip = { ...planned(1), state: "Active" };
+    await backend(context, { handle: (route, call) => {
+      if (call === `GET /trips/${id}`) return route.fulfill(answer(trip));
+      if (call === `GET /vehicles/${vehicle.id}`) return route.fulfill({ json: { vehicle, eligible: true }, headers: { ETag: '"2"' } });
+      if (call !== `PATCH /trips/${id}/search-radius`) return undefined;
+      expect(route.request().headers()["if-match"]).toBe('"3"');
+      expect(route.request().postDataJSON()).toEqual({ searchRadiusKm: 500 });
+      trip = { ...trip, version: "4", input: { ...trip.input, searchRadiusKm: 500 } };
+      return route.fulfill(answer(trip));
+    } });
+    await page.goto(`/carrier/trips/${id}`);
+    await page.getByRole("button", { name: "Изменить радиус поиска" }).click();
+    const field = page.getByLabel("Радиус поиска, км");
+    await expect(field).toHaveValue("25");
+    await expect(field).toHaveAttribute("min", "1");
+    await expect(field).toHaveAttribute("max", "500");
+    await expect(field).toHaveAttribute("step", "1");
+    await field.fill("500");
+    await field.press("Enter");
+    await expect(page.getByText("500 км", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Изменить", exact: true })).toHaveCount(0);
+    await expect(page.getByText("Отмечено")).toHaveCount(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  });
+}
 
 test("a trip goes from a draft to the finish", async ({ page, context }) => {
   let trip = draft;
@@ -143,6 +202,7 @@ test("a trip goes from a draft to the finish", async ({ page, context }) => {
   await complete("Финиш");
   await page.getByRole("button", { name: "Завершить рейс" }).click();
   await expect(page.getByText("Завершён")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Изменить радиус поиска" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Отменить рейс" })).toHaveCount(0);
 });
 

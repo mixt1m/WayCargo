@@ -21,11 +21,12 @@ import type { Point } from "@/lib/place";
 import { timeZoneLabel } from "@/lib/time-zones";
 import { api } from "@/session/session";
 import { loadTrip, tripFailure, type LoadedTrip } from "./trip-api";
-import { completedStops, isChangeable, nextStop, stopKinds, tripLoad, tripStates, type Trip } from "./trip-model";
+import { SearchRadiusField } from "./search-radius-field";
+import { completedStops, DEFAULT_SEARCH_RADIUS_KM, isChangeable, nextStop, searchRadiusError, stopKinds, tripLoad, tripStates, type Trip } from "./trip-model";
 
 type Transition = "plan" | "activate" | "replan" | "finish" | "cancel";
 type Position = { location: Point; at: string };
-type Command = { action: Transition; base?: Position } | { stopId: string };
+type Command = { action: Transition; base?: Position } | { stopId: string } | { searchRadiusKm: number };
 
 const conflicts: Partial<Record<Transition | "complete", string>> = {
   plan: "Маршрут не построен: машина занята другим рейсом в это время или отключена.",
@@ -49,6 +50,9 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
   const [failure, setFailure] = useState<string>();
   const [locating, setLocating] = useState(false);
   const [position, setPosition] = useState<Position>();
+  const [radius, setRadius] = useState<string>();
+  const [radiusError, setRadiusError] = useState<string>();
+  const searchRadiusKm = input.searchRadiusKm ?? DEFAULT_SEARCH_RADIUS_KM;
   const vehicle = useResource(useCallback((signal: AbortSignal) => loadVehicle(input.vehicleId, signal), [input.vehicleId])).data;
   const stops = useMemo(() => (plan?.stops.map(({ stop }) => stop) ?? input.stops).map(stop => stop.visit.place.location), [plan, input]);
   const next = nextStop(trip);
@@ -59,7 +63,11 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
     setFailure(undefined);
     const header = { ...commandHeaders(commandKey({ command, etag })), "If-Match": etag };
     try {
-      const response = readApiResponse("stopId" in command
+      const response = readApiResponse("searchRadiusKm" in command
+        ? await api.PATCH("/api/v1/trips/{id}/search-radius", {
+          params: { path: { id }, header: { "If-Match": etag } }, body: command,
+        })
+        : "stopId" in command
         ? await api.POST("/api/v1/trips/{id}/stops/{stopId}/complete", { params: { path: { id, stopId: command.stopId }, header } })
         : command.action === "replan"
           ? await api.POST("/api/v1/trips/{id}/replan", { params: { path: { id }, header }, body: { base: command.base ?? null } })
@@ -67,17 +75,20 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
       onChange({ trip: response.data!, etag: response.etag! });
       setLocating(false);
       setPosition(undefined);
+      setRadius(undefined);
       if (response.data!.state === "Completed") stopSharing(id);
     } catch (error) {
       if (isStale(error)) {
         try {
-          onChange(await loadTrip(id));
+          const updated = await loadTrip(id);
+          onChange(updated);
+          if ("searchRadiusKm" in command) setRadius(String(updated.trip.input.searchRadiusKm ?? DEFAULT_SEARCH_RADIUS_KM));
           setFailure("Рейс изменили в другом окне. Показаны новые данные, проверьте их и повторите.");
         } catch (reload) {
           setFailure(errorMessage(reload));
         }
       } else {
-        const conflict = conflicts["stopId" in command ? "complete" : command.action];
+        const conflict = "searchRadiusKm" in command ? undefined : conflicts["stopId" in command ? "complete" : command.action];
         setFailure(tripFailure(error, { ...(conflict && { StateConflict: conflict }),
           ...("base" in command && command.base && { InvalidInput: "Место принимается только после времени выезда и до конца рейса." }) }));
       }
@@ -109,7 +120,7 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
       {state === "Planned" && <>
         <Button variant="secondary" disabled={busy} onClick={() => void run({ action: "replan" })}>Пересчитать</Button>
         <ConfirmDialog closeOnConfirm trigger={<Button loading={busy}>Начать рейс</Button>} title="Начать рейс?"
-          description="После старта рейс нельзя изменить или отменить, только пройти все остановки и завершить."
+          description="После старта отмечайте пройденные остановки. Радиус поиска можно менять в пути."
           confirmLabel="Начать" onConfirm={() => void run({ action: "activate" })} />
       </>}
       {state === "Active" && next && <Button variant="secondary" disabled={busy || locating} onClick={() => setLocating(true)}><LocateFixed size={16} aria-hidden />Я в другом месте</Button>}
@@ -148,7 +159,23 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
           </>}
           <div><dt>Закончить до</dt><dd>{formatDateTime(input.latestEnd, input.stops.at(-1)!.visit.place.timeZoneId)}</dd></div>
           <div><dt>Крюк ради груза</dt><dd>до {formatKilometres(input.maxExtraMeters)}, {formatDuration(input.maxExtraSeconds)}</dd></div>
+          <div><dt>Радиус поиска</dt><dd>{searchRadiusKm} км</dd></div>
         </dl>
+        {(state === "Active" || state === "Planned" && trip.commitments.length > 0) && (radius === undefined
+          ? <Button variant="secondary" disabled={busy} onClick={() => { setRadius(String(searchRadiusKm)); setRadiusError(undefined); }}>Изменить радиус поиска</Button>
+          : <form className="form" noValidate onSubmit={event => {
+            event.preventDefault();
+            const error = searchRadiusError(radius);
+            setRadiusError(error);
+            if (!error) void run({ searchRadiusKm: Number(radius) });
+          }}>
+            <SearchRadiusField value={radius} disabled={busy} error={radiusError}
+              onChange={value => { setRadius(value); setRadiusError(undefined); }} />
+            <div className="form-actions">
+              <Button type="submit" loading={busy}>Сохранить радиус</Button>
+              <Button variant="secondary" disabled={busy} onClick={() => setRadius(undefined)}>Отмена</Button>
+            </div>
+          </form>)}
         {plan && <RouteNotes route={plan.route} />}
         {(state === "Planned" || state === "Active" && next) && <Link className="button primary matching-link" href={`/carrier/matching?trip=${id}`}><PackageSearch size={16} aria-hidden />Подобрать грузы</Link>}
       </Card>

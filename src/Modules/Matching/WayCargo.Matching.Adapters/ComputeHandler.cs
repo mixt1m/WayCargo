@@ -5,13 +5,14 @@ using Npgsql;
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Infrastructure;
 using WayCargo.Cargo.Contracts.V1;
+using WayCargo.Fleet.Contracts.V1;
 using WayCargo.Matching.Application;
 using WayCargo.Matching.Contracts.V1;
+using WayCargo.Trips.Contracts.V1;
 
 namespace WayCargo.Matching.Infrastructure;
 
-public sealed record PassBudget(int Candidates = 1000, int BatchSize = 200, int DeadlineSeconds = 30,
-    double RadiusMeters = 25_000);
+public sealed record PassBudget(int Candidates = 1000, int BatchSize = 200, int DeadlineSeconds = 30);
 
 public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection projection, MatchingAccess access,
     ICargoReadService cargos, InsertionSearch search, PassBudget budget)
@@ -24,13 +25,16 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
             UPDATE matching.jobs SET state='Running',version=version+1,lease=@lease,
               lease_until=clock_timestamp()+make_interval(secs=>@seconds), settings=COALESCE(settings,@settings::jsonb)
             WHERE id=@id AND (state='Queued' OR (state='Running' AND lease_until < clock_timestamp()))
-            RETURNING driver_id,trip_id,trip_version,vehicle_version,last_window,last_cargo,settings=@settings::jsonb
+            RETURNING driver_id,trip_id,trip_version,vehicle_version,last_window,last_cargo,
+              (settings #- '{budget,radiusMeters}') = @settings::jsonb,
+              (settings #>> '{budget,radiusMeters}')::double precision
             """);
         Sql.Bind(claim, ("lease", lease), ("id", message.JobId), ("seconds", budget.DeadlineSeconds + 15), ("settings", settings));
         Guid driver, tripId;
         long tripVersion, vehicleVersion;
         CandidateKey? cursor;
         bool sameSettings;
+        double? legacyRadius;
         await using (var r = await claim.ExecuteReaderAsync(ct))
         {
             if (!await r.ReadAsync(ct))
@@ -46,6 +50,7 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
             vehicleVersion = r.GetInt64(3);
             cursor = r.IsDBNull(4) ? null : new(r.GetGuid(5), r.GetFieldValue<DateTimeOffset>(4));
             sameSettings = r.GetBoolean(6);
+            legacyRadius = r.IsDBNull(7) ? null : r.GetDouble(7);
         }
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -59,11 +64,9 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
             int processed = 0;
             while (true)
             {
-                var (trip, vehicle) = await access.InputsAsync(driver, tripId, token);
-                if (trip.Version != tripVersion || vehicle.Version != vehicleVersion)
-                    throw new ContractFailure(ErrorCodes.StaleVersion);
+                var (trip, vehicle) = await CurrentInputsAsync();
                 var count = Math.Min(budget.BatchSize, budget.Candidates - processed);
-                var keys = await projection.PageAsync(trip, vehicle, cursor, count + 1, budget.RadiusMeters, token);
+                var keys = await projection.PageAsync(trip, vehicle, cursor, count + 1, token);
                 var batch = keys.Take(count).ToArray();
                 var snapshots = batch.Length == 0 ? [] :
                     await cargos.GetPublishedAsync([.. batch.Select(k => k.Id)], token);
@@ -91,9 +94,7 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
                     else rejection = "UnavailableCargo";
                     if (result is not null)
                     {
-                        var fresh = await access.InputsAsync(driver, tripId, token);
-                        if (fresh.Trip.Version != tripVersion || fresh.Vehicle.Version != vehicleVersion)
-                            throw new ContractFailure(ErrorCodes.StaleVersion);
+                        await CurrentInputsAsync();
                     }
                     if (!await CheckpointAsync(message.JobId, lease, key, vehicle.Id, result, rejection, token))
                     {
@@ -103,8 +104,13 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
                     processed++;
                     cursor = key;
                 }
-                if (keys.Count <= count) { await Finish("Completed", null); return; }
-                if (processed >= budget.Candidates) { await Finish("Partial", "CandidateBudget"); return; }
+                if (keys.Count <= count || processed >= budget.Candidates)
+                {
+                    await CurrentInputsAsync();
+                    if (keys.Count <= count) await Finish("Completed", null);
+                    else await Finish("Partial", "CandidateBudget");
+                    return;
+                }
             }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
@@ -120,6 +126,15 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
         {
             await monitorStop.CancelAsync();
             await monitor;
+        }
+
+        async Task<(TripSnapshot Trip, VehicleSpecSnapshot Vehicle)> CurrentInputsAsync()
+        {
+            var inputs = await access.InputsAsync(driver, tripId, token);
+            if (inputs.Trip.Version != tripVersion || inputs.Vehicle.Version != vehicleVersion ||
+                legacyRadius is { } radius && radius != inputs.Trip.SearchRadiusMeters)
+                throw new ContractFailure(ErrorCodes.StaleVersion);
+            return inputs;
         }
 
         async Task Finish(string state, string? reason)

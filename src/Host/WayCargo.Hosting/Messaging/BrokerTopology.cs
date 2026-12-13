@@ -61,6 +61,6 @@ public sealed class BrokerTopology
     {
         FleetEventTypes.Revised,
         TripsEventTypes.Planned, TripsEventTypes.PlanChanged, TripsEventTypes.Activated,
-        TripsEventTypes.Completed, TripsEventTypes.Cancelled
+        TripsEventTypes.Completed, TripsEventTypes.Cancelled, TripsEventTypes.SearchRadiusChanged
     });
 }

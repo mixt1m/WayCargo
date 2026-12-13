@@ -261,9 +261,41 @@ public sealed class ApiCompositionTests
             key: "withdraw-after-replan", version: pending.Headers.ETag!.Tag);
         await ReadAsync(withdrawn, HttpStatusCode.OK);
         var application = await SubmitRecommendationAsync(client, driver, current.Recommendation, "current");
+        await worker.StopAsync();
+        using var radius = await SendAsync(client, HttpMethod.Patch, tripPath + "/search-radius", driver.AccessToken,
+            Json("""{"searchRadiusKm":100}"""), version: latestPlan.Headers.ETag!.Tag);
+        var afterRadius = (await ReadAsync(radius, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Equal(100, afterRadius.Input.SearchRadiusKm);
+        Assert.False(await ScalarAsync<bool>(database,
+            "SELECT inputs_invalidated FROM matching.jobs WHERE id=$1", current.Job, CancellationToken.None));
+        await AssertHiddenAsync(current);
+        var submissions = Root + "/transport-applications";
+        using var staleBeforeEvent = await SendAsync(client, HttpMethod.Post, submissions, driver.AccessToken,
+            Json(JsonSerializer.Serialize(new { recommendationId = current.Recommendation })), "stale-radius-before-event");
+        Assert.Equal("StaleVersion", (await ReadAsync(staleBeforeEvent, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+        await using var radiusWorker = await StartWorkerAsync();
+        await EventuallyAsync(ct => ScalarAsync<bool>(database,
+            "SELECT inputs_invalidated FROM matching.jobs WHERE id=$1", current.Job, ct));
+        await AssertHiddenAsync(current);
+        using var staleAfterEvent = await SendAsync(client, HttpMethod.Post, submissions, driver.AccessToken,
+            Json(JsonSerializer.Serialize(new { recommendationId = current.Recommendation })), "stale-radius-after-event");
+        Assert.Equal("StaleVersion", (await ReadAsync(staleAfterEvent, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+
         using var approved = await SendAsync(client, HttpMethod.Post, Root + $"/transport-applications/{application}/approve",
             shipper.AccessToken, key: "approve-manual-close", version: "\"1\"");
         Guid order = (await ReadAsync(approved, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        using var committedResponse = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
+        var committed = (await ReadAsync(committedResponse, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Single(committed.Commitments);
+        using var committedChange = await SendAsync(client, HttpMethod.Patch, tripPath + "/search-radius", driver.AccessToken,
+            Json("""{"searchRadiusKm":500}"""), version: committedResponse.Headers.ETag!.Tag);
+        var afterCommitted = (await ReadAsync(committedChange, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Equal(TripState.Planned, afterCommitted.State);
+        Assert.Equal(WireJson.Sha256(committed with
+        {
+            Version = committed.Version + 1,
+            Input = committed.Input with { SearchRadiusKm = 500 }
+        }), WireJson.Sha256(afterCommitted));
         var (_, deliveryTag, _) = await ReachDeliveredAsync(client, tripId, order, driver);
         using var closed = await SendAsync(client, HttpMethod.Post, Root + $"/orders/{order}/close", shipper.AccessToken,
             key: "shipper-manual-close", version: deliveryTag);

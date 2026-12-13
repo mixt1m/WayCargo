@@ -20,7 +20,7 @@ const whole = { start: departure, end: latestEnd };
 export const draft: Trip = {
   id, version: "1", driverId: uuid("01"), vehicleId: vehicle.id, state: "Draft", vehicleVersion: null, plan: null, packing: null, commitments: [],
   onboard: [], base: null, input: {
-    vehicleId: vehicle.id, departure, latestEnd, maxExtraMeters: "50500", maxExtraSeconds: "7200", frozenHorizonSeconds: "1800",
+    vehicleId: vehicle.id, departure, latestEnd, searchRadiusKm: 25, maxExtraMeters: "50500", maxExtraSeconds: "7200", frozenHorizonSeconds: "1800",
     unavailable: [{ start: "2027-03-01T19:00:00Z", end: "2027-03-02T03:00:00Z" }],
     costs: { litersPer100Km: "31.50", rubPerLiter: null, operatingRubPerKm: null, drivingRubPerHour: null, serviceWaitRubPerHour: null },
     stops: [

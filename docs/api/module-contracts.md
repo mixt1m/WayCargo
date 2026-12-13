@@ -162,7 +162,8 @@ public sealed record TripSnapshot(Guid Id, long Version, Guid DriverId, Guid Veh
     DateTimeOffset LatestEnd, ImmutableArray<Window> Unavailable, long MaxExtraMeters,
     long MaxExtraSeconds, long FrozenHorizonSeconds, CostProfile Costs,
     RoutePlanSnapshot CurrentRoute, PackingPlan? CurrentPacking,
-    ImmutableArray<CargoSnapshot> Commitments, ImmutableArray<Placement> Onboard);
+    ImmutableArray<CargoSnapshot> Commitments, ImmutableArray<Placement> Onboard,
+    int SearchRadiusMeters = 25_000);
 public interface ITripSnapshotReader {
     Task<TripSnapshot?> GetAsync(Guid tripId, ReadMode mode, CancellationToken ct);
     Task<bool> HasCommitmentsAsync(Guid vehicleId, CancellationToken ct);
@@ -188,6 +189,8 @@ Move — одна операция Pickup или Delivery над устойчи�
 | ITripSnapshotReader (Trips) | Matching, Orders, Tracking; Documents через доступ заказа; Fleet при изменении машины проверяет HasCommitmentsAsync под блокировкой Fleet (назначение берёт тот же Fleet) | v12 включает загруженное место с прежними координатами; неподходящий владелец → 404 в API. Уже подтверждённая загрузка блокирует изменение машины |
 | ITripPlanPort (Trips) | Только координатор Orders после проверки Cargo/Fleet и блокировки Trips; локальная транзакция обязательна | v12 → v13; Apply сохраняет маршрут, укладку и снимок груза. Remove до загрузки сохраняет проверенный остаток и предыдущие обязательства; чужой orderId, неверный planHash, версия/операция → StateConflict/StaleVersion |
 | ITripOrderLifecyclePort (Trips) | Orders, только в одной транзакции с переходом заказа; перевозчик из текущего рейса | CompleteStop(Pickup) переносит расчётные места в фактически загруженные; Delivery удаляет их. Выгрузка до погрузки, несовпадающий ID остановки/заказа → StateConflict. При повторе исходной команды по ключу операции не дублируются |
+
+Trips передаёт `SearchRadiusMeters` из версии рейса. В старом снимке отсутствие поля даёт 25 000 м. Matching применяет этот радиус к обеим точкам при предварительном пространственном отборе. Пересчёт условий поданного отклика использует актуальный рейс и прежние правила крюка, расписания и укладки. Радиус не входит в `TermsHash`.
 
 ## B · Matching и пересчёт плана
 
@@ -292,6 +295,7 @@ SubjectId равен driverId для DriverLicense, vehicleId для VehicleDocu
 | Orders → Notifications, карточки откликов | application.{submitted,approved,rejected,withdrawn,expired,invalidated}.v1: applicationId, cargoId, tripId, driverId, shipperId, state (ApplicationState), expiresAt, orderId?, reasonCode? | Уведомить участников, при выборе закрыть прочие уже в исходной транзакции |
 | Orders → Notifications, Tracking, история Mongo, Reviews | order.{confirmed,loaded,in-transit,delivered,closed,cancelled}.v1: orderId, applicationId, cargoId, tripId, driverId, shipperId, state (OrderState), reasonCode? | Обновить карточку/историю, отозвать подписки и повторно проверить доступ |
 | Trips → Matching, Tracking | trip.{planned,plan-changed,activated,completed,cancelled}.v1: tripId, vehicleId, driverId, state (TripState), planVersion | Устаревший результат перепроверить, завершение отзывает доступ |
+| Trips → Matching | trip.search-radius-changed.v1: тот же `TripChanged` | Новая версия агрегата при прежней версии утверждённого плана |
 | Fleet → Matching | vehicle.revised.v1: vehicleId, driverId | Устаревший снимок машины исключить по версии |
 | Documents → Notifications, карточки допуска | document.reviewed.v1: documentId, ownerId, subjectId, purpose (DocumentPurpose), state (DocumentState) | Уведомить владельца, показывать актуальное решение |
 | Identity → Tracking и доступ | user.suspended.v1: userId | Завершить подписки; каждый защищённый вызов проверяет действующее состояние |
