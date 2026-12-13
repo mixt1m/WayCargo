@@ -12,6 +12,7 @@ import { formatDateTime, formatRubles, formatWindow } from "@/lib/format";
 import { defaultTimeZone, timeZoneLabel } from "@/lib/time-zones";
 import { loadMine, withdraw } from "./application-api";
 import { applicationStates, decisionMessages, reasonText, type Application } from "./application-model";
+import { PrimaryOffer } from "./primary-offer";
 
 const PAGE_SIZE = 20;
 type Decision = ReturnType<typeof useDecision>;
@@ -23,8 +24,8 @@ export function MyApplications() {
   if (!data) return <Card className="panel"><Spinner /></Card>;
   const list = (items: Application[], empty: string) => items.length
     ? <ApplicationTable items={items} decision={decision} onChange={reload} />
-    : <Card><EmptyState title={empty}><p>Подберите груз к рейсу и откликнитесь на него.</p>
-      <Link className="button primary" href="/carrier/matching">Подобрать грузы</Link></EmptyState></Card>;
+    : <Card><EmptyState title={empty}>
+      <Link className="button primary" href="/carrier/matching">Открыть грузы</Link></EmptyState></Card>;
   return <div className="stack">
     {decision.notice && <p className="notice tone-warning" role="alert">{decision.notice}</p>}
     <Tabs label="Какие отклики показать" defaultValue="all" items={[
@@ -56,9 +57,9 @@ function Row({ item, decision, onChange }: { item: Application; decision: Decisi
   return <tr>
     <th scope="row"><strong>{cargo?.title ?? (failure ? "Груз больше не опубликован" : "Груз")}</strong>
       {cargo && <small>{cargo.pickup.locality} <ArrowRight size={12} aria-label="—" /> {cargo.delivery.locality}</small>}
-      <small>{item.orderId ? <Link href={`/carrier/orders/${item.orderId}`}>Открыть заказ</Link>
-        : item.tripId ? <Link href={`/carrier/trips/${item.tripId}`}>Открыть рейс</Link>
-        : "Основной груз"}</small></th>
+      {item.primary ? <PrimaryOffer offer={item.primary} /> : !item.tripId && <small>Основной груз</small>}
+      {item.orderId && <small><Link href={`/carrier/orders/${item.orderId}`}>Открыть заказ</Link></small>}
+      {item.tripId && <small><Link href={`/carrier/trips/${item.tripId}`}>Открыть рейс</Link></small>}</th>
     {when(item.pickup, cargo?.pickupZone)}
     {when(item.delivery, cargo?.deliveryZone)}
     <td className="no-wrap"><strong>{formatRubles(item.price)}</strong></td>

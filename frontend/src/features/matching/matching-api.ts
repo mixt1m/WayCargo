@@ -1,7 +1,8 @@
 import { commandHeaders, readApiResponse, type CursorPage } from "@/api/client";
+import type { components } from "@/api/generated/waycargo-v1";
 import { isStale } from "@/api/errors";
 import { api } from "@/session/session";
-import type { CargoCard, Job, Recommendation, RecommendationDetail } from "./matching-model";
+import type { CargoCard, Job, RecommendationDetail } from "./matching-model";
 
 const PAGE_SIZE = 10;
 
@@ -10,7 +11,7 @@ export async function loadJob(id: string, signal?: AbortSignal): Promise<{ job: 
   return { job: data!, etag: etag! };
 }
 
-export const loadRecommendations = async (id: string, cursor?: string, signal?: AbortSignal): Promise<CursorPage<Recommendation>> =>
+export const loadRecommendations = async (id: string, cursor?: string, signal?: AbortSignal) =>
   readApiResponse(await api.GET("/api/v1/matching-jobs/{id}/recommendations", {
     params: { path: { id }, query: { cursor, limit: PAGE_SIZE } }, signal,
   })).data!;
@@ -34,6 +35,20 @@ export async function calculateManual(id: string, cargoId: string, key: string, 
 
 export const loadManualRecommendation = async (id: string, signal: AbortSignal): Promise<RecommendationDetail> =>
   readApiResponse(await api.GET("/api/v1/manual-recommendations/{id}", { params: { path: { id } }, signal })).data!;
+
+export type PrimaryCargoRequest = components["schemas"]["PrimaryCargoRequest"];
+export type PrimaryCargoReceipt = components["schemas"]["PrimaryCargoReceipt"];
+export type PrimaryCargoCalculation = components["schemas"]["PrimaryCargoCalculation"];
+
+export const calculatePrimary = async (body: PrimaryCargoRequest, key: string, signal: AbortSignal) =>
+  readApiResponse(await api.POST("/api/v1/primary-cargo-calculations", {
+    params: { header: commandHeaders(key) }, body, signal,
+  })).data!;
+
+export const loadPrimary = async (id: string, signal: AbortSignal) =>
+  readApiResponse(await api.GET("/api/v1/primary-cargo-calculations/{id}", {
+    params: { path: { id } }, signal,
+  })).data!;
 
 // The version grows with every checked cargo, so a running job needs a fresh one and a few attempts.
 export async function changeJob(id: string, action: "continue" | "cancel", commandKey: (payload: unknown) => string): Promise<void> {

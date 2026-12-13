@@ -69,7 +69,7 @@ function View({ stops, lines, proposal, cargoStops, pin, truck, onPick }: RouteM
 }
 
 export default function LeafletMap(props: RouteMapProps) {
-  const { label, stops, lines, proposal, cargoStops, completed = 0, pin, truck, truckStale, onPick } = props;
+  const { label, stops, lines, proposal, cargoStops, completed = 0, emptyLeg, pin, truck, truckStale, onPick } = props;
   const [key, setKey] = useState<string | null>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -88,7 +88,7 @@ export default function LeafletMap(props: RouteMapProps) {
         attribution={attribution} maxZoom={20} referrerPolicy="origin" eventHandlers={{ tileerror: () => setFailed(true) }} />}
       {/* Leaflet reads a path class only when it creates the path, so the key changes with it. */}
       {lines?.map((line, index) => {
-        const name = index < completed - 1 ? "map-line done" : "map-line";
+        const name = index === 0 && emptyLeg ? "map-line empty-leg" : index < completed - 1 ? "map-line done" : "map-line";
         return <Polyline key={`${index} ${name}`} className={name} positions={line.map(latLng)} interactive={false} />;
       })}
       {proposal?.map((line, index) => <Polyline key={`proposal ${index}`} className="map-line proposal" positions={line.map(latLng)} interactive={false} />)}

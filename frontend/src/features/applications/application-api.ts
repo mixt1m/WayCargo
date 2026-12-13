@@ -8,8 +8,10 @@ export const loadMine = async (signal: AbortSignal) => newestFirst(await readAll
 export const loadForCargo = async (id: string, signal: AbortSignal) => newestFirst(await readAllPages(async cursor =>
   readApiResponse(await api.GET("/api/v1/cargo/{id}/transport-applications", { params: { path: { id }, query: { cursor, limit: 100 } }, signal })).data!));
 
-export async function submitApplication(recommendationId: string, key: string): Promise<void> {
-  readApiResponse(await api.POST("/api/v1/transport-applications", { params: { header: commandHeaders(key) }, body: { recommendationId } }));
+export type ApplicationInput = { recommendationId: string } | { primaryCalculationId: string };
+
+export async function submitApplication(body: ApplicationInput, key: string): Promise<void> {
+  readApiResponse(await api.POST("/api/v1/transport-applications", { params: { header: commandHeaders(key) }, body }));
 }
 
 // Lists carry versions without ETags. The displayed version is sent, so a decision never applies to unseen changes.

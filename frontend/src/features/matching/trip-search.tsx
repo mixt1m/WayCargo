@@ -2,12 +2,12 @@
 
 import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowRight, Search } from "lucide-react";
-import { HttpError, type CursorPage } from "@/api/client";
+import { HttpError } from "@/api/client";
 import { errorCode, errorMessage } from "@/api/errors";
 import { useCommandKey } from "@/api/use-command-key";
 import { useResource } from "@/api/use-resource";
 import { RouteMap } from "@/components/map/route-map";
-import { Button, Card, EmptyState, ErrorState, Spinner, StatusBadge } from "@/components/ui/primitives";
+import { Button, Card, CursorPagination, EmptyState, ErrorState, Spinner, StatusBadge } from "@/components/ui/primitives";
 import { ApplyCard } from "@/features/applications/apply-card";
 import { loadTrip, tripFailure } from "@/features/trips/trip-api";
 import { stopKinds, type Trip } from "@/features/trips/trip-model";
@@ -15,7 +15,7 @@ import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib
 import { timeZoneLabel } from "@/lib/time-zones";
 import { changeJob, loadJob, loadManualRecommendation, loadPublishedDetails, loadRecommendation, loadRecommendations, startJob } from "./matching-api";
 import {
-  delay, detour, foundCount, isRunning, jobStates, manualReasons, matchStops, missingCosts, reasonText, rejectionList, routeLines, warningList,
+  delay, detour, isRunning, jobStates, manualReasons, matchStops, missingCosts, reasonText, routeLines, warningList,
   type Job, type Recommendation, type RecommendationDetail,
 } from "./matching-model";
 import { useCargo } from "./use-cargo";
@@ -24,9 +24,11 @@ import { PublishedCargoContent } from "./published-cargo-details";
 const POLL_MS = 2000;
 const RETRY_MS = 5000;
 
-// Keep checking completed and partial jobs while their results are open.
-function useJob(id: string | undefined) {
-  const [state, setState] = useState<{ id: string; job: Job; page: CursorPage<Recommendation> }>();
+type RecommendationsPage = Awaited<ReturnType<typeof loadRecommendations>>;
+
+// Publication and recommendation expiry can change visible results without changing the job version.
+function useJob(id: string | undefined, cursor?: string) {
+  const [state, setState] = useState<{ id: string; cursor?: string; job: Job; page: RecommendationsPage }>();
   const [failure, setFailure] = useState<{ id: string; text: string }>();
   const [attempt, setAttempt] = useState(0);
 
@@ -35,19 +37,16 @@ function useJob(id: string | undefined) {
     const controller = new AbortController();
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout>;
-    let seen: string | undefined;
     const poll = async () => {
       try {
         const { job } = await loadJob(id, signal);
-        const revision = `${job.state}/${job.processed}`;
         const stale = job.reason === "StaleVersion";
-        const page = stale ? { items: [], nextCursor: null }
-          : revision !== seen ? await loadRecommendations(id, undefined, signal) : undefined;
+        const page = stale ? { items: [], nextCursor: null, totalCount: 0 }
+          : await loadRecommendations(id, cursor, signal);
         if (signal.aborted) return;
-        seen = revision;
-        setState(previous => ({ id, job, page: page ?? (previous?.id === id ? previous.page : { items: [], nextCursor: null }) }));
+        setState({ id, cursor, job, page });
         setFailure(undefined);
-        if (!stale && (job.state !== "Cancelled" || foundCount(job) > 0)) {
+        if (!stale) {
           timer = setTimeout(() => void poll(), isRunning(job) ? POLL_MS : RETRY_MS);
         }
       } catch (error) {
@@ -59,16 +58,14 @@ function useJob(id: string | undefined) {
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [id, attempt]);
+  }, [id, cursor, attempt]);
 
   const current = state?.id === id ? state : undefined;
   return {
-    job: current?.job, page: current?.page,
+    job: current?.job, totalCount: current?.page.totalCount,
+    page: current?.cursor === cursor ? current?.page : undefined,
     failure: failure?.id === id ? failure?.text : undefined,
     refresh: useCallback(() => setAttempt(value => value + 1), []),
-    append: (next: CursorPage<Recommendation>) => setState(previous => previous && previous.id === id
-        && previous.job.reason !== "StaleVersion"
-        ? { ...previous, page: { items: [...previous.page.items, ...next.items], nextCursor: next.nextCursor } } : previous),
   };
 }
 
@@ -76,7 +73,9 @@ export function TripSearch({ tripId, jobId, onStart, children }: {
   tripId: string; jobId?: string; onStart: (jobId: string) => void; children: ReactNode;
 }) {
   const { data: loaded } = useResource(useCallback((signal: AbortSignal) => loadTrip(tripId, signal), [tripId]), 15_000);
-  const { job, page, failure: jobFailure, refresh, append } = useJob(jobId);
+  const [pagination, setPagination] = useState<{ jobId?: string; cursors: string[] }>();
+  const cursors = (pagination?.jobId === jobId && pagination?.cursors) || [];
+  const { job, page, totalCount, failure: jobFailure, refresh } = useJob(jobId, cursors.at(-1));
   const commandKey = useCommandKey();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
@@ -112,39 +111,44 @@ export function TripSearch({ tripId, jobId, onStart, children }: {
         <Button loading={busy} disabled={running} onClick={() => void start()}><Search size={16} aria-hidden />{job ? "Искать заново" : "Найти грузы"}</Button>
       </div>
       {(failure ?? jobFailure) && <p className="notice tone-danger" role="alert">{failure ?? jobFailure}</p>}
-      {job && <JobStatus job={job} busy={busy} onChange={action => void change(action)} />}
+      {job && !jobFailure && <JobStatus job={job} totalCount={totalCount ?? 0} busy={busy} onChange={action => void change(action)} />}
+      {jobFailure && <Button variant="secondary" onClick={refresh}>Обновить состояние поиска</Button>}
     </Card>
-    {!jobFailure && job && page && (page.items.length > 0 && current
+    {!jobFailure && jobId && !page && <Card className="panel"><Spinner /></Card>}
+    {!jobFailure && job && page && <>
+      {page.items.length > 0 && current
       ? <div className="matching-layout">
         <div>
           <ul className="offers" aria-label="Подходящие грузы">{page.items.map(item => <li key={item.id}>
             <Offer offer={item} pressed={item === current} onSelect={() => setSelected(item.id)} /></li>)}</ul>
-          {page.nextCursor && !running && <Button variant="secondary" loading={busy}
-            onClick={() => void run(async () => append(await loadRecommendations(job.id, page.nextCursor!)))}>Показать ещё</Button>}
         </div>
         <RecommendationDetails key={current.id} jobId={job.id} id={current.id} trip={loaded?.trip} applied={applied} onApplied={setApplied} />
       </div>
-      : !running && <Card>{job.reason === "StaleVersion" || foundCount(job) > 0
+      : !running && (job.reason === "StaleVersion" || job.state === "Partial" || job.state === "Completed" || page.totalCount > 0) && <Card>{job.reason === "StaleVersion"
         ? <EmptyState title="Результаты устарели"><p>Рейс или машина изменились после поиска. Начните новый.</p></EmptyState>
-        : job.state !== "Completed" ? <EmptyState title="Пока ничего не нашлось"><p>Проверены не все грузы.</p></EmptyState>
-        : <EmptyState title="Подходящих грузов нет"><p>Попробуйте позже или проверьте параметры подбора в рейсе.</p></EmptyState>}</Card>)}
+        : job.state === "Partial" && page.totalCount === 0
+          ? <EmptyState title="Пока ничего не нашлось"><p>Продолжите поиск, чтобы проверить остальные грузы.</p></EmptyState>
+          : job.state === "Completed" && page.totalCount === 0
+            ? <EmptyState title="Подходящих грузов нет"><p>Проверьте параметры подбора в рейсе и запустите поиск снова.</p></EmptyState>
+            : <EmptyState title="На этой странице нет актуальных предложений" />}</Card>}
+      {job.reason !== "StaleVersion" && (cursors.length > 0 || page.nextCursor) && <CursorPagination
+        onPrevious={cursors.length ? () => setPagination({ jobId, cursors: cursors.slice(0, -1) }) : undefined}
+        onNext={page.nextCursor ? () => setPagination({ jobId, cursors: [...cursors, page.nextCursor!] }) : undefined} />}
+    </>}
   </div>;
 }
 
-function JobStatus({ job, busy, onChange }: { job: Job; busy: boolean; onChange: (action: "continue" | "cancel") => void }) {
-  const { label, tone } = jobStates[job.state];
-  const rejected = rejectionList(job);
-  return <div>
-    <div className="search-status">
-      <StatusBadge tone={tone}>{label}</StatusBadge>
-      <p role="status">Проверено грузов: {job.processed}, подошло: {foundCount(job)}.{job.reason && ` ${reasonText(job.reason)}`}</p>
-      {job.state === "Partial" && <Button disabled={busy} onClick={() => onChange("continue")}>Продолжить</Button>}
-      {isRunning(job) && <Button variant="secondary" disabled={busy} onClick={() => onChange("cancel")}>Остановить</Button>}
-    </div>
-    {rejected.length > 0 && <details className="more">
-      <summary>Почему не подошли</summary>
-      <ul className="rejections">{rejected.map(({ text, count }, index) => <li key={index}>{text}: {count}</li>)}</ul>
-    </details>}
+function JobStatus({ job, totalCount, busy, onChange }: {
+  job: Job; totalCount: number; busy: boolean; onChange: (action: "continue" | "cancel") => void;
+}) {
+  const stale = job.reason === "StaleVersion";
+  const { label, tone } = stale ? { label: "Поиск устарел", tone: "warning" as const } : jobStates[job.state];
+  return <div className="search-status">
+    <StatusBadge tone={tone}>{label}</StatusBadge>
+    <p role="status">{job.state === "Partial" || isRunning(job) ? "Подходящих грузов пока" : "Подходящих грузов"}: {totalCount}.
+      {job.reason && ` ${reasonText(job.reason, job.state)}`}</p>
+    {!stale && job.state === "Partial" && <Button disabled={busy} onClick={() => onChange("continue")}>Продолжить</Button>}
+    {!stale && isRunning(job) && <Button variant="secondary" disabled={busy} onClick={() => onChange("cancel")}>Остановить</Button>}
   </div>;
 }
 
@@ -199,7 +203,7 @@ export function RecommendationDetails({ jobId, id, trip, applied, onApplied }: {
   const end = data.stops.at(-1)!;
   const notes = warningList(data.warnings);
   return <div className="stack">
-    <ApplyCard recommendationId={id} price={data.revenue} applied={applied} onApplied={onApplied}
+    <ApplyCard input={{ recommendationId: id }} price={data.revenue} applied={applied} onApplied={onApplied}
       onOutdated={() => setOutdated("StaleVersion")} />
     <Card className="panel"><h2>Подробности груза</h2><PublishedCargoContent data={cargo} /></Card>
     <Card className="panel"><h2>Как изменится маршрут</h2>

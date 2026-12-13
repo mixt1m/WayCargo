@@ -3,24 +3,24 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, Coffee, MapPin, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Coffee, MapPin, Trash2 } from "lucide-react";
 import { commandHeaders, readApiResponse } from "@/api/client";
 import { errorMessage, fieldErrors, isStale } from "@/api/errors";
 import { useCommandKey } from "@/api/use-command-key";
 import { useResource } from "@/api/use-resource";
 import { AddressField } from "@/components/map/address-field";
-import { Checkbox, FormField, Input, Select } from "@/components/ui/fields";
+import { Checkbox, FormField, Input } from "@/components/ui/fields";
 import { Button, Card, EmptyState, ErrorState, IconButton, Spinner } from "@/components/ui/primitives";
 import { loadVehicles } from "@/features/fleet/fleet-api";
-import { vehicleGaps, vehicleTitle, type Vehicle } from "@/features/fleet/vehicle-model";
-import { timeZoneLabel } from "@/lib/time-zones";
+import { vehicleGaps, type Vehicle } from "@/features/fleet/vehicle-model";
 import { useFormErrors, type FormErrors } from "@/lib/use-form-errors";
 import { api } from "@/session/session";
 import { loadTrip, tripFailure, type LoadedTrip } from "./trip-api";
+import { CostFields, PeriodFields, RestFields, TripDateField, VehicleField } from "./journey-fields";
 import { SearchRadiusField } from "./search-radius-field";
 import {
-  costLabels, emptyRest, emptyStop, emptyTrip, isChangeable, MAX_STOPS, stopKinds, toBody, toForm, validateTrip,
-  type RestForm, type StopForm, type TripFormValue,
+  emptyStop, emptyTrip, isChangeable, MAX_STOPS, stopKinds, toBody, toForm, validateTrip,
+  type StopForm, type TripFormValue,
 } from "./trip-model";
 
 export function TripEditor({ id }: { id?: string }) {
@@ -56,8 +56,6 @@ function TripForm({ vehicles, initial }: { vehicles: Vehicle[]; initial?: Loaded
   const change = (value: Partial<TripFormValue>) => setForm(current => ({ ...current, ...value }));
   const setStop = (key: string, value: Partial<StopForm>) =>
     setForm(current => ({ ...current, stops: current.stops.map(stop => stop.key === key ? { ...stop, ...value } : stop) }));
-  const setRest = (key: string, value: Partial<RestForm>) =>
-    change({ unavailable: form.unavailable.map(rest => rest.key === key ? { ...rest, ...value } : rest) });
   const swap = (index: number) => change({ stops: stops.map((stop, position) =>
     position === index ? stops[index + 1] : position === index + 1 ? stops[index] : stop) });
   const vehicle = vehicles.find(item => item.id === form.vehicleId);
@@ -103,13 +101,8 @@ function TripForm({ vehicles, initial }: { vehicles: Vehicle[]; initial?: Loaded
   return <form ref={formRef} className="cargo-form" onSubmit={submit} noValidate>
     <Card className="panel form" role="group" aria-labelledby="vehicle-title">
       <h2 id="vehicle-title">Автомобиль</h2>
-      <FormField id="vehicleId" label="На чём едете" error={errors.vehicleId}>
-        {props => <Select {...props} value={form.vehicleId} onChange={event => change({ vehicleId: event.target.value })}>
-          <option value="">Выберите автомобиль</option>
-          {form.vehicleId && !vehicle && <option value={form.vehicleId}>Прежний автомобиль (отключён)</option>}
-          {vehicles.map(item => <option key={item.id} value={item.id}>{vehicleTitle(item)}</option>)}
-        </Select>}
-      </FormField>
+      <VehicleField vehicles={vehicles} value={form.vehicleId} error={errors.vehicleId}
+        onChange={vehicleId => change({ vehicleId })} />
       {gaps.length > 0 && <p className="notice tone-warning">Рейс сохранится, но маршрут не построится. В <Link href={`/carrier/fleet/${form.vehicleId}/edit`}>данных машины</Link> нужно: {gaps.join(", ")}.</p>}
     </Card>
     {stops.map((stop, index) => <StopFields key={stop.key} path={`stops[${index}].visit`} value={stop} errors={errors}
@@ -119,27 +112,18 @@ function TripForm({ vehicles, initial }: { vehicles: Vehicle[]; initial?: Loaded
         <IconButton label={`Опустить остановку ${index + 1}`} disabled={index === last - 1} onClick={() => swap(index)}><ArrowDown size={16} aria-hidden /></IconButton>
         <IconButton label={`Удалить остановку ${index + 1}`} onClick={() => change({ stops: stops.filter(item => item.key !== stop.key) })}><Trash2 size={16} aria-hidden /></IconButton>
       </div>}>
-      {index === 0 && <FormField id="departure" label="Выезд" description={`Время местное, ${timeZoneLabel(stop.timeZoneId)}`} error={errors.departure}>
-        {props => <Input {...props} className="date" type="datetime-local" value={form.departure} onChange={event => change({ departure: event.target.value })} />}
-      </FormField>}
-      {index === last && <FormField id="latestEnd" label="Закончить не позже" description={`Время местное, ${timeZoneLabel(stop.timeZoneId)}`} error={errors.latestEnd}>
-        {props => <Input {...props} className="date" type="datetime-local" value={form.latestEnd} onChange={event => change({ latestEnd: event.target.value })} />}
-      </FormField>}
+      {index === 0 && <TripDateField name="departure" label="Выезд" zone={stop.timeZoneId}
+        error={errors.departure} value={form.departure} onChange={departure => change({ departure })} />}
+      {index === last && <TripDateField name="latestEnd" label="Закончить не позже" zone={stop.timeZoneId}
+        error={errors.latestEnd} value={form.latestEnd} onChange={latestEnd => change({ latestEnd })} />}
     </StopFields>)}
     <div className="form-actions">
       {([["Waypoint", "Добавить остановку", MapPin], ["Break", "Добавить отдых", Coffee]] as const).map(([kind, label, Icon]) =>
         <Button key={kind} variant="secondary" disabled={stops.length >= MAX_STOPS}
           onClick={() => change({ stops: [...stops.slice(0, -1), emptyStop(kind), stops[last]] })}><Icon size={16} aria-hidden />{label}</Button>)}
     </div>
-    <Card className="panel form" role="group" aria-labelledby="rest-title">
-      <div><h2 id="rest-title">Когда вы не едете</h2><p className="muted text-small">Сон и другие перерывы по часам. Время по старту, {timeZoneLabel(stops[0].timeZoneId)}</p></div>
-      {form.unavailable.map((rest, index) => <div className="rest-row" key={rest.key}>
-        <PeriodFields path={`unavailable[${index}]`} labels={[`Перерыв ${index + 1}, начало`, "Конец"]} value={rest}
-          error={errors[`unavailable[${index}]`]} onChange={value => setRest(rest.key, value)} />
-        <IconButton label={`Удалить перерыв ${index + 1}`} onClick={() => change({ unavailable: form.unavailable.filter(item => item.key !== rest.key) })}><Trash2 size={16} aria-hidden /></IconButton>
-      </div>)}
-      <Button variant="secondary" disabled={form.unavailable.length >= 100} onClick={() => change({ unavailable: [...form.unavailable, emptyRest()] })}><Plus size={16} aria-hidden />Добавить перерыв</Button>
-    </Card>
+    <RestFields zone={stops[0].timeZoneId} unavailable={form.unavailable} errors={errors}
+      onChange={unavailable => change({ unavailable })} />
     <Card className="panel form" role="group" aria-labelledby="matching-title">
       <div><h2 id="matching-title">Попутные грузы</h2><p className="muted text-small">Насколько можно отклониться от маршрута ради груза</p></div>
       <SearchRadiusField value={form.searchRadiusKm} error={errors.searchRadiusKm}
@@ -150,16 +134,7 @@ function TripForm({ vehicles, initial }: { vehicles: Vehicle[]; initial?: Loaded
             {props => <Input {...props} inputMode="decimal" value={form[name]} onChange={event => change({ [name]: event.target.value })} />}
           </FormField>)}
       </div>
-      <details className="more" open={Object.keys(errors).some(path => path.startsWith("costs.")) || undefined}>
-        <summary>Расходы на дорогу</summary>
-        <div className="form">
-          <p className="muted text-small">Помогут оценить, сколько останется после расходов. Можно не заполнять</p>
-          <div className="cost-grid">{(Object.keys(costLabels) as (keyof typeof costLabels)[]).map(name =>
-            <FormField key={name} id={`costs.${name}`} label={costLabels[name]} error={errors[`costs.${name}`]}>
-              {props => <Input {...props} inputMode="decimal" value={form.costs[name]} onChange={event => change({ costs: { ...form.costs, [name]: event.target.value } })} />}
-            </FormField>)}</div>
-        </div>
-      </details>
+      <CostFields costs={form.costs} errors={errors} onChange={costs => change({ costs })} />
     </Card>
     {(failure || hasInvalid) && <p className="notice tone-danger" role="alert">{hasInvalid ? "Проверьте заполненные поля." : failure}</p>}
     <div className="form-actions">
@@ -184,14 +159,4 @@ function StopFields({ path, number, value, errors, actions, children, onChange }
     {(inner || value.windowed) && <Checkbox label="Нужно быть здесь в определённое время" checked={value.windowed} onChange={event => onChange({ windowed: event.target.checked })} />}
     {value.windowed && <PeriodFields path={`${path}.window`} labels={["Не раньше", "Уехать не позже"]} value={value} error={errors[`${path}.window`]} onChange={onChange} />}
   </Card>;
-}
-
-function PeriodFields({ path, labels, value, error, onChange }: {
-  path: string; labels: [string, string]; value: { start: string; end: string }; error?: string;
-  onChange: (change: { start?: string; end?: string }) => void;
-}) {
-  return <div className="form-row">{(["start", "end"] as const).map((name, index) =>
-    <FormField key={name} id={index ? `${path}.${name}` : path} label={labels[index]} error={index ? undefined : error}>
-      {props => <Input {...props} aria-invalid={!!error || undefined} type="datetime-local" value={value[name]} onChange={event => onChange({ [name]: event.target.value })} />}
-    </FormField>)}</div>;
 }

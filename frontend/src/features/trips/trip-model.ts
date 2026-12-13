@@ -63,9 +63,11 @@ export type StopForm = PlaceForm & {
   key: string; id: string | null; kind: StopKind; windowed: boolean; start: string; end: string; serviceMinutes: string;
 };
 export type RestForm = { key: string; start: string; end: string };
-export type TripFormValue = {
-  vehicleId: string; departure: string; latestEnd: string; stops: StopForm[]; unavailable: RestForm[];
-  searchRadiusKm: string; extraKm: string; extraMinutes: string; frozenMinutes: string; costs: Record<CostName, string>;
+export type JourneyFormValue = {
+  vehicleId: string; departure: string; latestEnd: string; unavailable: RestForm[]; costs: Record<CostName, string>;
+};
+export type TripFormValue = JourneyFormValue & {
+  stops: StopForm[]; searchRadiusKm: string; extraKm: string; extraMinutes: string; frozenMinutes: string;
 };
 
 export const emptyStop = (kind: StopKind): StopForm => ({
@@ -74,10 +76,14 @@ export const emptyStop = (kind: StopKind): StopForm => ({
 });
 export const emptyRest = (): RestForm => ({ key: crypto.randomUUID(), start: "", end: "" });
 
-export const emptyTrip = (vehicleId = ""): TripFormValue => ({
-  vehicleId, departure: "", latestEnd: "", stops: [emptyStop("Start"), emptyStop("End")], unavailable: [],
-  searchRadiusKm: String(DEFAULT_SEARCH_RADIUS_KM), extraKm: "50", extraMinutes: "120", frozenMinutes: "30",
+export const emptyJourney = (vehicleId = ""): JourneyFormValue => ({
+  vehicleId, departure: "", latestEnd: "", unavailable: [],
   costs: { litersPer100Km: "", rubPerLiter: "", operatingRubPerKm: "", drivingRubPerHour: "", serviceWaitRubPerHour: "" },
+});
+
+export const emptyTrip = (vehicleId = ""): TripFormValue => ({
+  ...emptyJourney(vehicleId), stops: [emptyStop("Start"), emptyStop("End")],
+  searchRadiusKm: String(DEFAULT_SEARCH_RADIUS_KM), extraKm: "50", extraMinutes: "120", frozenMinutes: "30",
 });
 
 const minutes = (seconds: string) => String(Math.round(Number(seconds) / 60));
@@ -110,17 +116,36 @@ function interval(form: Interval, timeZone: string): Interval | undefined {
 }
 
 // Departure is local to the first stop, the deadline to the last one.
-const tripTime = ({ departure, latestEnd, stops }: TripFormValue) =>
-  ({ departure: fromLocalInput(departure, stops[0].timeZoneId), latestEnd: fromLocalInput(latestEnd, stops.at(-1)!.timeZoneId) });
+const journeyTime = ({ departure, latestEnd }: JourneyFormValue, zone: string, endZone: string) =>
+  ({ departure: fromLocalInput(departure, zone), latestEnd: fromLocalInput(latestEnd, endZone) });
 
-export function validateTrip(form: TripFormValue): FormErrors {
+export function validateJourney(form: JourneyFormValue, zone: string, endZone: string): FormErrors {
   const errors: FormErrors = {};
   if (!form.vehicleId) errors.vehicleId = "Выберите автомобиль.";
-  const { departure, latestEnd } = tripTime(form);
+  const { departure, latestEnd } = journeyTime(form, zone, endZone);
   if (!departure) errors.departure = "Укажите дату и время выезда.";
   if (!latestEnd) errors.latestEnd = "Укажите, когда рейс должен закончиться.";
   else if (departure && departure >= latestEnd) errors.latestEnd = "Рейс должен закончиться позже выезда.";
   else if (departure && Date.parse(latestEnd) - Date.parse(departure) > MAX_TRIP_MS) errors.latestEnd = "Рейс не может длиться больше года.";
+  const rests = form.unavailable.map(rest => interval(rest, zone));
+  rests.forEach((rest, index) => {
+    if (!rest) errors[`unavailable[${index}]`] = "Укажите начало и конец, конец позже начала.";
+    else if (rests.slice(0, index).some(other => other && other.start < rest.end && rest.start < other.end)) {
+      errors[`unavailable[${index}]`] = "Этот отдых пересекается с другим.";
+    }
+  });
+
+  for (const name of costNames) {
+    if (form.costs[name].trim() && !decimal(form.costs[name], 2, 0, 1e9)) errors[`costs.${name}`] = "Число не меньше нуля, до двух знаков после запятой.";
+  }
+  return errors;
+}
+
+export function validateTrip(form: TripFormValue): FormErrors {
+  const zone = form.stops[0].timeZoneId;
+  const endZone = form.stops.at(-1)!.timeZoneId;
+  const errors = validateJourney(form, zone, endZone);
+  const { departure, latestEnd } = journeyTime(form, zone, endZone);
   const inTrip = !errors.departure && !errors.latestEnd;
 
   form.stops.forEach((stop, index) => {
@@ -136,42 +161,37 @@ export function validateTrip(form: TripFormValue): FormErrors {
     else if (inTrip && (window.end <= departure! || window.start >= latestEnd!)) errors[`${path}.window`] = "Это время не попадает в рейс.";
   });
 
-  const zone = form.stops[0].timeZoneId;
-  const rests = form.unavailable.map(rest => interval(rest, zone));
-  rests.forEach((rest, index) => {
-    if (!rest) errors[`unavailable[${index}]`] = "Укажите начало и конец, конец позже начала.";
-    else if (rests.slice(0, index).some(other => other && other.start < rest.end && rest.start < other.end)) {
-      errors[`unavailable[${index}]`] = "Этот отдых пересекается с другим.";
-    }
-  });
-
   const radiusError = searchRadiusError(form.searchRadiusKm);
   if (radiusError) errors.searchRadiusKm = radiusError;
   if (!decimal(form.extraKm, 3, 0, 10_000)) errors.maxExtraMeters = "От 0 до 10 000 км.";
   if (!integer(form.extraMinutes, 0, MAX_MINUTES)) errors.maxExtraSeconds = `Целое число минут, до ${MAX_MINUTES}.`;
   if (!integer(form.frozenMinutes, 0, MAX_MINUTES)) errors.frozenHorizonSeconds = `Целое число минут, до ${MAX_MINUTES}.`;
-  for (const name of costNames) {
-    if (form.costs[name].trim() && !decimal(form.costs[name], 2, 0, 1e9)) errors[`costs.${name}`] = "Число не меньше нуля, до двух знаков после запятой.";
-  }
   return errors;
 }
 
 // Expects a form without validation errors.
-export function toBody(form: TripFormValue): Schemas["TripInput"] {
-  const { departure, latestEnd } = tripTime(form) as Record<"departure" | "latestEnd", string>;
-  const zone = form.stops[0].timeZoneId;
+export function journeyBody(form: JourneyFormValue, zone: string, endZone: string) {
+  const { departure, latestEnd } = journeyTime(form, zone, endZone);
   return {
-    vehicleId: form.vehicleId, departure, latestEnd,
+    vehicleId: form.vehicleId, departure: departure!, latestEnd: latestEnd!,
+    unavailable: form.unavailable.map(rest => interval(rest, zone)!),
+    costs: Object.fromEntries(costNames.map(name => [name, normalize(form.costs[name]) || null])) as Schemas["CostProfile"],
+  };
+}
+
+export function toBody(form: TripFormValue): Schemas["TripInput"] {
+  const journey = journeyBody(form, form.stops[0].timeZoneId, form.stops.at(-1)!.timeZoneId);
+  const { departure, latestEnd } = journey;
+  return {
+    ...journey,
     stops: form.stops.map(stop => ({
       id: stop.id, kind: stop.kind, visit: {
         place: toPlace(stop), serviceSeconds: seconds(stop.serviceMinutes),
         window: stop.windowed ? interval(stop, stop.timeZoneId)! : { start: departure, end: latestEnd },
       },
     })),
-    unavailable: form.unavailable.map(rest => interval(rest, zone)!),
     searchRadiusKm: Number(form.searchRadiusKm),
     maxExtraMeters: String(Math.round(Number(normalize(form.extraKm)) * 1000)),
     maxExtraSeconds: seconds(form.extraMinutes), frozenHorizonSeconds: seconds(form.frozenMinutes),
-    costs: Object.fromEntries(costNames.map(name => [name, normalize(form.costs[name]) || null])) as Schemas["CostProfile"],
   };
 }

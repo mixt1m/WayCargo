@@ -59,7 +59,7 @@ export function CarrierOverview() {
           })}</tbody>
         </Table>}
       </Panel>
-      <Panel source={trips} title="Загрузка машин" href="/carrier/matching" linkLabel="Подобрать грузы" empty="Появится, когда вы запланируете рейс." isEmpty={data => !data.length}>
+      <Panel source={trips} title="Загрузка машин" href="/carrier/matching?tab=trip" linkLabel="Подобрать грузы" empty="Появится, когда вы запланируете рейс." isEmpty={data => !data.length}>
         {data => <div className="load-list">{inWork(data).slice(0, 4).map(trip =>
           <TripLoad key={trip.id} trip={trip} vehicle={vehicles.data?.find(item => item.id === trip.vehicleId)} />)}</div>}
       </Panel>

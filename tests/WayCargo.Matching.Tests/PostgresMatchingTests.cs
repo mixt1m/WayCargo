@@ -159,9 +159,29 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         var complete = await jobs.JobAsync(job, driver, default);
         Assert.Equal("Completed", complete.State);
         Assert.Equal(2, complete.Processed);
-        var page = await jobs.PageAsync(job, driver, null, 10, default);
+        var (page, total) = await jobs.PageAsync(job, driver, null, 10, default);
         Assert.Equal(2, page.Count);
-        Assert.Equal(page[1].Id, (await jobs.PageAsync(job, driver, page[0].Id, 1, default)).Single().Id);
+        Assert.Equal(2, total);
+        var next = await jobs.PageAsync(job, driver, page[0].Id, 1, default);
+        Assert.Equal(page[1].Id, next.Items.Single().Id);
+        Assert.Equal(total, next.TotalCount);
+        // The ranked scan must cross a full batch even when Cargo rejects every entry in it.
+        await using (var staleBatch = db.CreateCommand("""
+            INSERT INTO matching.recommendations
+                (id,job_id,cargo_id,cargo_version,valid_until,profit,extra_seconds,extra_meters,snapshot,summary)
+            SELECT fake.id,job_id,fake.cargo_id,cargo_version,valid_until,999999999,extra_seconds,extra_meters,snapshot,
+                   summary || jsonb_build_object('id',fake.id,'cargoId',fake.cargo_id)
+            FROM matching.recommendations
+            CROSS JOIN (SELECT gen_random_uuid() AS id, gen_random_uuid() AS cargo_id FROM generate_series(1,100)) fake
+            WHERE matching.recommendations.id=@id
+            """))
+        {
+            staleBatch.Parameters.AddWithValue("id", page[0].Id);
+            await staleBatch.ExecuteNonQueryAsync();
+        }
+        var afterStaleBatch = await jobs.PageAsync(job, driver, null, 1, default);
+        Assert.Equal(page.Select(item => item.Id), afterStaleBatch.Items.Select(item => item.Id));
+        Assert.Equal(total, afterStaleBatch.TotalCount);
         Assert.NotNull(await jobs.GetAsync(page[0].Id, driver, default));
         Assert.Null(await jobs.GetAsync(page[0].Id, Guid.NewGuid(), default));
         int callsBeforeReading = map.Routes;
@@ -171,6 +191,9 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         var originalCargo = ports.Cargos[page[0].CargoId];
         ports.Cargos[originalCargo.Id] = originalCargo with { Version = originalCargo.Version + 1 };
         Assert.Null(await jobs.GetCurrentAsync(job, page[0].Id, driver, default));
+        var revised = await jobs.PageAsync(job, driver, page[0].Id, 1, default);
+        Assert.Equal(page[1].Id, revised.Items.Single().Id);
+        Assert.Equal(1, revised.TotalCount);
         ports.Cargos[originalCargo.Id] = originalCargo with { State = CargoState.Cancelled };
         Assert.Null(await jobs.GetCurrentAsync(job, page[0].Id, driver, default));
         ports.Cargos[originalCargo.Id] = originalCargo with { ExpiresAt = DateTimeOffset.UnixEpoch };
@@ -190,12 +213,13 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
             var until = expiry.Parameters.AddWithValue("until", DateTimeOffset.UnixEpoch);
             await expiry.ExecuteNonQueryAsync();
             Assert.Null(await jobs.GetCurrentAsync(job, page[0].Id, driver, default));
+            Assert.Equal(1, (await jobs.PageAsync(job, driver, null, 10, default)).TotalCount);
             Assert.NotNull(await jobs.GetAsync(page[0].Id, driver, default));
             until.Value = page[0].ValidUntil;
             await expiry.ExecuteNonQueryAsync();
         }
         await SetLegacyRadiusAsync(25_001);
-        Assert.Empty(await jobs.PageAsync(job, driver, null, 10, default));
+        Assert.Equal(0, (await jobs.PageAsync(job, driver, null, 10, default)).TotalCount);
         Assert.Null(await jobs.GetCurrentAsync(job, page[0].Id, driver, default));
         Assert.Equal(ErrorCodes.StaleVersion, (await Assert.ThrowsAsync<ContractFailure>(
             () => jobs.GetAsync(page[0].Id, driver, default))).Code);
@@ -207,7 +231,7 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         commandKey = Guid.NewGuid().ToString();
         var activeJob = await Start();
         await handler.HandleAsync(new(activeJob.Id), default);
-        var activeItem = Assert.Single(await jobs.PageAsync(activeJob.Id, driver, null, 10, default));
+        var activeItem = Assert.Single((await jobs.PageAsync(activeJob.Id, driver, null, 10, default)).Items);
         var active = await jobs.GetCurrentAsync(activeJob.Id, activeItem.Id, driver, default);
         Assert.True(active.HasValue);
         var activeRoutes = Assert.IsType<ActiveRouteComparison>(active.Value.ActiveRoutes);
@@ -236,7 +260,7 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         await interrupted.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.True(map.TokenCancelled);
         Assert.Equal("Cancelled", (await jobs.JobAsync(cancelled.Id, driver, default)).State);
-        Assert.Empty(await jobs.PageAsync(cancelled.Id, driver, null, 10, default));
+        Assert.Empty((await jobs.PageAsync(cancelled.Id, driver, null, 10, default)).Items);
 
         commandKey = Guid.NewGuid().ToString();
         var limited = await Start();
@@ -257,7 +281,7 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         map.Unavailable = false;
         await Continue(outage);
         await handler.HandleAsync(new(retry.Id),default);
-        Assert.Single(await jobs.PageAsync(retry.Id,driver,null,10,default));
+        Assert.Single((await jobs.PageAsync(retry.Id, driver, null, 10, default)).Items);
 
         var measure = new ComputeHandler(db, index, access, ports, search, new());
         double[] durations = new double[30];
@@ -285,7 +309,7 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         var revisedTrip = previousTrip with { Version = previousTrip.Version + 1, SearchRadiusMeters = 100_000 };
         ports.Trip = revisedTrip;
         Assert.Equal(ErrorCodes.StaleVersion, (await jobs.JobAsync(job, driver, default)).Reason);
-        Assert.Empty(await jobs.PageAsync(job, driver, null, 10, default));
+        Assert.Empty((await jobs.PageAsync(job, driver, null, 10, default)).Items);
         Assert.Null(await jobs.GetCurrentAsync(job, page[0].Id, driver, default));
         var oldPartial = await jobs.JobAsync(retry.Id, driver, default);
         Assert.Equal(ErrorCodes.StaleVersion, (await Assert.ThrowsAsync<ContractFailure>(() => Continue(oldPartial))).Code);
@@ -671,7 +695,7 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
             };
         }).ToDictionary(c => c.Id);
         public Task<ImmutableArray<CargoSnapshot>> GetPublishedAsync(ImmutableArray<Guid> ids, CancellationToken ct) =>
-            Task.FromResult(ids.Select(id => Cargos[id]).Where(c => c.State == CargoState.Published &&
+            Task.FromResult(ids.Where(Cargos.ContainsKey).Select(id => Cargos[id]).Where(c => c.State == CargoState.Published &&
                 c.ExpiresAt > DateTimeOffset.UtcNow).ToImmutableArray());
         public Task<CargoSnapshot?> GetAsync(Guid id, ReadMode mode, CancellationToken ct) => Task.FromResult(Cargos.GetValueOrDefault(id));
         Task<VehicleSpecSnapshot?> IVehicleReadService.GetAsync(Guid id, ReadMode mode, CancellationToken ct) =>

@@ -15,7 +15,7 @@ export const isRunning = (job: Job) => job.state === "Queued" || job.state === "
 export const jobStates: Record<Job["state"], { label: string; tone: Tone }> = {
   Queued: { label: "В очереди", tone: "accent" },
   Running: { label: "Ищем грузы", tone: "accent" },
-  Partial: { label: "Проверены не все грузы", tone: "warning" },
+  Partial: { label: "Частичный результат", tone: "warning" },
   Completed: { label: "Поиск закончен", tone: "success" },
   Cancelled: { label: "Поиск остановлен", tone: "neutral" },
   Failed: { label: "Поиск прерван", tone: "danger" },
@@ -32,7 +32,10 @@ const reasons: Record<string, string> = {
   StateConflict: "Рейс уже не запланирован и не в пути, либо машина отключена.",
   Forbidden: "Нет допуска: нужны одобренные документы водителя и машины.",
 };
-export const reasonText = (reason: string) => reasons[reason] ?? "Начните новый поиск.";
+export function reasonText(reason: string, state: Job["state"]) {
+  const text = reasons[reason] ?? "Начните новый поиск.";
+  return state === "Partial" ? text : text.replace(/Продолжите позже\./, "Начните новый поиск позже.");
+}
 
 export const manualReasons: Record<string, string> = {
   ProvenInfeasible: "По проверенным характеристикам груз не подходит автомобилю или не помещается с учётом уже занятого места.",
@@ -50,22 +53,21 @@ export const manualReasons: Record<string, string> = {
   QuotaExceeded: "Достигнут лимит расчётов. Повторите позже.",
 };
 
-const rejections: Record<string, string> = {
-  NoRoute: "Не успеть или слишком большой крюк",
-  ProvenInfeasible: "Не помещается или не подходит машине",
-  NotFoundWithinBudget: "Не нашлось способа уложить груз",
-  NeedsManualReview: "Особые условия, автоматически не проверить",
-  UnsupportedProfile: "Маршрут для этой машины не строится",
-  UnavailableCargo: "Уже снят с публикации",
-  ProjectionStale: "Только что изменён отправителем",
-  Expired: "Истёк срок публикации",
-  StateConflict: "Уже недоступен",
+export const primaryReasons: Record<string, string> = {
+  ...manualReasons,
+  VehicleBusy: "Автомобиль занят в выбранное время. Выберите другой автомобиль или измените время.",
+  DriverBusy: "У вас уже есть рейс в выбранное время. Измените время выезда или завершения перевозки.",
+  ProvenInfeasible: "Груз несовместим с выбранным автомобилем или не помещается с учётом допустимой нагрузки.",
+  NoRoute: "Допустимый маршрут не найден. Проверьте окна груза, время выезда, перерывы и срок завершения.",
+  NotFoundWithinBudget: "В пределах бюджета расчёта допустимость перевозки установить не удалось.",
+  StaleVersion: "Изменились данные груза, автомобиля или допуска. Выполните новый расчёт.",
+  Expired: "Срок расчёта, публикации или время выезда истекли.",
+  NotFound: "Груз, автомобиль или расчёт больше недоступен.",
+  Unauthorized: "Сессия завершилась. Войдите снова.",
+  StateConflict: "Груз снят с публикации или автомобиль больше недоступен. Проверьте выбранные данные.",
+  InvalidInput: "Проверьте время выезда, срок завершения, перерывы и параметры расходов.",
+  QuotaExceeded: "Достигнут лимит расчётов маршрута. Повторите позже.",
 };
-export const rejectionList = (job: Job) => Object.entries(job.rejected).sort((a, b) => b[1] - a[1])
-  .map(([code, count]) => ({ text: rejections[code] ?? "Не подошёл по другой причине", count }));
-
-// A changed trip hides old results, although the job still counts them as found.
-export const foundCount = (job: Job) => job.processed - Object.values(job.rejected).reduce((sum, count) => sum + count, 0);
 
 const costs: Record<string, string> = {
   Fuel: "топливо", Operating: "износ и обслуживание", Driving: "время за рулём", ServiceWait: "ожидание", Toll: "платные дороги",

@@ -13,13 +13,21 @@ import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib
 import { defaultTimeZone } from "@/lib/time-zones";
 import { loadPublished } from "./matching-api";
 import { ManualTripSearch } from "./manual-trip-search";
+import { PrimaryCargoSearch } from "./primary-cargo-search";
 import { PublishedCargoDetails } from "./published-cargo-details";
 import { TripSearch } from "./trip-search";
 
 export function MatchingView() {
-  return <Tabs label="Какие грузы показать" defaultValue="trip" items={[
-    { value: "trip", label: "Подобрать к рейсу", content: <TripMatching /> },
+  const params = useSearchParams();
+  const tab = params.get("tab") ?? (params.has("trip") || params.has("job") ? "trip" : "all");
+  return <Tabs label="Какие грузы показать" value={tab === "trip" ? "trip" : "all"}
+    onValueChange={value => {
+      const next = new URLSearchParams(params);
+      next.set("tab", value);
+      window.history.pushState(null, "", `?${next}`);
+    }} items={[
     { value: "all", label: "Все грузы", content: <PublishedCargo /> },
+    { value: "trip", label: "Подобрать к рейсу", content: <TripMatching /> },
   ]} />;
 }
 
@@ -54,7 +62,6 @@ function PublishedCargo() {
   if (!data) return <Card className="panel"><Spinner /></Card>;
   if (!data.items.length && isFirst) return <Card><EmptyState title="Опубликованных грузов пока нет" /></Card>;
   return <Card className="panel">
-    <p className="muted text-small table-note">Чтобы откликнуться, подберите груз к рейсу: сервер проверит, что он помещается и вы успеваете.</p>
     <Table label="Опубликованные грузы">
       <thead><tr><th scope="col">Груз</th><th scope="col">Погрузка</th><th scope="col">Выгрузка</th><th scope="col">Места</th><th scope="col">Цена</th><th scope="col">Действия</th></tr></thead>
       <tbody>{data.items.map(cargo => <tr key={cargo.id}>
@@ -75,7 +82,11 @@ function PublishedCargo() {
 }
 
 function CatalogDetails({ id }: { id: string }) {
-  const [choosing, setChoosing] = useState(false);
-  return choosing ? <ManualTripSearch cargoId={id} onBack={() => setChoosing(false)} />
-    : <PublishedCargoDetails id={id} onChoose={() => setChoosing(true)} />;
+  const [selection, setSelection] = useState<
+    { kind: "manual" } | { kind: "primary"; deliveryZone: string }>();
+  const back = () => setSelection(undefined);
+  if (selection?.kind === "manual") return <ManualTripSearch cargoId={id} onBack={back} />;
+  if (selection?.kind === "primary") return <PrimaryCargoSearch cargoId={id} deliveryZone={selection.deliveryZone} onBack={back} />;
+  return <PublishedCargoDetails id={id} onManual={() => setSelection({ kind: "manual" })}
+    onPrimary={deliveryZone => setSelection({ kind: "primary", deliveryZone })} />;
 }

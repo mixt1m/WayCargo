@@ -202,27 +202,53 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
         return await cmd.ExecuteScalarAsync(ct) is true ? (recommendation, trip, activeRoutes) : null;
     }
 
-    public async Task<List<RecommendationSummary>> PageAsync(Guid job, Guid driver, Guid? after,
+    public async Task<(List<RecommendationSummary> Items, int TotalCount)> PageAsync(Guid job, Guid driver, Guid? after,
         int limit, CancellationToken ct)
     {
         if (limit is < 1 or > 100) throw new ContractFailure(ErrorCodes.BadRequest);
         var view = await JobAsync(job, driver, ct);
-        if (view.Reason == ErrorCodes.StaleVersion) return [];
+        if (view.Reason == ErrorCodes.StaleVersion) return ([], 0);
+        await access.InputsAsync(driver, view.TripId, ct);
+
+        const int batchSize = 100;
+        // Walk the same rank for the total and page. Anchors remain usable after a recommendation expires.
         await using var cmd = db.CreateCommand("""
-            SELECT summary FROM matching.recommendations r WHERE job_id=@job AND
-              EXISTS (SELECT 1 FROM matching.jobs j WHERE j.id=r.job_id AND NOT j.inputs_invalidated) AND
-              (@after::uuid IS NULL OR (profit IS NULL,COALESCE(-profit,0),extra_seconds,extra_meters,cargo_id,id) >
+            SELECT r.summary, r.cargo_version, @after::uuid IS NULL OR
+              (r.profit IS NULL,COALESCE(-r.profit,0),r.extra_seconds,r.extra_meters,r.cargo_id,r.id) >
               (SELECT profit IS NULL,COALESCE(-profit,0),extra_seconds,extra_meters,cargo_id,id
-               FROM matching.recommendations WHERE job_id=@job AND id=@after))
-            ORDER BY profit DESC NULLS LAST,extra_seconds,extra_meters,cargo_id,id LIMIT @limit
+               FROM matching.recommendations WHERE job_id=@job AND id=@after)
+            FROM matching.recommendations r JOIN matching.jobs j ON j.id=r.job_id
+            WHERE r.job_id=@job AND NOT j.inputs_invalidated AND r.valid_until > statement_timestamp() AND
+              (@scan::uuid IS NULL OR (r.profit IS NULL,COALESCE(-r.profit,0),r.extra_seconds,r.extra_meters,r.cargo_id,r.id) >
+              (SELECT profit IS NULL,COALESCE(-profit,0),extra_seconds,extra_meters,cargo_id,id
+               FROM matching.recommendations WHERE job_id=@job AND id=@scan))
+            ORDER BY r.profit DESC NULLS LAST,r.extra_seconds,r.extra_meters,r.cargo_id,r.id LIMIT @batchSize
             """);
-        Sql.Bind(cmd, ("job", job), ("after", after), ("limit", limit + 1));
+        Sql.Bind(cmd, ("job", job), ("after", after), ("scan", null), ("batchSize", batchSize));
         List<RecommendationSummary> page = [];
-        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        var total = 0;
+        List<(RecommendationSummary Summary, long CargoVersion, bool After)> batch = new(batchSize);
+        do
         {
-            while (await reader.ReadAsync(ct))
-                page.Add(JsonSerializer.Deserialize<RecommendationSummary>(reader.GetString(0), WireJson.Options)!);
+            batch.Clear();
+            await using (var reader = await cmd.ExecuteReaderAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                    batch.Add((JsonSerializer.Deserialize<RecommendationSummary>(reader.GetString(0), WireJson.Options)!,
+                        reader.GetInt64(1), !reader.IsDBNull(2) && reader.GetBoolean(2)));
+            }
+            if (batch.Count == 0) break;
+            var published = (await cargos.GetPublishedAsync([.. batch.Select(item => item.Summary.CargoId).Distinct()], ct))
+                .Where(cargo => cargo.State == CargoState.Published).ToDictionary(cargo => cargo.Id, cargo => cargo.Version);
+            foreach (var (summary, version, isAfter) in batch)
+            {
+                if (!published.TryGetValue(summary.CargoId, out var currentVersion) || version != currentVersion) continue;
+                total++;
+                if (isAfter && page.Count <= limit) page.Add(summary);
+            }
+            cmd.Parameters["scan"].Value = batch[^1].Summary.Id;
         }
-        return page.Count != 0 && (await JobAsync(job, driver, ct)).Reason == ErrorCodes.StaleVersion ? [] : page;
+        while (batch.Count == batchSize);
+        return (await JobAsync(job, driver, ct)).Reason == ErrorCodes.StaleVersion ? ([], 0) : (page, total);
     }
 }

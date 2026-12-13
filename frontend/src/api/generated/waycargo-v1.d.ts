@@ -2393,6 +2393,8 @@ export interface components {
         RecommendationsPage: {
             items: components["schemas"]["RecommendationSummary"][];
             nextCursor: null | string;
+            /** Format: int32 */
+            totalCount: number;
         };
         RecommendationSummary: {
             additionalMeters: string;

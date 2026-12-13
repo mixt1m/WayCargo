@@ -43,7 +43,7 @@ public sealed record RecommendationView(Guid Id, Guid CargoId, DateTimeOffset Va
     }
 }
 
-public sealed record RecommendationsPage(RecommendationSummary[] Items, string? NextCursor);
+public sealed record RecommendationsPage(RecommendationSummary[] Items, string? NextCursor, int TotalCount);
 public sealed record ManualRecommendation(Guid Id);
 public sealed record PrimaryCargoReceipt(Guid Id, DateTimeOffset ValidUntil);
 
@@ -107,9 +107,9 @@ public static class MatchingEndpoints
                 try { after = new Guid(WebEncoders.Base64UrlDecode(cursor)); }
                 catch (FormatException) { throw new ContractFailure(ErrorCodes.BadRequest); }
             }
-            var page = await jobs.PageAsync(id, Driver(actor), after, limit, ct);
+            var (page, total) = await jobs.PageAsync(id, Driver(actor), after, limit, ct);
             return new RecommendationsPage(page.Take(limit).ToArray(),
-                page.Count > limit ? WebEncoders.Base64UrlEncode(page[limit - 1].Id.ToByteArray()) : null);
+                page.Count > limit ? WebEncoders.Base64UrlEncode(page[limit - 1].Id.ToByteArray()) : null, total);
         }).WithName("MatchingList");
         group.MapGet("/matching-jobs/{id:guid}/recommendations/{recommendationId:guid}", async (Guid id, Guid recommendationId,
             HttpContext http, MatchingJobs jobs, ICurrentActor actor, CancellationToken ct) =>

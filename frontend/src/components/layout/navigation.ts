@@ -17,7 +17,7 @@ const documents = { id: "documents", label: "Документы", icon: FileChec
 
 export const navigation: Record<Workspace, readonly NavigationItem[]> = {
   carrier: [overview, { id: "fleet", label: "Мои автомобили", icon: Truck },
-    { id: "trips", label: "Мои рейсы", icon: Route }, { id: "matching", label: "Подбор грузов", icon: PackageSearch },
+    { id: "trips", label: "Мои рейсы", icon: Route }, { id: "matching", label: "Грузы", icon: PackageSearch },
     { id: "applications", label: "Мои отклики", icon: Send }, orders, documents, notifications, profile],
   shipper: [overview, { id: "cargo", label: "Мои грузы", icon: Boxes },
     { id: "applications", label: "Отклики перевозчиков", icon: Send }, orders, notifications, profile],

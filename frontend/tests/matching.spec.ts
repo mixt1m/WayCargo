@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { delay, detour, foundCount, matchStops, routeLines, type CargoCard, type Job, type Recommendation, type RecommendationDetail } from "../src/features/matching/matching-model";
+import { delay, detour, matchStops, routeLines, type CargoCard, type Job, type Recommendation, type RecommendationDetail } from "../src/features/matching/matching-model";
 import { backend, problem } from "./backend";
 import { departure, id, latestEnd, places, planned, uuid, vehicle } from "./trip-data";
 
@@ -52,7 +52,6 @@ const basics: Record<string, unknown> = {
 test("new stops are told apart from the planned ones", () => {
   expect(matchStops(detail(offer).stops, trip.plan).map(({ estimate, planned: stop }) => [estimate.kind, stop?.visit.place.displayAddress])).toEqual([
     ["Start", places.Moscow.displayAddress], ["Pickup", undefined], ["Break", places.Vladimir.displayAddress], ["Delivery", undefined], ["End", places.Samara.displayAddress]]);
-  expect(foundCount(job())).toBe(2);
   expect([detour("12400"), detour("-20"), delay("5100"), delay("0")]).toEqual(["крюк 12 км", "без крюка", "дольше на 1 ч 25 мин", "без задержки"]);
 });
 
@@ -79,7 +78,7 @@ test("a search runs, pauses, continues and survives a reload", async ({ page, co
         return route.fulfill({ json: state, headers: { ETag: `"${state.version}"` } });
       }
       if (call === `GET /matching-jobs/${jobId}/recommendations`) {
-        return route.fulfill({ json: { items: state.processed === 5 ? [offer, second] : state.processed ? [offer] : [], nextCursor: null } });
+        return route.fulfill({ json: { items: state.processed === 5 ? [offer, second] : state.processed ? [offer] : [], nextCursor: null, totalCount: state.processed === 5 ? 2 : state.processed ? 1 : 0 } });
       }
       if (call === `POST /matching-jobs/${jobId}/continue`) {
         versions.push(route.request().headers()["if-match"]);
@@ -93,17 +92,17 @@ test("a search runs, pauses, continues and survives a reload", async ({ page, co
       return basics[call] ? route.fulfill({ json: basics[call], headers: { ETag: '"2"' } }) : problem(route, 404, "NotFound");
     },
   });
-  await page.goto("/carrier/matching");
+  await page.goto("/carrier/matching?tab=trip");
   await expect(page.getByLabel("Рейс", { exact: true }).getByRole("option")).toHaveCount(2);
   await page.getByRole("button", { name: "Найти грузы" }).click();
   await expect(page.getByText("Нет допуска")).toBeVisible();
   await page.getByRole("button", { name: "Найти грузы" }).click();
-  await expect(page.getByText("Проверено грузов: 2, подошло: 1")).toBeVisible();
+  await expect(page.getByText("Подходящих грузов пока: 1")).toBeVisible();
   await expect(page.getByRole("button", { name: "Искать заново" })).toBeDisabled();
   await expect(page.getByRole("button", { name: /Оборудование в ящиках/ })).toBeVisible();
   await expect(page.getByText("Закончилось время на один проход")).toBeVisible();
   await page.getByRole("button", { name: "Продолжить" }).click();
-  await expect(page.getByText("Проверено грузов: 5, подошло: 2")).toBeVisible();
+  await expect(page.getByText("Подходящих грузов: 2")).toBeVisible();
   expect(versions).toEqual(['"9"', '"10"']);
   expect(keys[0]).toBe(keys[1]);
   expect(page.url()).toContain(`trip=${id}&job=${jobId}`);
@@ -140,8 +139,8 @@ test("a search runs, pauses, continues and survives a reload", async ({ page, co
   await expect(page.getByText("Рекомендация недоступна", { exact: true })).toBeVisible();
   await expect(map).toHaveCount(0);
   await expect(page.getByText(publishedDetails.shipperDisplayName)).toHaveCount(0);
-  await page.getByText("Почему не подошли").click();
-  await expect(page.getByText("Не успеть или слишком большой крюк: 2")).toBeVisible();
+  await expect(page.getByText("Почему не подошли")).toHaveCount(0);
+  await expect(page.getByText(/Проверено грузов/)).toHaveCount(0);
 
   await page.getByLabel("Рейс", { exact: true }).selectOption(uuid("e2"));
   await expect(page.getByRole("button", { name: "Найти грузы" })).toBeVisible();
@@ -157,7 +156,7 @@ test("a carrier applies for one of the offers", async ({ page, context }) => {
         return route.fulfill({ status: 201, json: {}, headers: { ETag: '"1"' } });
       }
       return call === `GET /matching-jobs/${jobId}` ? route.fulfill({ json: job(), headers: { ETag: '"1"' } })
-        : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer, second], nextCursor: null } })
+        : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer, second], nextCursor: null, totalCount: 2 } })
         : basics[call] ? route.fulfill({ json: basics[call], headers: { ETag: '"2"' } }) : problem(route, 404, "NotFound");
     },
   });
@@ -175,10 +174,10 @@ test("a carrier applies for one of the offers", async ({ page, context }) => {
 });
 
 test("an empty list explains itself", async ({ page, context }) => {
-  let state = job();
+  let state = job({ state: "Failed", reason: "StaleVersion" });
   await backend(context, {
     handle: (route, call) => call === `GET /matching-jobs/${jobId}` ? route.fulfill({ json: state, headers: { ETag: '"1"' } })
-      : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [], nextCursor: null } })
+      : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [], nextCursor: null, totalCount: 0 } })
       : route.fulfill({ json: basics[call], headers: { ETag: '"2"' } }),
   });
   await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
@@ -186,9 +185,56 @@ test("an empty list explains itself", async ({ page, context }) => {
   state = job({ state: "Partial", reason: "ProviderUnavailable", processed: 0, rejected: {} });
   await page.reload();
   await expect(page.getByText("Пока ничего не нашлось")).toBeVisible();
+  await expect(page.getByText("Подходящих грузов пока: 0")).toBeVisible();
+  await expect(page.getByText("Сервис маршрутов недоступен")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Продолжить" })).toBeVisible();
   state = job({ processed: 3 });
   await page.reload();
   await expect(page.getByText("Подходящих грузов нет")).toBeVisible();
+});
+
+test("the current recommendation count does not depend on the cursor", async ({ page, context }) => {
+  await backend(context, {
+    handle: (route, call) => {
+      if (call === `GET /matching-jobs/${jobId}`) return route.fulfill({ json: job(), headers: { ETag: '"1"' } });
+      if (call === `GET /matching-jobs/${jobId}/recommendations`) {
+        const next = new URL(route.request().url()).searchParams.has("cursor");
+        return route.fulfill({ json: { items: [next ? second : offer], nextCursor: next ? null : "next", totalCount: 2 } });
+      }
+      return route.fulfill({ json: basics[call] ?? {} });
+    },
+  });
+  await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
+  const offers = page.getByRole("list", { name: "Подходящие грузы" });
+  await expect(offers.getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByText("Подходящих грузов: 2")).toBeVisible();
+  await page.getByRole("button", { name: "Далее" }).click();
+  await expect(offers.getByText("Груз больше не опубликован")).toBeVisible();
+  await expect(page.getByText("Подходящих грузов: 2")).toBeVisible();
+  await page.getByRole("button", { name: "Назад" }).click();
+  await expect(offers.getByText("Оборудование в ящиках")).toBeVisible();
+});
+
+test("a running search can be cancelled", async ({ page, context }) => {
+  let state = job({ state: "Running", processed: 0, rejected: {} });
+  await backend(context, {
+    handle: (route, call) => {
+      if (call === `GET /matching-jobs/${jobId}`) return route.fulfill({ json: state, headers: { ETag: '"1"' } });
+      if (call === `POST /matching-jobs/${jobId}/cancel`) {
+        state = job({ state: "Cancelled", processed: 0, rejected: {}, version: "2" });
+        return route.fulfill({ json: state, headers: { ETag: '"2"' } });
+      }
+      if (call === `GET /matching-jobs/${jobId}/recommendations`) {
+        return route.fulfill({ json: { items: [], nextCursor: null, totalCount: 0 } });
+      }
+      return route.fulfill({ json: basics[call] ?? {} });
+    },
+  });
+  await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
+  await page.getByRole("button", { name: "Остановить" }).click();
+  await expect(page.getByText("Поиск остановлен")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Продолжить" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Искать заново" })).toBeEnabled();
 });
 
 test("open recommendation details hide the map, addresses and apply dialog after a cargo revision", async ({ page, context }) => {
@@ -196,7 +242,7 @@ test("open recommendation details hide the map, addresses and apply dialog after
   await backend(context, {
     handle: (route, call) => {
       if (call === `GET /matching-jobs/${jobId}`) return route.fulfill({ json: job(), headers: { ETag: '"1"' } });
-      if (call === `GET /matching-jobs/${jobId}/recommendations`) return route.fulfill({ json: { items: [offer], nextCursor: null } });
+      if (call === `GET /matching-jobs/${jobId}/recommendations`) return route.fulfill({ json: { items: [offer], nextCursor: null, totalCount: 1 } });
       if (call === publishedDetailsPath(offer.cargoId)) return route.fulfill({ json: { ...publishedDetails, cargo: { ...cargo, version } } });
       return route.fulfill({ json: basics[call] ?? {}, headers: { ETag: '"2"' } });
     },
@@ -220,7 +266,7 @@ test("a legacy comparison keeps the current offer and never substitutes the trip
   await backend(context, {
     handle: (route, call) => {
       if (call === `GET /matching-jobs/${jobId}`) return route.fulfill({ json: job(), headers: { ETag: '"1"' } });
-      if (call === `GET /matching-jobs/${jobId}/recommendations`) return route.fulfill({ json: { items: [offer], nextCursor: null } });
+      if (call === `GET /matching-jobs/${jobId}/recommendations`) return route.fulfill({ json: { items: [offer], nextCursor: null, totalCount: 1 } });
       if (call === `GET /matching-jobs/${jobId}/recommendations/${offer.id}`) return route.fulfill({
         json: { ...detail(offer), route: null, baselineRoute: null, baselineStops: [], cargoStops: [] },
       });
@@ -238,7 +284,7 @@ test("the open card hides exact details when its recommendation expires", async 
   await page.clock.install();
   await backend(context, {
     handle: (route, call) => call === `GET /matching-jobs/${jobId}` ? route.fulfill({ json: job(), headers: { ETag: '"1"' } })
-      : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer], nextCursor: null } })
+      : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer], nextCursor: null, totalCount: 1 } })
       : basics[call] ? route.fulfill({ json: basics[call], headers: { ETag: '"2"' } }) : undefined,
   });
   await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
@@ -255,7 +301,7 @@ test("a newer trip read hides the comparison while the job status is still curre
   let version = trip.version;
   await backend(context, {
     handle: (route, call) => call === `GET /matching-jobs/${jobId}` ? route.fulfill({ json: job(), headers: { ETag: '"1"' } })
-      : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer], nextCursor: null } })
+      : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer], nextCursor: null, totalCount: 1 } })
       : call === `GET /trips/${id}` ? route.fulfill({ json: { ...trip, version } })
       : basics[call] ? route.fulfill({ json: basics[call], headers: { ETag: '"2"' } }) : undefined,
   });
@@ -310,7 +356,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 80
     await page.getByRole("tab", { name: "Все грузы" }).click();
     await page.getByRole("button", { name: /Подробнее о грузе/ }).click();
     const dialog = page.getByRole("dialog", { name: "Подробности груза" });
-    await dialog.getByRole("button", { name: "Подобрать к рейсу" }).click();
+    await dialog.getByRole("button", { name: "Подобрать к существующему рейсу" }).click();
     const select = dialog.getByLabel("Рейс", { exact: true });
     await expect(select.getByRole("option")).toHaveCount(3);
     await select.selectOption(chosen);
@@ -360,7 +406,7 @@ test("manual selection offers trip creation when no eligible trip state is liste
   await page.getByRole("tab", { name: "Все грузы" }).click();
   await page.getByRole("button", { name: /Подробнее о грузе/ }).click();
   const dialog = page.getByRole("dialog", { name: "Подробности груза" });
-  await dialog.getByRole("button", { name: "Подобрать к рейсу" }).click();
+  await dialog.getByRole("button", { name: "Подобрать к существующему рейсу" }).click();
   await expect(dialog.getByText("Нет рейсов для подбора")).toBeVisible();
   await expect(dialog.getByRole("link", { name: "Создать рейс" })).toHaveAttribute("href", "/carrier/trips/new");
 });
@@ -468,7 +514,7 @@ for (const initialState of ["Partial", "Completed", "Cancelled"] as const) {
     let state = job({ state: initialState, reason: initialState === "Partial" ? "Deadline" : null });
     await backend(context, {
       handle: (route, call) => call === `GET /matching-jobs/${jobId}` ? route.fulfill({ json: state, headers: { ETag: '"1"' } })
-        : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer], nextCursor: null } })
+        : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer], nextCursor: null, totalCount: 1 } })
         : basics[call] ? route.fulfill({ json: basics[call], headers: { ETag: '"2"' } }) : undefined,
     });
     await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
@@ -492,12 +538,11 @@ test("matching fits 1280 px and passes accessibility checks", async ({ page, con
   await page.setViewportSize({ width: 1280, height: 800 });
   await backend(context, {
     handle: (route, call) => call === `GET /matching-jobs/${jobId}` ? route.fulfill({ json: job({ state: "Partial", reason: "Deadline" }), headers: { ETag: '"1"' } })
-      : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer, second], nextCursor: "next" } })
+      : call === `GET /matching-jobs/${jobId}/recommendations` ? route.fulfill({ json: { items: [offer, second], nextCursor: "next", totalCount: 3 } })
       : basics[call] ? route.fulfill({ json: basics[call], headers: { ETag: '"2"' } }) : problem(route, 404, "NotFound"),
   });
   await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
   await expect(page.getByText("Подложка карты недоступна")).toBeVisible();
-  await page.getByText("Почему не подошли").click();
   await checkPage(page);
   for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768]]) {
     await page.setViewportSize({ width, height });

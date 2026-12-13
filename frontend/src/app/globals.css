@@ -217,6 +217,7 @@ h2 .row-link { font-size: 17px; }
 .map .map-stop.done { color: var(--accent-ink); background: var(--accent-border); }
 .map-line { stroke: var(--primary); stroke-width: 5; }
 .map-line.done { stroke: var(--control-line); }
+.map-line.empty-leg { stroke-dasharray: 8 6; }
 .map-line.proposal { stroke: var(--success-ink); stroke-width: 3; stroke-dasharray: 10 8; }
 .map-pin { fill: var(--danger); fill-opacity: 1; stroke: var(--surface); stroke-width: 3; }
 .map .map-truck { display: grid; place-items: center; border: 3px solid var(--surface); border-radius: 50%; color: var(--surface); background: var(--success-ink); box-shadow: var(--popover-shadow); }
@@ -315,6 +316,8 @@ h2 .row-link { font-size: 17px; }
 .legend li { display: flex; align-items: center; gap: 6px; }
 .legend-baseline, .legend-proposal { width: 22px; border-top: 4px solid var(--primary); }
 .legend-proposal { border-top: 3px dashed var(--success-ink); }
+.legend-empty-leg { width: 22px; border-top: 3px dashed var(--primary); }
+.dialog fieldset.form { min-width: 0; border: 0; padding: 0; margin: 0; }
 .legend-stop, .legend-cargo { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--primary); color: white; font-weight: 700; }
 .legend-cargo { background: var(--success-ink); }
 .timeline .added::before { border-color: var(--success); }

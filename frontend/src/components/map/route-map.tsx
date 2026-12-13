@@ -8,6 +8,7 @@ export type RouteMapProps = {
   // Callers keep the arrays stable: a new array makes the map fit the route again.
   stops?: readonly Point[];
   lines?: readonly (readonly Point[])[];
+  emptyLeg?: boolean;
   // A suggested change of the route, drawn over the current one.
   proposal?: readonly (readonly Point[])[];
   cargoStops?: readonly { kind: string; location: Point }[];
