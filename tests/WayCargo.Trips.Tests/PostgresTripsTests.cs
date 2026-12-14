@@ -58,6 +58,49 @@ public sealed partial class PostgresTripsTests
     private const string Trips = "/api/v1/trips";
 
     [TripsPostgresFact]
+    public async Task ReplanRestoresTheOriginalFinishOfAnActiveHistoricalTripAndKeepsItsArchive()
+    {
+        await using var app = await StartAsync();
+        await using var requestScope = app.Services.CreateAsyncScope();
+        var services = requestScope.ServiceProvider;
+        var ports = services.GetRequiredService<TestPorts>();
+        var store = services.GetRequiredService<ITripStore>();
+        var transaction = services.GetRequiredService<ITripsCommandScope>();
+        var input = TripTests.Spec(ports.Vehicle) with { FinishMode = TripFinishMode.Flexible, FrozenHorizonSeconds = 0 };
+        ports.Now = input.Departure.AddMinutes(5);
+        var draft = Trip.Create(ports.Driver, input);
+        var original = draft.Input.Stops[^1].Visit;
+        var current = TripTests.VisitAt(56.1, 38.1, input.Departure, input.LatestEnd, 0);
+        var originalStops = TripTests.Stops(draft);
+        var legacyStops = originalStops.SetItem(1, originalStops[1] with { Visit = current });
+        var plan = await services.GetRequiredService<TripPlanner>().BuildAsync(draft, ports.Spec, legacyStops, default);
+        var historical = draft.WithPlan(plan with { Capacity = TripPlanner.Capacity(plan, ports.Spec, []) }, 1)
+            .Activate(ports.Now, 1).Complete(legacyStops[0].Id, null, null, ports.Now);
+        await transaction.ExecuteAsync(async ct => { await store.SaveAsync(historical, null, ct); return historical; }, default);
+        var path = $"{Trips}/{draft.Id}";
+        using var client = new HttpClient { BaseAddress = new(app.Urls.Single()) };
+        using var read = await SendAsync(client, HttpMethod.Get, path, ports.Driver);
+        var loaded = await ReadAsync(read, HttpStatusCode.OK);
+        Assert.Equal(2, loaded.Plan!.Stops.Length);
+        Assert.Equal(current, loaded.Plan.Stops[^1].Stop.Visit);
+
+        using var replan = await SendAsync(client, HttpMethod.Post, path + "/replan", ports.Driver,
+            key: "historical-replan", version: loaded.Version);
+        var replanned = await ReadAsync(replan, HttpStatusCode.OK);
+        Assert.Equal(loaded.Plan.Stops[0], replanned.Plan!.Stops[0]);
+        var waypoint = replanned.Plan.Stops[1].Stop;
+        Assert.Equal((draft.Id, StopKind.Waypoint, original), (waypoint.Id, waypoint.Kind, waypoint.Visit));
+        Assert.Equal(current, replanned.Plan.Stops[^1].Stop.Visit);
+        await using var archive = services.GetRequiredService<NpgsqlDataSource>().CreateCommand("""
+            SELECT snapshot::text FROM trips.route_plans WHERE trip_id=$1 AND version=$2
+            """);
+        archive.Parameters.AddWithValue(draft.Id);
+        archive.Parameters.AddWithValue(loaded.Plan.Version);
+        var previous = JsonSerializer.Deserialize<RoutePlanSnapshot>((string)(await archive.ExecuteScalarAsync())!, WireJson.Options)!;
+        Assert.Equal(loaded.Plan.Stops.ToArray(), previous.Stops.ToArray());
+    }
+
+    [TripsPostgresFact]
     public async Task SearchRadiusSupportsLegacySnapshotsAndConditionalWrites()
     {
         await using var app = await StartAsync();

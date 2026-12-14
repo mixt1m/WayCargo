@@ -86,7 +86,7 @@ public sealed class TripPlanner(IRoutingProvider routing) : IInitialTripPlanner
         }
 
         RouteRequest request = new([.. remaining.Select(stop => stop.Visit.Place.Location)], Profile(vehicle));
-        var route = trip.PrimaryOrderId.HasValue || trip.HasMovedFinish
+        var route = trip.PrimaryOrderId.HasValue || trip.HasMovedFinish || trip.HasOriginalFinishStop
             ? await routing.RouteLogicalStopsAsync(request, ct)
             : await routing.RouteAsync(request, ct);
         var version = NextPlanVersion(old);

@@ -34,6 +34,17 @@ export const stopKinds: Record<StopKind, string> = {
   Start: "Старт", Waypoint: "Остановка", Break: "Отдых", Pickup: "Погрузка", Delivery: "Выгрузка", End: "Финиш",
 };
 
+export const originalFinishLabel = "Обязательная остановка в первоначальной конечной точке";
+
+export function tripFinishes(trip: Trip) {
+  const original = trip.input.stops.at(-1)!.visit.place;
+  const current = trip.plan?.stops.at(-1)?.stop.visit.place ?? original;
+  const moved = current.location.latitude !== original.location.latitude ||
+    current.location.longitude !== original.location.longitude;
+  const originalIndex = trip.plan?.stops.findIndex(({ stop }) => stop.id === trip.id && stop.kind === "Waypoint") ?? -1;
+  return { original, current, moved, originalIndex };
+}
+
 export const costLabels: Record<CostName, string> = {
   litersPer100Km: "Расход топлива, л на 100 км", rubPerLiter: "Цена топлива, ₽ за литр", operatingRubPerKm: "Износ и обслуживание, ₽ за км",
   drivingRubPerHour: "Час за рулём, ₽", serviceWaitRubPerHour: "Час ожидания, ₽",

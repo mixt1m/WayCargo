@@ -189,7 +189,8 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
         try { (trip, vehicle) = await access.InputsAsync(driverId, terms.TripId, ct); }
         catch (ContractFailure e) when (e.Code is ErrorCodes.StaleVersion or ErrorCodes.StateConflict) { return null; }
         if (trip.Version != inputs.TripVersion || vehicle.Id != terms.VehicleId || vehicle.Version != inputs.VehicleVersion ||
-            legacyRadius.HasValue && legacyRadius != trip.SearchRadiusMeters)
+            legacyRadius.HasValue && legacyRadius != trip.SearchRadiusMeters ||
+            !trip.PreservesOriginalFinish(recommendation.ProposedRoute))
             return null;
 
         var published = await cargos.GetPublishedAsync([terms.CargoId], ct);
@@ -208,7 +209,7 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
         if (limit is < 1 or > 100) throw new ContractFailure(ErrorCodes.BadRequest);
         var view = await JobAsync(job, driver, ct);
         if (view.Reason == ErrorCodes.StaleVersion) return ([], 0);
-        await access.InputsAsync(driver, view.TripId, ct);
+        var (trip, _) = await access.InputsAsync(driver, view.TripId, ct);
 
         const int batchSize = 100;
         // Walk the same rank for the total and page. Anchors remain usable after a recommendation expires.
@@ -219,12 +220,18 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
                FROM matching.recommendations WHERE job_id=@job AND id=@after)
             FROM matching.recommendations r JOIN matching.jobs j ON j.id=r.job_id
             WHERE r.job_id=@job AND NOT j.inputs_invalidated AND r.valid_until > statement_timestamp() AND
+              (NOT @independent OR
+                (NOT @requiresWaypoint AND NOT jsonb_exists(r.snapshot, 'finishChange')) OR
+                r.snapshot->'proposedRoute'->'stops' @> jsonb_build_array(
+                  jsonb_build_object('stop', jsonb_build_object('id', @trip::text, 'kind', 'Waypoint')))) AND
               (@scan::uuid IS NULL OR (r.profit IS NULL,COALESCE(-r.profit,0),r.extra_seconds,r.extra_meters,r.cargo_id,r.id) >
               (SELECT profit IS NULL,COALESCE(-profit,0),extra_seconds,extra_meters,cargo_id,id
                FROM matching.recommendations WHERE job_id=@job AND id=@scan))
             ORDER BY r.profit DESC NULLS LAST,r.extra_seconds,r.extra_meters,r.cargo_id,r.id LIMIT @batchSize
             """);
         Sql.Bind(cmd, ("job", job), ("after", after), ("scan", null), ("batchSize", batchSize));
+        Sql.Bind(cmd, ("independent", trip.OriginalFinish is not null), ("trip", trip.Id),
+            ("requiresWaypoint", trip.RequiresOriginalFinish(trip.CurrentRoute.Stops[^1].Stop.Visit.Place.Location)));
         List<RecommendationSummary> page = [];
         var total = 0;
         List<(RecommendationSummary Summary, long CargoVersion, bool After)> batch = new(batchSize);

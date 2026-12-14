@@ -62,6 +62,9 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
         bool editItinerary = command.Action == TripAction.Edit && !current!.HasSameItinerary(edited.Input);
         bool editPlan = editItinerary && edited.State is TripState.Planned or TripState.Active;
         bool calculate = command.Action is TripAction.Plan or TripAction.Replan || editPlan;
+        bool protectActive = edited.State == TripState.Active && (editPlan ||
+            command.Action == TripAction.Replan && edited.PrimaryOrderId is null &&
+                (edited.HasMovedFinish || edited.HasOriginalFinishStop));
         bool needsVehicle = calculate || editItinerary || command.Action is TripAction.Create or TripAction.Activate;
         VehicleSpecSnapshot? vehicle = null;
         RoutePlanSnapshot? plan = null;
@@ -84,17 +87,19 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
                 ? [.. existing.Stops.Select(stop => stop.Stop)]
                 : planningTrip.Input.Stops.Select(stop => new Stop(stop.Id!.Value, stop.Kind, StopState.Pending,
                     null, null, stop.Visit, null)).ToImmutableArray();
-            if (editPlan && edited.State == TripState.Active)
+            stops = planningTrip.RestoreOriginalFinish(stops);
+            if (protectActive)
             {
                 var now = await scope.UtcNowAsync(ct);
                 protectedPrefix = TripPlanEdit.ProtectedPrefix(current!, edited, now);
-                plan = await planner.EditActiveAsync(edited, vehicle, stops, protectedPrefix, now, ct);
+                plan = await planner.EditActiveAsync(planningTrip, vehicle, stops, protectedPrefix, now, ct);
             }
             else
             {
                 plan = await planner.BuildAsync(planningTrip, vehicle, stops, ct);
             }
-            if (editPlan && plan.Route.Territory == Territory.ForeignDetected)
+            if ((editPlan || edited.HasMovedFinish || edited.HasOriginalFinishStop) &&
+                plan.Route.Territory == Territory.ForeignDetected)
                 throw new ContractFailure(ErrorCodes.NoRoute, edited.Id);
             plan = plan with { Capacity = TripPlanner.Capacity(plan, vehicle, edited.Commitments) };
         }
@@ -132,7 +137,7 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
             }
 
             var now = await scope.UtcNowAsync(token);
-            if (editPlan && edited.State == TripState.Active)
+            if (protectActive)
             {
                 var prefix = TripPlanEdit.ProtectedPrefix(locked!, edited, now);
                 edited.Require(prefix <= protectedPrefix);

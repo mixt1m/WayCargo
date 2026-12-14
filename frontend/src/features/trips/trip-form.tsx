@@ -19,7 +19,7 @@ import { loadTrip, tripFailure, type LoadedTrip } from "./trip-api";
 import { CostFields, PeriodFields, RestFields, TripDateField, VehicleField } from "./journey-fields";
 import { SearchSettingsFields } from "./search-settings-fields";
 import {
-  editBody, emptyStop, emptyTrip, isChangeable, MAX_STOPS, stopKinds, toBody, toForm, validateTrip,
+  editBody, emptyStop, emptyTrip, isChangeable, MAX_STOPS, stopKinds, toBody, toForm, tripFinishes, validateTrip,
   type StopForm, type TripFormValue,
 } from "./trip-model";
 
@@ -58,11 +58,9 @@ function TripForm({ vehicles, initial, onReload }: { vehicles: Vehicle[]; initia
   const trip = initial?.trip;
   const active = trip?.state === "Active";
   const committed = !!trip?.commitments.length;
-  const currentFinish = trip?.plan?.stops.at(-1)?.stop.visit.place;
-  const originalFinish = trip?.input.stops.at(-1)?.visit.place;
-  const movedFinish = !!currentFinish && !!originalFinish &&
-    (currentFinish.location.latitude !== originalFinish.location.latitude ||
-      currentFinish.location.longitude !== originalFinish.location.longitude);
+  const finishes = trip && tripFinishes(trip);
+  const movedFinish = !!finishes?.moved;
+  const fixedVisit = !!finishes && !trip?.primaryOrderId && (movedFinish || finishes.originalIndex >= 0);
   const fixedEnd = !!trip?.primaryOrderId || movedFinish;
   const cutoff = openedAt + Number(trip?.input.frozenHorizonSeconds ?? 0) * 1000;
   const fixedStops = new Set<string>();
@@ -93,6 +91,7 @@ function TripForm({ vehicles, initial, onReload }: { vehicles: Vehicle[]; initia
     setBusy(true);
     try {
       const body = trip ? editBody(form, baseline, trip.input, fixedStops) : toBody(form);
+      if (fixedVisit) body.stops[last] = trip!.input.stops.at(-1)!;
       const { data } = readApiResponse(id
         ? await api.PATCH("/api/v1/trips/{id}", {
           params: { path: { id }, header: { "If-Match": initial.etag } }, body,
@@ -131,7 +130,8 @@ function TripForm({ vehicles, initial, onReload }: { vehicles: Vehicle[]; initia
         <li key={stop.id}>{stopKinds[stop.kind]} · {stop.visit.place.displayAddress}</li>)}</ul>
     </Card>}
     {stops.map((stop, index) => <StopFields key={stop.key} path={`stops[${index}].visit`} value={stop} errors={errors}
-      locked={locked(stop)} fixedPlace={index === last && fixedEnd}
+      locked={locked(stop)} fixedPlace={index === last && (fixedEnd || fixedVisit)}
+      fixedVisit={index === last && fixedVisit}
       number={index + 1} onChange={value => setStop(stop.key, value)}
       actions={index > 0 && index < last && <div className="header-actions">
         <IconButton label={`Поднять остановку ${index + 1}`} disabled={index === 1 || locked(stop) || locked(stops[index - 1])} onClick={() => swap(index - 1)}><ArrowUp size={16} aria-hidden /></IconButton>
@@ -143,7 +143,7 @@ function TripForm({ vehicles, initial, onReload }: { vehicles: Vehicle[]; initia
       {index === last && <TripDateField name="latestEnd" label="Закончить не позже" zone={stop.timeZoneId}
         error={errors.latestEnd} value={form.latestEnd} onChange={latestEnd => change({ latestEnd })} />}
       {index === last && movedFinish && <p className="notice tone-warning">
-        Финиш на карте рейса сейчас {currentFinish.displayAddress}. В адресном поле указан первоначальный ориентир для подбора.
+        Рейс завершится в точке «{finishes!.current.displayAddress}».
       </p>}
     </StopFields>)}
     <div className="form-actions">
@@ -166,16 +166,19 @@ function TripForm({ vehicles, initial, onReload }: { vehicles: Vehicle[]; initia
   </form>;
 }
 
-function StopFields({ path, number, value, errors, actions, children, onChange, locked, fixedPlace }: {
+function StopFields({ path, number, value, errors, actions, children, onChange, locked, fixedPlace, fixedVisit }: {
   path: string; number: number; value: StopForm; errors: FormErrors; actions: ReactNode; children: ReactNode;
-  onChange: (change: Partial<StopForm>) => void; locked: boolean; fixedPlace: boolean;
+  onChange: (change: Partial<StopForm>) => void; locked: boolean; fixedPlace: boolean; fixedVisit: boolean;
 }) {
   const inner = value.kind !== "Start" && value.kind !== "End";
   return <Card className="panel form" role="group" aria-labelledby={`${path}-title`}>
-    <div className="row-between"><h2 id={`${path}-title`}><span className="stop-number">{number}</span>{stopKinds[value.kind]}</h2>{actions}</div>
+    <div className="row-between"><h2 id={`${path}-title`}><span className="stop-number">{number}</span>
+      {fixedVisit ? "Первоначальная конечная точка" : stopKinds[value.kind]}</h2>{actions}</div>
     {locked && <p className="muted text-small">{value.kind === "Start"
       ? "Место и время выезда закреплены после начала рейса." : "Остановка выполнена или находится в защитном интервале."}</p>}
-    {fixedPlace && <p className="muted text-small">Финиш совпадает с точкой выгрузки основного груза.</p>}
+    {fixedPlace && <p className="muted text-small">{fixedVisit
+      ? "Адрес и временное окно обязательной остановки закреплены."
+      : "Первоначальная конечная точка совпадает с местом выгрузки основного груза."}</p>}
     <fieldset className="form" disabled={locked}>
       <fieldset className="form" disabled={fixedPlace}>
         <AddressField path={path} value={value} error={errors[`${path}.place.displayAddress`]} onChange={onChange} />
@@ -184,8 +187,10 @@ function StopFields({ path, number, value, errors, actions, children, onChange, 
       {inner && <FormField id={`${path}.serviceSeconds`} label={value.kind === "Break" ? "Сколько отдыхаете, мин" : "Сколько стоите, мин"} error={errors[`${path}.serviceSeconds`]}>
         {props => <Input {...props} className="short" inputMode="numeric" value={value.serviceMinutes} onChange={event => onChange({ serviceMinutes: event.target.value })} />}
       </FormField>}
-      {(inner || value.windowed) && <Checkbox label="Нужно быть здесь в определённое время" checked={value.windowed} onChange={event => onChange({ windowed: event.target.checked })} />}
-      {value.windowed && <PeriodFields path={`${path}.window`} labels={["Не раньше", "Уехать не позже"]} value={value} error={errors[`${path}.window`]} onChange={onChange} />}
+      {(inner || value.windowed) && <fieldset className="form" disabled={fixedVisit}>
+        <Checkbox label="Нужно быть здесь в определённое время" checked={value.windowed} onChange={event => onChange({ windowed: event.target.checked })} />
+        {value.windowed && <PeriodFields path={`${path}.window`} labels={["Не раньше", "Уехать не позже"]} value={value} error={errors[`${path}.window`]} onChange={onChange} />}
+      </fieldset>}
     </fieldset>
   </Card>;
 }

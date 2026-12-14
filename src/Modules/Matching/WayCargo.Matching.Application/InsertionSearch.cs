@@ -73,7 +73,10 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             throw new ContractFailure(ErrorCodes.NoRoute);
 
         var current = trip.CurrentRoute;
-        var target = trip.FlexibleFinish is not null || submitted?.FinishChange is not null ? submitted : null;
+        if (submitted is not null && !trip.PreservesOriginalFinish(submitted.ProposedRoute))
+            throw new ContractFailure(ErrorCodes.TermsChanged);
+        var target = trip.FlexibleFinish is not null || submitted?.FinishChange is not null ||
+            trip.RequiresOriginalFinish(current.Stops[^1].Stop.Visit.Place.Location) ? submitted : null;
         bool? requireFinishChange = submitted is null ? null : submitted.FinishChange is not null;
         var completed = current.Stops.TakeWhile(s => s.Stop.State == StopState.Completed).Count();
         var remaining = current.Stops.Skip(completed).Select(s => s.Stop).ToImmutableArray();
@@ -90,7 +93,12 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             throw new ContractFailure(ErrorCodes.NotFoundWithinBudget);
         var freezeFrom = trip.StartForCalculation;
         var nowAtStart = clock.GetUtcNow();
-        if (trip.FlexibleFinish is not null && requireFinishChange != false &&
+        var original = trip.OriginalFinish;
+        var end = remaining[^1];
+        bool restore = original is not null && original.Visit.Place.Location != end.Visit.Place.Location &&
+            !current.Stops.Any(item => item.Stop.Id == original.Id);
+        if ((trip.FlexibleFinish is not null && requireFinishChange != false || restore ||
+                trip.RequiresOriginalFinish(end.Visit.Place.Location)) &&
             trip.State == TripState.Active && nowAtStart > freezeFrom)
             freezeFrom = nowAtStart;
         var frozenUntil = freezeFrom.AddSeconds(trip.FrozenHorizonSeconds);
@@ -117,48 +125,77 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
         if (baseline.IsEmpty) throw new ContractFailure(ErrorCodes.NoRoute);
         Stop pickup = new(pickupId, StopKind.Pickup, StopState.Pending, cargo.Id, null, cargo.Pickup, null);
         Stop delivery = new(deliveryId, StopKind.Delivery, StopState.Pending, cargo.Id, null, cargo.Delivery, null);
-        var estimates = await EstimateArcsAsync(remaining, pickup, delivery, profile, ct);
+        var finish = trip.FlexibleFinish;
+        bool addOriginal = original is not null && !current.Stops.Any(item => item.Stop.Id == original.Id) &&
+            (restore || finish is not null && requireFinishChange != false);
+        bool roomForOriginal = remaining.Length + 3 <= limits.MaxRoutingStops && current.Stops.Length + 3 <= 50;
+        if (restore && !roomForOriginal)
+            throw new ContractFailure(ErrorCodes.NotFoundWithinBudget);
+        if (restore && (frozen == current.Stops.Length || end.State != StopState.Pending))
+            throw new ContractFailure(ErrorCodes.NoRoute);
+        var extended = addOriginal && roomForOriginal
+            ? remaining.Insert(remaining.Length - 1, original!) : remaining;
+        var keptStops = restore ? extended : remaining;
+        var movedStops = addOriginal ? extended : remaining;
+        var estimates = await EstimateArcsAsync(remaining, pickup, delivery, profile,
+            extended == remaining ? null : original, restore, ct);
         for (int i = 1; i < remaining.Length; i++)
             estimates[(remaining[i - 1].Id, remaining[i].Id)] = baseRoute.Legs[i - 1];
+        if (extended != remaining && !restore)
+        {
+            estimates[(remaining[^2].Id, original!.Id)] = baseRoute.Legs[^1];
+            estimates[(original.Id, end.Id)] = new(0, 0);
+        }
 
         var candidates = new List<(long Duration, long Meters, int Pickup, int Delivery, bool MoveFinish)>();
-        var finish = trip.FlexibleFinish;
         bool physicalOnly = true;
         bool estimatedNoRoute = false;
-        for (int i = first; i < remaining.Length; i++)
+        bool canMove = finish is not null && requireFinishChange != false && (!addOriginal || roomForOriginal);
+        if (keptStops == movedStops)
+            Search(keptStops, requireFinishChange != true, canMove);
+        else
         {
-            for (int j = i + 1; j <= remaining.Length; j++)
-            {
-                ct.ThrowIfCancellationRequested();
-                // Extending delivery one stop further adds exactly one occupied baseline leg.
-                var existing = current.Capacity[completed + j - 2 - (active ? 1 : 0)];
-                if (cargo.TotalMassKg > existing.RemainingKg || cargo.TotalVolumeM3 > existing.RemainingM3)
-                {
-                    break;
-                }
-                physicalOnly = false;
-                var stops = remaining.Insert(i, pickup).Insert(j, delivery);
-                var arcs = stops.Zip(stops.Skip(1), (a, b) => estimates[(a.Id, b.Id)]).ToImmutableArray();
-                if (requireFinishChange != true)
-                    Consider(stops, arcs, false);
-                if (requireFinishChange != false && finish?.Allows(stops[^1], stops[^2]) == true)
-                    Consider(MoveFinish(stops), arcs.SetItem(arcs.Length - 1, new(0, 0)), true);
+            if (requireFinishChange != true) Search(keptStops, true, false);
+            if (canMove) Search(movedStops, false, true);
+        }
 
-                void Consider(ImmutableArray<Stop> items, ImmutableArray<Leg?> estimates, bool move)
+        void Search(ImmutableArray<Stop> basis, bool keep, bool move)
+        {
+            for (int i = first; i < basis.Length; i++)
+            {
+                for (int j = i + 1; j <= basis.Length; j++)
                 {
-                    if (target is not null &&
-                        !current.Stops.Take(completed).Select(s => s.Stop.Id).Concat(items.Skip(active ? 1 : 0).Select(s => s.Id))
-                            .SequenceEqual(target.ProposedRoute.Stops.Select(s => s.Stop.Id)))
-                        return;
-                    if (estimates.Any(leg => leg is null)) { estimatedNoRoute = true; return; }
-                    var legs = estimates.Select(leg => leg!).ToImmutableArray();
-                    var timed = Schedule(items, legs, trip);
-                    if (!timed.IsEmpty && (!move || trip.State != TripState.Active || timed[i].Arrival > frozenUntil))
-                        candidates.Add(((long)(timed[^1].Departure - baseline[^1].Departure).TotalSeconds,
-                            legs.Sum(l => l.DistanceMeters), i, j, move));
-                    else estimatedNoRoute = true;
+                    ct.ThrowIfCancellationRequested();
+                    // The unladen original waypoint splits the final baseline capacity leg.
+                    var existing = current.Capacity[completed + Math.Min(j - 2, remaining.Length - 2) - (active ? 1 : 0)];
+                    if (cargo.TotalMassKg > existing.RemainingKg || cargo.TotalVolumeM3 > existing.RemainingM3)
+                        break;
+
+                    physicalOnly = false;
+                    var finalOperation = j == basis.Length ? delivery : basis[^2];
+                    bool canExtend = move && finish!.Allows(end, finalOperation, original is not null);
+                    if (!keep && !canExtend) continue;
+                    var stops = basis.Insert(i, pickup).Insert(j, delivery);
+                    var arcs = stops.Zip(stops.Skip(1), (a, b) => estimates[(a.Id, b.Id)]).ToImmutableArray();
+                    if (keep) Consider(stops, arcs, false, i, j);
+                    if (canExtend) Consider(MoveFinish(stops), arcs.SetItem(arcs.Length - 1, new(0, 0)), true, i, j);
                 }
             }
+        }
+
+        void Consider(ImmutableArray<Stop> items, ImmutableArray<Leg?> arcs, bool move, int i, int j)
+        {
+            if (target is not null &&
+                !current.Stops.Take(completed).Select(s => s.Stop.Id).Concat(items.Skip(active ? 1 : 0).Select(s => s.Id))
+                    .SequenceEqual(target.ProposedRoute.Stops.Select(s => s.Stop.Id)))
+                return;
+            if (arcs.Any(leg => leg is null)) { estimatedNoRoute = true; return; }
+            var legs = arcs.Select(leg => leg!).ToImmutableArray();
+            var timed = Schedule(items, legs, trip);
+            if (!timed.IsEmpty && (!move || trip.State != TripState.Active || timed[i].Arrival > frozenUntil))
+                candidates.Add(((long)(timed[^1].Departure - baseline[^1].Departure).TotalSeconds,
+                    legs.Sum(l => l.DistanceMeters), i, j, move));
+            else estimatedNoRoute = true;
         }
 
         candidates.Sort();
@@ -177,7 +214,8 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
         foreach (var candidate in selected)
         {
             ct.ThrowIfCancellationRequested();
-            var stops = remaining.Insert(candidate.Pickup, pickup).Insert(candidate.Delivery, delivery);
+            var basis = candidate.MoveFinish ? movedStops : keptStops;
+            var stops = basis.Insert(candidate.Pickup, pickup).Insert(candidate.Delivery, delivery);
             if (candidate.MoveFinish) stops = MoveFinish(stops);
             var all = current.Stops.Take(completed).Select(s => s.Stop).Concat(stops.Skip(active ? 1 : 0)).ToImmutableArray();
             var capacity = Capacity(all, catalog, vehicle.MaxPayloadKg, volume);
@@ -200,7 +238,7 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             }
             if (!verifier.Verify(input, packing, ct).Passed) throw new ContractFailure(ErrorCodes.NeedsManualReview);
             RouteResult route;
-            try { route = await RouteAsync(stops, candidate.MoveFinish); }
+            try { route = await RouteAsync(stops, candidate.MoveFinish || basis == extended && extended != remaining); }
             catch (ContractFailure e) when (e.Code == ErrorCodes.NoRoute) { nonPhysical = true; failure = e.Code; continue; }
             var timed = Schedule(stops, route.Legs, trip);
             if (timed.IsEmpty || route.Territory == Territory.ForeignDetected ||
@@ -218,7 +256,8 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             { nonPhysical = true; failure = ErrorCodes.NoRoute; continue; }
             var plan = new RoutePlanSnapshot(checked(current.Version + 1), full,
                 active ? JoinHistory(current, completed, route) : route, capacity);
-            if (trip.State == TripState.Active && finish is not null && requireFinishChange != false)
+            if (trip.State == TripState.Active && (finish is not null && requireFinishChange != false ||
+                trip.RequiresOriginalFinish(end.Visit.Place.Location)))
             {
                 var protectedLegs = Math.Max(0, frozen - 1);
                 if (!plan.Route.Legs.Take(protectedLegs).SequenceEqual(current.Route.Legs.Take(protectedLegs)))
@@ -264,7 +303,7 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             }
         }
         bool incomplete = finish is not null && requireFinishChange is null &&
-            (uncertain || candidates.Count > limits.FinalVariants);
+            (uncertain || candidates.Count > limits.FinalVariants || addOriginal && !roomForOriginal);
         if (bestMoved is not null && (bestKept is null || Rank(bestMoved).CompareTo(Rank(bestKept)) < 0))
             return (bestMoved with { SearchIncomplete = incomplete }, movedRoutes);
         if (bestKept is not null) return (bestKept with { SearchIncomplete = incomplete }, keptRoutes);
@@ -272,18 +311,20 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             candidates.Count > limits.FinalVariants || uncertain ? ErrorCodes.NotFoundWithinBudget :
             nonPhysical ? ErrorCodes.NoRoute : failure);
 
-        Task<RouteResult> RouteAsync(ImmutableArray<Stop> items, bool moveFinish = false)
+        Task<RouteResult> RouteAsync(ImmutableArray<Stop> items, bool logicalStops = false)
         {
             RouteRequest request = new([.. items.Select(stop => stop.Visit.Place.Location)], profile);
             bool coincidentFinish = current.Route.Legs[^1] == new Leg(0, 0) &&
                 items[^1].Visit.Place.Location == items[^2].Visit.Place.Location;
-            return trip.PrimaryOrderId.HasValue || moveFinish || coincidentFinish
+            return trip.PrimaryOrderId.HasValue || logicalStops || coincidentFinish ||
+                trip.RequiresOriginalFinish(end.Visit.Place.Location)
                 ? routing.RouteLogicalStopsAsync(request, ct)
                 : routing.RouteAsync(request, ct);
         }
 
         ImmutableArray<Stop> MoveFinish(ImmutableArray<Stop> items) =>
-            items.SetItem(items.Length - 1, finish!.AfterDelivery(items[^1], items[^2]));
+            items.SetItem(items.Length - 1, finish!.AfterDelivery(items[^1], items[^2],
+                original is null ? null : trip.LatestEnd));
     }
 
     private static (bool Incomplete, decimal NegativeProfit, long Seconds, long Meters) Rank(RecommendationSnapshot r) =>
@@ -346,15 +387,29 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
     }
 
     private async Task<Dictionary<(Guid, Guid), Leg?>> EstimateArcsAsync(ImmutableArray<Stop> stops,
-        Stop pickup, Stop delivery, TruckProfile profile, CancellationToken ct)
+        Stop pickup, Stop delivery, TruckProfile profile, Stop? original, bool restore, CancellationToken ct)
     {
         Dictionary<(Guid, Guid), Leg?> result = [];
         Stop[] inserted = [pickup, delivery];
+        var matrixStops = restore ? stops.Insert(stops.Length - 1, original!) : stops;
         foreach (var group in inserted.Chunk(Math.Min(2, limits.MatrixCells)))
         {
             int width = limits.MatrixCells / group.Length;
-            foreach (var chunk in stops.Append(pickup).Chunk(width)) await Read(chunk, group);
-            foreach (var chunk in stops.Chunk(width)) await Read(group, chunk);
+            foreach (var chunk in matrixStops.Append(pickup).Chunk(width)) await Read(chunk, group);
+            foreach (var chunk in matrixStops.Chunk(width)) await Read(group, chunk);
+        }
+        if (restore)
+        {
+            await Read([stops[^2]], [original!]);
+            await Read([original!], [stops[^1]]);
+        }
+        else if (original is not null)
+        {
+            foreach (var stop in inserted)
+            {
+                result[(stop.Id, original.Id)] = result[(stop.Id, stops[^1].Id)];
+                result[(original.Id, stop.Id)] = result[(stops[^1].Id, stop.Id)];
+            }
         }
         return result;
 

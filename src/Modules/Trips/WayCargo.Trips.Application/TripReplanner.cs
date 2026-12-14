@@ -33,10 +33,11 @@ public sealed class TripReplanner(ITripStore store, TripPlanner planner,
         var solver = solvers.SingleOrDefault() ?? throw new ContractFailure(ErrorCodes.ProviderUnavailable);
         var verifier = verifiers.SingleOrDefault() ?? throw new ContractFailure(ErrorCodes.ProviderUnavailable);
         var commitments = current.Commitments.Remove(removed!);
-        var stops = current.Plan!.Stops.Where(item => item.Stop.OrderId != orderId)
-            .Select(item => item.Stop).ToImmutableArray();
+        var stops = current.RestoreOriginalFinish(current.Plan!.Stops.Where(item => item.Stop.OrderId != orderId)
+            .Select(item => item.Stop).ToImmutableArray());
+        bool extendedTrip = current.HasMovedFinish || current.HasOriginalFinishStop;
         RoutePlanSnapshot route;
-        if (current.State == TripState.Active && current.HasMovedFinish)
+        if (current.State == TripState.Active && extendedTrip)
         {
             var now = await scope.UtcNowAsync(ct);
             var prefix = TripPlanEdit.ProtectedPrefix(current, current, now);
@@ -46,7 +47,7 @@ public sealed class TripReplanner(ITripStore store, TripPlanner planner,
         {
             route = await planner.BuildAsync(current, vehicle, stops, ct);
         }
-        if (current.HasMovedFinish && route.Route.Territory == Territory.ForeignDetected)
+        if (extendedTrip && route.Route.Territory == Territory.ForeignDetected)
             throw new ContractFailure(ErrorCodes.NoRoute, trip.Id);
         route = route with { Capacity = TripPlanner.Capacity(route, vehicle, commitments) };
 

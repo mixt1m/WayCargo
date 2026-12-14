@@ -43,6 +43,8 @@ public sealed partial class ApplicationCommands(ICurrentActor current, IActorRea
             if (eligibility is null) throw new ContractFailure(ErrorCodes.Forbidden);
             if (recommendation.ValidUntil <= now || load!.ExpiresAt <= now) throw new ContractFailure(ErrorCodes.Expired);
             if (!Versions(recommendation.Inputs, load!, trip!, vehicle!)) throw new ContractFailure(ErrorCodes.StaleVersion);
+            if (!trip!.PreservesOriginalFinish(recommendation.ProposedRoute))
+                throw new ContractFailure(ErrorCodes.StaleVersion, recommendationId);
             var previousFinish = trip!.CurrentRoute.Stops.LastOrDefault(s => s.Stop.Kind == StopKind.End)?.Stop.Visit.Place;
             var proposedFinish = recommendation.ProposedRoute.Stops.LastOrDefault(s => s.Stop.Kind == StopKind.End)?.Stop.Visit.Place;
             if ((previousFinish != proposedFinish || recommendation.FinishChange is not null) &&
@@ -114,7 +116,8 @@ public sealed partial class ApplicationCommands(ICurrentActor current, IActorRea
                 if (calculated.Terms != terms) refusal = ErrorCodes.TermsChanged;
                 // Validate the full plan hash independently; a matching terms hash alone cannot authorize a plan.
                 var existing = trip!.CurrentRoute.Stops.Select(item => item.Stop.Id).ToHashSet();
-                var inserted = calculated.ProposedRoute.Stops.Where(item => !existing.Contains(item.Stop.Id))
+                var inserted = calculated.ProposedRoute.Stops.Where(item =>
+                    item.Stop.CargoId == terms.CargoId && !existing.Contains(item.Stop.Id))
                     .Select(item => item.Stop.Id).ToImmutableArray();
                 if (fingerprint.Hash(TermsHashInput.Create(calculated, load!, trip, vehicle!, inserted)) != terms.TermsHash)
                     refusal = ErrorCodes.TermsChanged;

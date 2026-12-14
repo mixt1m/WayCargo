@@ -14,10 +14,13 @@ internal static class TripPlanEdit
         var byId = existing.ToDictionary(stop => stop.Id);
         var retained = edited.Input.Stops.Select(stop => stop.Id!.Value).ToHashSet();
         var end = existing[^1].Id;
+        var endVisit = existing[^1].Visit;
+        if (endVisit.Window.End == current.Input.LatestEnd)
+            endVisit = endVisit with { Window = endVisit.Window with { End = edited.Input.LatestEnd } };
         var finalDelivery = !current.HasMovedFinish && current.GetFlexibleFinish() is null &&
             existing[^2] is { Kind: StopKind.Delivery, OrderId: not null } delivery &&
             delivery.OrderId == current.PrimaryOrderId ? delivery : null;
-        var ordersAfter = new Dictionary<Guid, List<Stop>>();
+        var stopsAfter = new Dictionary<Guid, List<Stop>>();
         var anchor = existing[0].Id;
         foreach (var stop in existing)
         {
@@ -25,14 +28,14 @@ internal static class TripPlanEdit
             {
                 anchor = stop.Id;
             }
-            else if (stop.OrderId.HasValue && stop != finalDelivery)
+            else if (stop.Id == current.Id || stop.OrderId.HasValue && stop != finalDelivery)
             {
-                if (!ordersAfter.TryGetValue(anchor, out var orders))
+                if (!stopsAfter.TryGetValue(anchor, out var following))
                 {
-                    orders = [];
-                    ordersAfter.Add(anchor, orders);
+                    following = [];
+                    stopsAfter.Add(anchor, following);
                 }
-                orders.Add(stop);
+                following.Add(stop);
             }
         }
 
@@ -42,16 +45,13 @@ internal static class TripPlanEdit
             var id = stop.Id!.Value;
             if (id == end && finalDelivery is not null)
                 result.Add(finalDelivery);
-            result.Add(byId.TryGetValue(id, out var old)
-                ? old with
-                {
-                    Kind = stop.Kind,
-                    Visit = id == end && current.HasMovedFinish
-                        ? stop.Visit with { Place = old.Visit.Place } : stop.Visit
-                }
-                : new(id, stop.Kind, StopState.Pending, null, null, stop.Visit, null));
-            if (ordersAfter.TryGetValue(id, out var orders))
-                result.AddRange(orders);
+            var visit = stop.Visit;
+            if (id == end && (current.HasMovedFinish || current.HasOriginalFinishStop))
+                visit = current.PrimaryOrderId.HasValue ? visit with { Place = endVisit.Place } : endVisit;
+            result.Add(byId.TryGetValue(id, out var old) ? old with { Kind = stop.Kind, Visit = visit } :
+                new(id, stop.Kind, StopState.Pending, null, null, visit, null));
+            if (stopsAfter.TryGetValue(id, out var following))
+                result.AddRange(following);
         }
 
         var proposed = result.ToImmutable();

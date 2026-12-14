@@ -48,11 +48,17 @@ public sealed record FlexibleFinish(Place Reference, int MaxDistanceKm)
         return 2 * earthRadiusKm * Math.Asin(Math.Sqrt(Math.Clamp(haversine, 0, 1))) <= MaxDistanceKm;
     }
 
-    public Stop AfterDelivery(Stop end, Stop delivery) =>
-        end with { Visit = end.Visit with { Place = delivery.Visit.Place } };
+    public Stop AfterDelivery(Stop end, Stop delivery, DateTimeOffset? independentLatestEnd = null) =>
+        end with
+        {
+            Visit = independentLatestEnd is { } latest
+                ? new(delivery.Visit.Place, new(end.Visit.Window.Start, latest), 0)
+                : end.Visit with { Place = delivery.Visit.Place }
+        };
 
-    public bool Allows(Stop end, Stop delivery) =>
-        end is { State: StopState.Pending, ActualAt: null, Visit.ServiceSeconds: 0 } &&
+    public bool Allows(Stop end, Stop delivery, bool independent = false) =>
+        end is { State: StopState.Pending, ActualAt: null } &&
+        (independent || end.Visit.ServiceSeconds == 0) &&
         delivery is { Kind: StopKind.Delivery, State: StopState.Pending or StopState.Arrived } &&
         end.Visit.Place.Location != delivery.Visit.Place.Location && Includes(delivery.Visit.Place.Location);
 }

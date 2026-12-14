@@ -9,11 +9,11 @@ export function SearchSettingsFields({ value, errors, onChange }: {
   return <Card className="panel form" role="group" aria-labelledby="matching-title">
     <h2 id="matching-title">Подбор попутных грузов</h2>
     <FormField id="finishMode" label="Режим завершения рейса"
-      description="В гибком режиме подбор может предложить финиш в точке последней выгрузки. Новый финиш применяется после вашего согласия при отклике и подтверждения отправителем.">
+      description="Гибкий режим разрешает продлить поездку после первоначально запланированных обязательных точек и завершить её в точке последней выгрузки. Новый финиш применяется после вашего согласия при отклике и подтверждения отправителем.">
       {props => <Select {...props} value={value.finishMode}
         onChange={event => onChange({ finishMode: event.target.value === "Flexible" ? "Flexible" : "Fixed" })}>
         <option value="Fixed">Завершить рейс в указанной точке</option>
-        <option value="Flexible">Разрешить завершение после последней выгрузки</option>
+        <option value="Flexible">Гибкий финиш в точке последней выгрузки</option>
       </Select>}
     </FormField>
     {value.finishMode === "Flexible" && <FormField id="maxFinishDistanceKm" label="Максимальное удаление финиша, км"

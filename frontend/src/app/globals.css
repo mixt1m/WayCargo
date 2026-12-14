@@ -215,6 +215,7 @@ h2 .row-link { font-size: 17px; }
 .map-status { position: absolute; z-index: 1000; top: 10px; right: 10px; padding: 5px 10px; border-radius: var(--radius-sm); background: var(--surface); font-size: 12px; }
 .map .map-stop { display: grid; place-items: center; border: 2px solid var(--surface); border-radius: 50%; color: var(--surface); background: var(--primary); box-shadow: var(--popover-shadow); font-size: 12px; font-weight: 700; }
 .map .map-stop.done { color: var(--accent-ink); background: var(--accent-border); }
+.map .map-stop.named-stop { outline: 2px solid var(--primary); outline-offset: 1px; }
 .map-line { stroke: var(--primary); stroke-width: 5; }
 .map-line.done { stroke: var(--control-line); }
 .map-line.empty-leg { stroke-dasharray: 8 6; }

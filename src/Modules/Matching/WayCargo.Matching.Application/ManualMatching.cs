@@ -116,6 +116,8 @@ public sealed class ManualMatching(MatchingAccess access, ICargoReadService carg
         var (terms, inputs) = (result.Terms, result.Inputs);
         var trip = await ValidateInputsAsync(driver, (terms.CargoId, inputs.CargoVersion),
             (terms.TripId, inputs.TripVersion), (terms.VehicleId, inputs.VehicleVersion), ct);
+        if (!trip.PreservesOriginalFinish(result.ProposedRoute))
+            throw new ContractFailure(ErrorCodes.StaleVersion);
         if (result.ValidUntil <= clock.GetUtcNow()) throw new ContractFailure(ErrorCodes.Expired);
         return trip;
     }

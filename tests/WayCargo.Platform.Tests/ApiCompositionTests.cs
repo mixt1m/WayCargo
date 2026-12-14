@@ -445,6 +445,8 @@ public sealed partial class ApiCompositionTests
 
         await Cancel(mainOrder.GetProperty("id").GetGuid(), shipper, "flex-cancel-primary");
         var remaining = await ReadTrip();
+        Assert.Equal(mainOrder.GetProperty("id").GetGuid(), remaining.PrimaryOrderId);
+        Assert.DoesNotContain(remaining.Plan!.Stops, s => s.Stop.Kind == StopKind.Waypoint);
         Assert.Equal(extraCargo, Assert.Single(remaining.Commitments).Cargo.Id);
         Assert.Equal(finish, remaining.Plan!.Stops[^1].Stop.Visit.Place);
         await Cancel(order.GetProperty("id").GetGuid(), secondShipper, "flex-cancel-extra");
@@ -485,6 +487,138 @@ public sealed partial class ApiCompositionTests
             using var response = await SendAsync(client, HttpMethod.Post, Root + $"/orders/{id}/cancel",
                 actor.AccessToken, Json("""{"reason":"Synthetic cancellation"}"""), key, "\"1\"");
             await ReadAsync(response, HttpStatusCode.OK);
+        }
+
+        static JsonContent Body<T>(T body) => JsonContent.Create(body, options: WireJson.Options);
+    }
+
+    [ApiCompositionFact]
+    public async Task IndependentFlexibleTripRejectsLegacyOffersAndKeepsTheOriginalVisitThroughPlanChanges()
+    {
+        var mail = new Mailbox();
+        using var certificate = CreateCertificate();
+        await using var app = await StartAsync(mail, certificate);
+        using var client = CreateClient(app, certificate);
+        var driver = await RegisterAsync(client, mail, BusinessRole.Driver);
+        var shipper = await RegisterAsync(client, mail, BusinessRole.Shipper);
+        await using var scope = app.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<NpgsqlDataSource>();
+        var admin = await SignInAdministratorAsync(client, scope.ServiceProvider);
+        var (cargo, trip) = SyntheticInput(Guid.Empty);
+        var original = trip.Stops[^1].Visit with
+        {
+            Window = new(trip.Departure, trip.Departure.AddMinutes(95)), ServiceSeconds = 120
+        };
+        trip = trip with { FinishMode = TripFinishMode.Flexible,
+            Stops = trip.Stops.SetItem(1, trip.Stops[1] with { Visit = original }) };
+        cargo = cargo with { Delivery = cargo.Delivery with { Window = new(trip.Departure.AddHours(2), trip.LatestEnd) } };
+        var tripId = await PrepareCompetingTripAsync(client, driver, admin, trip);
+        var cargoId = await PublishCargoAsync(client, shipper, cargo);
+        var tripPath = Root + "/trips/" + tripId;
+        var legacyRec = await Recommend("independent-legacy-rec");
+        var legacyOffer = await Submit(legacyRec, "independent-legacy-offer", HttpStatusCode.Created);
+        var legacyId = legacyOffer.GetProperty("id").GetGuid();
+        // Model the pre-R05.1.4 shape of a proposal and a Pending application.
+        await RemoveWaypointAsync("""
+            UPDATE matching.recommendations SET snapshot = jsonb_set(snapshot, '{proposedRoute,stops}',
+              (SELECT jsonb_agg(stop) FROM jsonb_array_elements(snapshot#>'{proposedRoute,stops}') stop
+               WHERE stop#>>'{stop,id}' <> $2::text)) WHERE id=$1
+            """, legacyRec);
+        await RemoveWaypointAsync("""
+            UPDATE orders.transport_applications SET submitted = jsonb_set(submitted, '{proposedRoute,stops}',
+              (SELECT jsonb_agg(stop) FROM jsonb_array_elements(submitted#>'{proposedRoute,stops}') stop
+               WHERE stop#>>'{stop,id}' <> $2::text)) WHERE id=$1
+            """, legacyId);
+        using var oldDetails = await SendAsync(client, HttpMethod.Get, Root + "/manual-recommendations/" + legacyRec, driver.AccessToken);
+        Assert.Equal(ErrorCodes.StaleVersion, (await ReadAsync(oldDetails, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+        using var oldApproval = await Approve(legacyId, "independent-old-approval");
+        Assert.Equal(ErrorCodes.TermsChanged, (await ReadAsync(oldApproval, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+        await Submit(legacyRec, "independent-old-resubmit", HttpStatusCode.Conflict);
+        Assert.Equal(0L, await CountOrdersAsync(db, cargoId));
+
+        var recommendation = await Recommend("independent-new-rec");
+        var offer = await Submit(recommendation, "independent-new-offer", HttpStatusCode.Created);
+        var id = offer.GetProperty("id").GetGuid();
+        var race = await Task.WhenAll(Approve(id, "independent-race-1"), Approve(id, "independent-race-2"));
+        using var success = Assert.Single(race, reply => reply.StatusCode == HttpStatusCode.Created);
+        using var conflict = Assert.Single(race, reply => reply != success);
+        Assert.Contains(conflict.StatusCode, new[] { HttpStatusCode.Conflict, HttpStatusCode.PreconditionFailed });
+        var order = await ReadAsync(success, HttpStatusCode.Created);
+        Assert.Equal(1L, await CountOrdersAsync(db, cargoId));
+        var current = await ReadTrip();
+        VerifyVisit(current);
+        var end = current.Input.Stops[^1];
+        using var rejectedEdit = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            Body(current.Input with { Stops = current.Input.Stops.SetItem(1, end with
+                { Visit = original with { ServiceSeconds = 0 } }) }), version: $"\"{current.Version}\"");
+        await ReadAsync(rejectedEdit, HttpStatusCode.Conflict);
+        using var validEdit = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            Body(current.Input with { LatestEnd = current.Input.LatestEnd.AddMinutes(10) }), version: $"\"{current.Version}\"");
+        await ReadAsync(validEdit, HttpStatusCode.OK);
+        current = await ReadTrip();
+        VerifyVisit(current);
+        using var activated = await SendAsync(client, HttpMethod.Post, tripPath + "/activate", driver.AccessToken,
+            key: "independent-activate", version: $"\"{current.Version}\"");
+        await ReadAsync(activated, HttpStatusCode.OK);
+        current = await ReadTrip();
+        using var departed = await SendAsync(client, HttpMethod.Post, tripPath + $"/stops/{current.Plan!.Stops[0].Stop.Id}/complete",
+            driver.AccessToken, key: "independent-departed", version: $"\"{current.Version}\"");
+        await ReadAsync(departed, HttpStatusCode.OK);
+        current = await ReadTrip();
+        var completedStart = current.Plan!.Stops[0];
+        using var replan = await SendAsync(client, HttpMethod.Post, tripPath + "/replan", driver.AccessToken,
+            key: "independent-replan", version: $"\"{current.Version}\"");
+        await ReadAsync(replan, HttpStatusCode.OK);
+        current = await ReadTrip();
+        VerifyVisit(current);
+        Assert.Equal(completedStart, current.Plan!.Stops[0]);
+        using var cancellation = await SendAsync(client, HttpMethod.Post, Root + $"/orders/{order.GetProperty("id").GetGuid()}/cancel",
+            shipper.AccessToken, Json("""{"reason":"Synthetic cancellation"}"""), "independent-cancel", "\"1\"");
+        await ReadAsync(cancellation, HttpStatusCode.OK);
+        current = await ReadTrip();
+        Assert.Empty(current.Commitments);
+        VerifyVisit(current);
+        Assert.Equal(completedStart, current.Plan!.Stops[0]);
+
+        void VerifyVisit(Trip value)
+        {
+            var waypoint = Assert.Single(value.Plan!.Stops.Where(item => item.Stop.Kind == StopKind.Waypoint));
+            Assert.Equal(tripId, waypoint.Stop.Id);
+            Assert.Null(waypoint.Stop.OrderId);
+            Assert.Equal(original, waypoint.Stop.Visit);
+            Assert.Equal(cargo.Delivery.Place, value.Plan.Stops[^1].Stop.Visit.Place);
+        }
+
+        async Task<Trip> ReadTrip()
+        {
+            using var response = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
+            return (await ReadAsync(response, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        }
+
+        async Task<Guid> Recommend(string key)
+        {
+            using var response = await SendAsync(client, HttpMethod.Post, tripPath + "/manual-recommendations/" + cargoId,
+                driver.AccessToken, key: key);
+            return (await ReadAsync(response, HttpStatusCode.OK)).GetProperty("id").GetGuid();
+        }
+
+        async Task<JsonElement> Submit(Guid recommendationId, string key, HttpStatusCode status)
+        {
+            using var response = await SendAsync(client, HttpMethod.Post, Root + "/transport-applications",
+                driver.AccessToken, Body(new { RecommendationId = recommendationId, AcceptFinishChange = true }), key);
+            return await ReadAsync(response, status);
+        }
+
+        Task<HttpResponseMessage> Approve(Guid id, string key) =>
+            SendAsync(client, HttpMethod.Post, Root + $"/transport-applications/{id}/approve",
+                shipper.AccessToken, key: key, version: "\"1\"");
+
+        async Task RemoveWaypointAsync(string sql, Guid id)
+        {
+            await using var command = db.CreateCommand(sql);
+            command.Parameters.AddWithValue(id);
+            command.Parameters.AddWithValue(tripId);
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
         }
 
         static JsonContent Body<T>(T body) => JsonContent.Create(body, options: WireJson.Options);

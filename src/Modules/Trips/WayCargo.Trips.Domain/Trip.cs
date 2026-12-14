@@ -110,7 +110,11 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
         {
             Require(next.Departure == Input.Departure && next.Stops[0] == Input.Stops[0]);
         }
-        if (PrimaryOrderId.HasValue || HasMovedFinish)
+        if (OriginalFinishStop is not null && (HasMovedFinish || HasOriginalFinishStop))
+        {
+            Require(next.Stops[^1] == Input.Stops[^1]);
+        }
+        else if (PrimaryOrderId.HasValue)
         {
             Require(next.Stops[^1].Visit.Place == Input.Stops[^1].Visit.Place &&
                 next.Stops[^1].Visit.ServiceSeconds == Input.Stops[^1].Visit.ServiceSeconds);
@@ -241,7 +245,7 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
             Input.LatestEnd, Input.Unavailable, Input.MaxExtraMeters, Input.MaxExtraSeconds,
             Input.FrozenHorizonSeconds, Input.Costs!, Plan!, Packing,
             [.. Commitments.Select(item => item.Cargo)], Onboard,
-            Input.SearchRadiusKm * TripSearchRadius.MetersPerKm, PrimaryOrderId, GetFlexibleFinish());
+            Input.SearchRadiusKm * TripSearchRadius.MetersPerKm, PrimaryOrderId, GetFlexibleFinish(), OriginalFinishStop);
     }
 
     public FlexibleFinish? GetFlexibleFinish() => Input.FinishMode == TripFinishMode.Flexible
@@ -251,6 +255,21 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
     [JsonIgnore]
     public bool HasMovedFinish => Plan is { } plan &&
         plan.Stops[^1].Stop.Visit.Place.Location != Input.Stops[^1].Visit.Place.Location;
+
+    // The trip ID is reserved for its original finish waypoint in every plan version.
+    [JsonIgnore]
+    public Stop? OriginalFinishStop => PrimaryOrderId.HasValue ? null :
+        new(Id, StopKind.Waypoint, StopState.Pending, null, null, Input.Stops[^1].Visit, null);
+
+    [JsonIgnore]
+    public bool HasOriginalFinishStop => Plan?.Stops.Any(item => item.Stop.Id == Id) == true;
+
+    public ImmutableArray<Stop> RestoreOriginalFinish(ImmutableArray<Stop> stops)
+    {
+        if (!HasMovedFinish || HasOriginalFinishStop || OriginalFinishStop is not { } original) return stops;
+        Require(stops.Length < 50 && stops[^1].State == StopState.Pending);
+        return stops.Insert(stops.Length - 1, original);
+    }
 
     public void Require(bool condition)
     {

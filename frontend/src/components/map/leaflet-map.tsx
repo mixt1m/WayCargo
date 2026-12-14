@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { divIcon, latLngBounds, type LatLngTuple } from "leaflet";
-import { AttributionControl, CircleMarker, MapContainer, Marker, Polyline, TileLayer, useMap, useMapEvents, ZoomControl } from "react-leaflet";
+import { AttributionControl, CircleMarker, MapContainer, Marker, Polyline, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
 import type { Point } from "@/lib/place";
 import type { RouteMapProps } from "./route-map";
 import "leaflet/dist/leaflet.css";
@@ -69,7 +69,7 @@ function View({ stops, lines, proposal, cargoStops, pin, truck, onPick }: RouteM
 }
 
 export default function LeafletMap(props: RouteMapProps) {
-  const { label, stops, lines, proposal, cargoStops, proposedFinish, completed = 0, emptyLeg, pin, truck, truckStale, onPick } = props;
+  const { label, stops, namedStop, lines, proposal, cargoStops, proposedFinish, completed = 0, emptyLeg, pin, truck, truckStale, onPick } = props;
   const [key, setKey] = useState<string | null>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -92,8 +92,14 @@ export default function LeafletMap(props: RouteMapProps) {
         return <Polyline key={`${index} ${name}`} className={name} positions={line.map(latLng)} interactive={false} />;
       })}
       {proposal?.map((line, index) => <Polyline key={`proposal ${index}`} className="map-line proposal" positions={line.map(latLng)} interactive={false} />)}
-      {stops?.map((stop, index) => <Marker key={index} position={latLng(stop)} interactive={false} keyboard={false}
-        icon={divIcon({ className: index < completed ? "map-stop done" : "map-stop", html: String(index + 1), iconSize: [26, 26] })} />)}
+      {stops?.map((stop, index) => {
+        const name = namedStop?.index === index ? namedStop.label : undefined;
+        const className = `map-stop${index < completed ? " done" : ""}${name ? " named-stop" : ""}`;
+        return <Marker key={`${index} ${name ?? ""}`} position={latLng(stop)} interactive={!!name} keyboard={!!name} title={name}
+          icon={divIcon({ className, html: String(index + 1), iconSize: [26, 26] })}>
+          {name && <Tooltip direction="top">{name}</Tooltip>}
+        </Marker>;
+      })}
       {cargoStops?.map(({ location, kind }) => <Marker key={kind} position={latLng(location)} interactive={false} keyboard={false}
         title={kind === "Pickup" ? "Новая погрузка" : "Новая выгрузка"} zIndexOffset={100}
         icon={divIcon({ className: "map-stop cargo-stop", html: kind === "Pickup" ? "П" : "В", iconSize: [26, 26] })} />)}

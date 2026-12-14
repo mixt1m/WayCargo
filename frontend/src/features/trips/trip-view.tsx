@@ -21,7 +21,7 @@ import type { Point } from "@/lib/place";
 import { timeZoneLabel } from "@/lib/time-zones";
 import { api } from "@/session/session";
 import { loadTrip, tripFailure, type LoadedTrip } from "./trip-api";
-import { completedStops, DEFAULT_SEARCH_RADIUS_KM, isChangeable, nextStop, stopKinds, tripLoad, tripStates, type Trip } from "./trip-model";
+import { completedStops, DEFAULT_SEARCH_RADIUS_KM, isChangeable, nextStop, originalFinishLabel, stopKinds, tripFinishes, tripLoad, tripStates, type Trip } from "./trip-model";
 
 type Transition = "plan" | "activate" | "replan" | "finish" | "finish-early" | "cancel";
 type Position = { location: Point; at: string };
@@ -54,6 +54,7 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
   const vehicle = useResource(useCallback((signal: AbortSignal) => loadVehicle(input.vehicleId, signal), [input.vehicleId])).data;
   const stops = useMemo(() => (plan?.stops.map(({ stop }) => stop) ?? input.stops).map(stop => stop.visit.place.location), [plan, input]);
   const next = nextStop(trip);
+  const finishes = tripFinishes(trip);
   const sharing = useSharing();
   const pickingPosition = state === "Active" && locating;
   useEffect(() => {
@@ -146,6 +147,7 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
             <Button variant="ghost" onClick={() => { setLocating(false); setPosition(undefined); }}>Отмена</Button>
           </div>}
           <RouteMap label="Карта рейса" stops={stops} lines={plan?.route.lines} completed={completedStops(trip)}
+            namedStop={finishes.originalIndex >= 0 ? { index: finishes.originalIndex, label: originalFinishLabel } : undefined}
             pin={state === "Active" ? position?.location ?? trip.base?.location : undefined}
             truck={state === "Active" && sharing?.tripId === id ? sharing.location : undefined}
             truckStale={sharing?.status === "paused"} onPick={pickingPosition ? place : undefined} />
@@ -162,6 +164,10 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
           {plan && <>
             <div><dt>Расстояние</dt><dd>{formatKilometres(plan.route.total.distanceMeters)}</dd></div>
             <div><dt>За рулём</dt><dd>{formatDuration(plan.route.total.drivingSeconds)}</dd></div>
+          </>}
+          {finishes.moved && <>
+            <div><dt>Первоначальная конечная точка</dt><dd>{finishes.original.displayAddress}</dd></div>
+            <div><dt>Текущая конечная точка</dt><dd>{finishes.current.displayAddress}</dd></div>
           </>}
           <div><dt>Закончить до</dt><dd>{formatDateTime(input.latestEnd,
             (plan?.stops.at(-1)?.stop ?? input.stops.at(-1)!).visit.place.timeZoneId)}</dd></div>
@@ -201,7 +207,7 @@ function Load({ trip, loaded: { vehicle } }: { trip: Trip; loaded: LoadedVehicle
   </>;
 }
 
-function Stops({ trip: { plan, input, state } }: { trip: Trip }) {
+function Stops({ trip: { id, plan, input, state } }: { trip: Trip }) {
   if (!plan) {
     return <ol className="timeline">{input.stops.map(({ id, kind, visit }) => <li key={id}>
       <small>{stopKinds[kind]}{stay(visit.serviceSeconds)}</small><strong>{visit.place.displayAddress}</strong>
@@ -213,7 +219,7 @@ function Stops({ trip: { plan, input, state } }: { trip: Trip }) {
     const zone = stop.visit.place.timeZoneId;
     const leg = plan.capacity.at(index);
     return <li key={stop.id} className={stop.state === "Completed" ? "done" : undefined} aria-current={index === next ? "step" : undefined}>
-      <small>{stopKinds[stop.kind]}{stay(stop.visit.serviceSeconds)}</small><strong>{stop.visit.place.displayAddress}</strong>
+      <small>{stop.id === id && stop.kind === "Waypoint" ? originalFinishLabel : stopKinds[stop.kind]}{stay(stop.visit.serviceSeconds)}</small><strong>{stop.visit.place.displayAddress}</strong>
       <p>{stop.actualAt ? `Отмечено ${formatDateTime(stop.actualAt, zone)}`
         : arrival === departure ? formatDateTime(arrival, zone) : formatWindow({ start: arrival, end: departure }, zone)} <span className="muted">· {timeZoneLabel(zone)}</span></p>
       {state === "Completed" && <p className="text-small">

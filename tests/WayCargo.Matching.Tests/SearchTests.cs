@@ -154,15 +154,17 @@ public sealed class SearchTests(ITestOutputHelper output)
         {
             State = TripState.Active,
             FlexibleFinish = new(end.Stop.Visit.Place, 50),
+            OriginalFinish = end.Stop with { Id = trip.Id, Kind = StopKind.Waypoint },
             FrozenHorizonSeconds = 110,
             CurrentRoute = new(2, [start, waypoint, end], road,
                 [new(start.Stop.Id, stop.Id, 100, 12), new(stop.Id, end.Stop.Id, 100, 12)])
         };
-        var cargo = Cargo() with { Pickup = Visit(2, 60), Delivery = Visit(3, 60) };
+        var cargo = Cargo() with { Pickup = Visit(2, 60), Delivery = Visit(5, 60) };
         var result = await Compute(Search(new()), cargo, trip);
         Assert.NotNull(result.FinishChange);
         Assert.Equal([start, waypoint], result.ProposedRoute.Stops.Take(2));
         Assert.Equal(road.Lines[0], result.ProposedRoute.Route.Lines[0]);
+        Assert.Equal(trip.OriginalFinish, Assert.Single(result.ProposedRoute.Stops.Where(s => s.Stop.Id == trip.Id)).Stop);
         Assert.Equal(cargo.Delivery.Place, result.ProposedRoute.Stops[^1].Stop.Visit.Place);
         var frozen = await Assert.ThrowsAsync<ContractFailure>(() =>
             Compute(Search(new()), cargo, trip with { FrozenHorizonSeconds = 410 }));
@@ -193,6 +195,7 @@ public sealed class SearchTests(ITestOutputHelper output)
         {
             Stops = [.. stops.Select(s => s with { Stop = s.Stop with { Visit = Extend(s.Stop.Visit) } })]
         } };
+        trip = trip with { OriginalFinish = new(trip.Id, StopKind.Waypoint, StopState.Pending, null, null, Extend(end), null) };
         var cargo = Cargo();
         cargo = cargo with
         {
@@ -202,9 +205,78 @@ public sealed class SearchTests(ITestOutputHelper output)
         var result = await Compute(Search(new()), cargo, trip with { MaxExtraSeconds = 86_400 });
         Assert.Equal(expected, result.ProposedRoute.Stops[^1].Stop.Visit.Place.DisplayAddress);
         Assert.Equal(flexible, result.FinishChange is not null);
+        if (flexible)
+            Assert.Equal(trip.OriginalFinish, Assert.Single(result.ProposedRoute.Stops.Where(s => s.Stop.Id == trip.Id)).Stop);
+        else
+            Assert.DoesNotContain(result.ProposedRoute.Stops, s => s.Stop.Id == trip.Id);
         Visit Extend(Visit visit) => visit with { Window = new(Start, trip.LatestEnd) };
         static Visit At(Visit visit, double latitude, double longitude, string name) =>
             visit with { Place = new(new(latitude, longitude), name, "Europe/Moscow") };
+    }
+
+    [Fact]
+    public async Task IndependentFinishKeepsTheVisitAndItsWindowThroughSuccessiveAssignments()
+    {
+        var trip = Trip();
+        var end = trip.CurrentRoute.Stops[^1];
+        var visit = end.Stop.Visit with { Window = new(Start, Start.AddSeconds(510)), ServiceSeconds = 30 };
+        var original = end.Stop with { Id = trip.Id, Kind = StopKind.Waypoint, Visit = visit };
+        trip = trip with
+        {
+            FlexibleFinish = new(visit.Place, 50),
+            OriginalFinish = original,
+            CurrentRoute = trip.CurrentRoute with { Stops = trip.CurrentRoute.Stops.SetItem(1,
+                end with { Stop = end.Stop with { Visit = visit }, Departure = end.Arrival.AddSeconds(30) }) }
+        };
+        var cargo = Cargo() with { Delivery = Visit(5, 60) };
+        var map = new Map();
+        var search = Search(map);
+        var first = await Compute(search, cargo, trip);
+        var waypoint = Assert.Single(first.ProposedRoute.Stops.Where(s => s.Stop.Id == trip.Id));
+        Assert.Equal(original, waypoint.Stop);
+        Assert.Equal(30, (waypoint.Departure - waypoint.Arrival).TotalSeconds);
+        Assert.True(waypoint.Departure <= visit.Window.End);
+        Assert.True(first.ProposedRoute.Stops[^1].Departure > visit.Window.End);
+        Assert.Equal(new Leg(0, 0), first.ProposedRoute.Route.Legs[^1]);
+        Assert.Equal(2, map.Matrices);
+        Assert.Equal(first.PlanHash, (await search.RecalculateAsync(first, cargo, trip, Vehicle, default)).PlanHash);
+
+        var next = Cargo(11) with { Pickup = Visit(5, 60) with { Window = new(Start.AddSeconds(650), trip.LatestEnd) },
+            Delivery = Visit(6, 60) };
+        var subsequent = await search.ComputeAsync(null, Id(31), Id(32), Id(33), next,
+            trip with { CurrentRoute = first.ProposedRoute, Commitments = [cargo], Version = 2 }, Vehicle, default);
+        Assert.NotNull(subsequent.FinishChange);
+        Assert.Equal(original, Assert.Single(subsequent.ProposedRoute.Stops.Where(s => s.Stop.Id == trip.Id)).Stop);
+        Assert.Equal(next.Delivery.Place, subsequent.ProposedRoute.Stops[^1].Stop.Visit.Place);
+
+        var late = cargo with { Pickup = cargo.Pickup with { Window = new(Start.AddSeconds(460), trip.LatestEnd) } };
+        var failure = await Assert.ThrowsAsync<ContractFailure>(() =>
+            Compute(Search(new()), late, trip with { MaxExtraMeters = 3_000 }));
+        Assert.Equal(ErrorCodes.NoRoute, failure.Code);
+    }
+
+    [Fact]
+    public async Task LegacyMovedRecommendationIsStaleAndFuturePlanningRestoresTheVisit()
+    {
+        var trip = Trip();
+        var end = trip.CurrentRoute.Stops[^1].Stop;
+        trip = trip with { FlexibleFinish = new(end.Visit.Place, 50) };
+        var search = Search(new());
+        var legacy = await Compute(search, trip: trip);
+        Assert.NotNull(legacy.FinishChange);
+        var original = end with { Id = trip.Id, Kind = StopKind.Waypoint };
+        trip = trip with { OriginalFinish = original };
+        Assert.False(trip.PreservesOriginalFinish(legacy.ProposedRoute));
+        var failure = await Assert.ThrowsAsync<ContractFailure>(() =>
+            search.RecalculateAsync(legacy, Cargo(), trip, Vehicle, default));
+        Assert.Equal(ErrorCodes.TermsChanged, failure.Code);
+
+        var next = Cargo(11) with { Pickup = Visit(3, 60), Delivery = Visit(5, 60) };
+        var historical = trip with { CurrentRoute = legacy.ProposedRoute, Commitments = [Cargo()], Version = 2 };
+        var result = await search.ComputeAsync(null, Id(31), Id(32), Id(33), next, historical, Vehicle, default);
+        Assert.Equal(original, Assert.Single(result.ProposedRoute.Stops.Where(s => s.Stop.Id == trip.Id)).Stop);
+        Assert.Equal(legacy.ProposedRoute.Stops.Where(s => s.Stop.CargoId.HasValue).Select(s => s.Stop),
+            result.ProposedRoute.Stops.Where(s => s.Stop.CargoId == Cargo().Id).Select(s => s.Stop));
     }
 
     [Fact]

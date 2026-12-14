@@ -126,6 +126,40 @@ test("the full edit form changes radius and finish settings independently", asyn
 });
 
 for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 800]]) {
+  test(`a moved finish keeps the original waypoint on the map and timeline at ${width}×${height}`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height });
+    const trip = planned();
+    const finish = { ...places.Samara, location: { latitude: 53.1, longitude: 50.3 }, displayAddress: "Новая точка выгрузки" };
+    const plan = trip.plan!;
+    const previous = plan.stops.at(-1)!;
+    plan.stops.splice(-1, 1, { ...previous, stop: { ...previous.stop, id, kind: "Waypoint" } }, {
+      ...previous, arrival: "2027-03-02T08:00:00Z", departure: "2027-03-02T08:00:00Z",
+      stop: { ...previous.stop, visit: { ...previous.stop.visit, place: finish } },
+    });
+    plan.route.lines.push([places.Samara.location, finish.location]);
+    trip.input = { ...trip.input, finishMode: "Flexible" };
+    await backend(context, { handle: (route, call) => {
+      if (call === `GET /trips/${id}`) return route.fulfill(answer(trip));
+      if (call === `GET /vehicles/${vehicle.id}`) return route.fulfill({ json: { vehicle, eligible: true }, headers: { ETag: '"2"' } });
+      return undefined;
+    } });
+    await page.goto(`/carrier/trips/${id}`);
+    const original = page.getByText("Первоначальная конечная точка", { exact: true }).locator("..");
+    const current = page.getByText("Текущая конечная точка", { exact: true }).locator("..");
+    await expect(original.getByText(places.Samara.displayAddress)).toBeVisible();
+    await expect(current.getByText(finish.displayAddress)).toBeVisible();
+    const label = "Обязательная остановка в первоначальной конечной точке";
+    const waypoint = page.getByText(label, { exact: true }).locator("..");
+    await expect(waypoint.getByText(places.Samara.displayAddress)).toBeVisible();
+    const map = page.getByRole("region", { name: "Карта рейса" });
+    const marker = map.getByTitle(label);
+    await expect(marker).toBeVisible();
+    await marker.focus();
+    await expect(marker).toBeFocused();
+    await expect(map.getByRole("tooltip")).toHaveText(label);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  });
+
   test(`early finish preserves the timeline at ${width}×${height}`, async ({ page, context }) => {
     await page.setViewportSize({ width, height });
     let trip: Trip = { ...planned(1), state: "Active" };

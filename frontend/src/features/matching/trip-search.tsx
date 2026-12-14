@@ -10,7 +10,7 @@ import { RouteMap } from "@/components/map/route-map";
 import { Button, Card, CursorPagination, EmptyState, ErrorState, Spinner, StatusBadge } from "@/components/ui/primitives";
 import { ApplyCard } from "@/features/applications/apply-card";
 import { loadTrip, tripFailure } from "@/features/trips/trip-api";
-import { stopKinds, type Trip } from "@/features/trips/trip-model";
+import { originalFinishLabel, stopKinds, type Trip } from "@/features/trips/trip-model";
 import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
 import { timeZoneLabel } from "@/lib/time-zones";
 import { changeJob, loadJob, loadManualRecommendation, loadPublishedDetails, loadRecommendation, loadRecommendations, startJob } from "./matching-api";
@@ -230,7 +230,8 @@ export function RecommendationDetails({ jobId, id, trip, applied, onApplied }: {
       {economics.missingCosts.length > 0 && <p className="muted text-small map-note">Не учтено: {missingCosts(economics.missingCosts)}. Расходы на топливо и время задаются в рейсе.</p>}
     </Card>
     {trip?.version === data.tripVersion && <Card className="panel"><h2>Расписание с грузом</h2>
-      <Schedule stops={matchStops(data.stops, trip.plan)} cargoId={data.cargoId} finishAddress={changedFinish?.displayAddress} />
+      <Schedule stops={matchStops(data.stops, trip.plan)} cargoId={data.cargoId}
+        finishAddress={changedFinish?.displayAddress} trip={trip} />
     </Card>}
     {changedFinish && trip?.version !== data.tripVersion && <Card className="panel"><h2>Предлагаемый финиш</h2>
       <p>{changedFinish.displayAddress} · {formatDateTime(end.departure, end.zone)}</p></Card>}
@@ -256,16 +257,22 @@ const RouteComparison = memo(function RouteComparison({ detail }: { detail: Reco
 // An authorized refresh of the same recommendation returns its immutable route comparison.
 }, (previous, next) => previous.detail.id === next.detail.id);
 
-function Schedule({ stops, cargoId, finishAddress }: { stops: ReturnType<typeof matchStops>; cargoId: string; finishAddress?: string }) {
+function Schedule({ stops, cargoId, finishAddress, trip }: {
+  stops: ReturnType<typeof matchStops>; cargoId: string; finishAddress?: string; trip: Trip;
+}) {
   const cargo = useCargo(cargoId).data;
   return <ol className="timeline">{stops.map(({ estimate, planned }, index) => {
-    const { kind, zone, arrival, departure, window } = estimate;
+    const { kind, stopId, zone, arrival, departure, window } = estimate;
     const changedEnd = kind === "End" && finishAddress;
+    const original = kind === "Waypoint" && stopId === trip.id;
+    const newCargo = !planned && (kind === "Pickup" || kind === "Delivery");
+    const address = original ? trip.input.stops.at(-1)?.visit.place.displayAddress
+      : (kind === "Pickup" ? cargo?.pickup : cargo?.delivery)?.locality;
     return <li key={index} className={planned && !changedEnd ? undefined : "added"}>
-      <small>{changedEnd ? "Предлагаемый финиш" : stopKinds[kind]}{!planned && !changedEnd && " нового груза"}</small>
-      <strong>{changedEnd || planned?.visit.place.displayAddress || (kind === "Pickup" ? cargo?.pickup : cargo?.delivery)?.locality || "Место недоступно"}</strong>
+      <small>{changedEnd ? "Предлагаемый финиш" : original ? originalFinishLabel : stopKinds[kind]}{newCargo && " нового груза"}</small>
+      <strong>{changedEnd || planned?.visit.place.displayAddress || address || "Место недоступно"}</strong>
       <p>{arrival === departure ? formatDateTime(arrival, zone) : formatWindow({ start: arrival, end: departure }, zone)} <span className="muted">· {timeZoneLabel(zone)}</span></p>
-      {!planned && !changedEnd && <p className="muted text-small">Отправитель ждёт {formatWindow(window, zone)}</p>}
+      {newCargo && <p className="muted text-small">Отправитель ждёт {formatWindow(window, zone)}</p>}
     </li>;
   })}</ol>;
 }

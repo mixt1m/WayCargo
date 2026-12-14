@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using WayCargo.BuildingBlocks.Application;
+using WayCargo.BuildingBlocks.Domain;
 using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Fleet.Contracts.V1;
 using WayCargo.Matching.Contracts.V1;
@@ -81,17 +82,31 @@ public sealed class TripPorts(ITripStore store, IVehicleReadService vehicles, Tr
                 proposal.Stops.Length && proposal.Stops.All(item => item.Stop.Id != Guid.Empty));
         var selected = trip.Commitments.SingleOrDefault(item => item.OrderId == change.OrderId);
         var oldIds = old.Stops.Select(item => item.Stop.Id).ToHashSet();
-        var inserted = proposal.Stops.Where(item => !oldIds.Contains(item.Stop.Id)).ToImmutableArray();
+        var original = trip.OriginalFinishStop;
+        var added = proposal.Stops.Where(item => !oldIds.Contains(item.Stop.Id)).ToImmutableArray();
+        var inserted = added.Where(item => item.Stop.Id != original?.Id).ToImmutableArray();
+        var originalAdded = added.SingleOrDefault(item => item.Stop.Id == original?.Id);
         var commitments = trip.Commitments;
         var previousEnd = old.Stops[^1].Stop;
         var nextEnd = proposal.Stops[^1].Stop;
         bool movedFinish = previousEnd != nextEnd;
+        trip.Require(trip.Snapshot().PreservesOriginalFinish(proposal));
+        if (originalAdded is not null)
+        {
+            var oldTail = old.Stops.Last(item => item.Stop.Id != previousEnd.Id &&
+                (cargo is not null || item.Stop.OrderId != change.OrderId));
+            trip.Require((movedFinish || trip.HasMovedFinish) &&
+                proposal.Stops.Take(proposal.Stops.IndexOf(originalAdded)).Any(item => item.Stop.Id == oldTail.Stop.Id) &&
+                originalAdded.Departure == TravelTime.SlotEnd(
+                    originalAdded.Arrival > original!.Visit.Window.Start ? originalAdded.Arrival : original.Visit.Window.Start,
+                    original.Visit.ServiceSeconds, trip.Input.Unavailable));
+        }
         if (movedFinish)
         {
             var finish = trip.GetFlexibleFinish();
             var delivery = proposal.Stops[^2].Stop;
-            trip.Require(cargo is not null && finish is not null && finish.Allows(previousEnd, delivery) &&
-                nextEnd == finish.AfterDelivery(previousEnd, delivery) &&
+            trip.Require(cargo is not null && finish is not null && finish.Allows(previousEnd, delivery, original is not null) &&
+                nextEnd == finish.AfterDelivery(previousEnd, delivery, original is null ? null : trip.Input.LatestEnd) &&
                 proposal.Route.Legs.Length == proposal.Stops.Length - 1 &&
                 proposal.Route.Legs[^1] == new Leg(0, 0) &&
                 proposal.Stops[^1].Arrival == proposal.Stops[^2].Departure);
@@ -125,7 +140,8 @@ public sealed class TripPorts(ITripStore store, IVehicleReadService vehicles, Tr
             cargoVersion = selected!.Cargo.Version;
         }
 
-        if (trip.State == TripState.Active && (movedFinish || cargo is null && trip.HasMovedFinish))
+        if (trip.State == TripState.Active && (movedFinish || trip.HasOriginalFinishStop ||
+            trip.HasMovedFinish && (original is not null || cargo is null)))
         {
             var now = await scope.UtcNowAsync(ct);
             if (trip.Base is { } operationalBase && operationalBase.At > now) now = operationalBase.At;

@@ -67,7 +67,23 @@ public sealed record TripSnapshot(Guid Id, long Version, Guid DriverId, Guid Veh
     ImmutableArray<CargoSnapshot> Commitments, ImmutableArray<Placement> Onboard,
     int SearchRadiusMeters = TripSearchRadius.DefaultKm * TripSearchRadius.MetersPerKm,
     Guid? PrimaryOrderId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FlexibleFinish? FlexibleFinish = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FlexibleFinish? FlexibleFinish = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Stop? OriginalFinish = null)
+{
+    public bool RequiresOriginalFinish(Point finish) => OriginalFinish is { } original &&
+        (finish != original.Visit.Place.Location ||
+            CurrentRoute.Stops[^1].Stop.Visit.Place.Location != original.Visit.Place.Location ||
+            CurrentRoute.Stops.Any(item => item.Stop.Id == original.Id));
+
+    public bool PreservesOriginalFinish(RoutePlanSnapshot proposal)
+    {
+        if (OriginalFinish is not { } original) return true;
+        if (proposal.Stops.IsDefaultOrEmpty) return false;
+        if (!RequiresOriginalFinish(proposal.Stops[^1].Stop.Visit.Place.Location)) return true;
+        var existing = CurrentRoute.Stops.FirstOrDefault(item => item.Stop.Id == original.Id);
+        return proposal.Stops.Count(item => item.Stop == (existing?.Stop ?? original)) == 1;
+    }
+}
 
 public interface ITripSnapshotReader
 {

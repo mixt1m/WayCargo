@@ -7,6 +7,7 @@ export type RouteMapProps = {
   label: string;
   // Callers keep the arrays stable: a new array makes the map fit the route again.
   stops?: readonly Point[];
+  namedStop?: { index: number; label: string };
   lines?: readonly (readonly Point[])[];
   emptyLeg?: boolean;
   // A suggested change of the route, drawn over the current one.
