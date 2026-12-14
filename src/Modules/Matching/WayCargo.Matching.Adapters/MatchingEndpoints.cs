@@ -17,14 +17,15 @@ using WayCargo.Trips.Contracts.V1;
 
 namespace WayCargo.Matching.Presentation;
 
-public sealed record StopEstimate(StopKind Kind, DateTimeOffset Arrival, DateTimeOffset Departure, Window Window, string Zone);
+public sealed record StopEstimate(StopKind Kind, DateTimeOffset Arrival, DateTimeOffset Departure, Window Window, string Zone,
+    Guid? StopId = null);
 public sealed record NewCargoStop(StopKind Kind, Point Location);
 public sealed record RecommendationView(Guid Id, Guid CargoId, DateTimeOffset ValidUntil, Money Revenue,
     Economics Economics, long AdditionalMeters, long DrivingSeconds, long TotalSeconds, decimal MinimumKg,
     decimal MinimumM3, ImmutableArray<string> Warnings, GeoJsonMultiLineString? Route, ImmutableArray<StopEstimate> Stops,
     long CargoVersion, long TripVersion, GeoJsonMultiLineString? BaselineRoute,
     ImmutableArray<Point> BaselineStops, ImmutableArray<NewCargoStop> CargoStops,
-    RecommendationSource Source)
+    RecommendationSource Source, FinishChange? FinishChange = null, bool? SearchIncomplete = null)
 {
     internal static RecommendationView From(RecommendationSnapshot r, TripSnapshot trip, ActiveRouteComparison? comparison)
     {
@@ -35,11 +36,13 @@ public sealed record RecommendationView(Guid Id, Guid CargoId, DateTimeOffset Va
             r.AdditionalDrivingSeconds, r.AdditionalTotalSeconds, r.ProposedRoute.Capacity.Min(c => c.RemainingKg),
             r.ProposedRoute.Capacity.Min(c => c.RemainingM3), r.Warnings,
             comparison is null ? null : GeoJsonMultiLineString.FromLines(comparison.Proposal),
-            [.. r.ProposedRoute.Stops.Select(s => new StopEstimate(s.Stop.Kind, s.Arrival, s.Departure, s.Stop.Visit.Window, s.Stop.Visit.Place.TimeZoneId))],
+            [.. r.ProposedRoute.Stops.Select(s => new StopEstimate(s.Stop.Kind, s.Arrival, s.Departure,
+                s.Stop.Visit.Window, s.Stop.Visit.Place.TimeZoneId, s.Stop.Id))],
             r.Inputs.CargoVersion, r.Inputs.TripVersion,
             comparison is null ? null : GeoJsonMultiLineString.FromLines(comparison.Baseline), comparison?.Stops ?? [],
             comparison is null ? [] : [.. r.ProposedRoute.Stops.Where(s => s.Stop.CargoId == r.Terms.CargoId)
-                .Select(s => new NewCargoStop(s.Stop.Kind, s.Stop.Visit.Place.Location))], r.Source);
+                .Select(s => new NewCargoStop(s.Stop.Kind, s.Stop.Visit.Place.Location))], r.Source,
+            r.FinishChange, r.SearchIncomplete ? true : null);
     }
 }
 

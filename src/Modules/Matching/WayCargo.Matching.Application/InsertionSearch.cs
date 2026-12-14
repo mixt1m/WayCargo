@@ -33,7 +33,7 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
     private sealed record Baseline(Guid TripId, long TripVersion, long VehicleVersion, RouteResult Route);
     private Baseline? activeBaseline;
 
-    public Task<RecommendationSnapshot> RecalculateAsync(RecommendationSnapshot submitted, CargoSnapshot cargo,
+    public async Task<RecommendationSnapshot> RecalculateAsync(RecommendationSnapshot submitted, CargoSnapshot cargo,
         TripSnapshot trip, VehicleSpecSnapshot vehicle, CancellationToken ct)
     {
         if (submitted.Terms.TripId != trip.Id || submitted.Terms.CargoId != cargo.Id ||
@@ -44,17 +44,23 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
         var inserted = submitted.ProposedRoute.Stops.Where(s => s.Stop.CargoId == cargo.Id).ToArray();
         if (inserted.Length != 2 || inserted[0].Stop.Kind != StopKind.Pickup || inserted[1].Stop.Kind != StopKind.Delivery)
             throw new ContractFailure(ErrorCodes.StateConflict);
-        return ComputeAsync(submitted.JobId, submitted.Id, inserted[0].Stop.Id, inserted[1].Stop.Id,
-            cargo, trip, vehicle, ct);
+        var (result, _) = await ComputeCoreAsync(submitted.JobId, submitted.Id, inserted[0].Stop.Id, inserted[1].Stop.Id,
+            cargo, trip, vehicle, submitted, ct);
+        return result;
     }
 
     public async Task<RecommendationSnapshot> ComputeAsync(Guid? jobId, Guid recommendationId, Guid pickupId,
         Guid deliveryId, CargoSnapshot cargo, TripSnapshot trip, VehicleSpecSnapshot vehicle, CancellationToken ct) =>
         (await ComputeWithComparisonAsync(jobId, recommendationId, pickupId, deliveryId, cargo, trip, vehicle, ct)).Snapshot;
 
-    public async Task<(RecommendationSnapshot Snapshot, ActiveRouteComparison? ActiveRoutes)> ComputeWithComparisonAsync(
+    public Task<(RecommendationSnapshot Snapshot, ActiveRouteComparison? ActiveRoutes)> ComputeWithComparisonAsync(
         Guid? jobId, Guid recommendationId, Guid pickupId,
-        Guid deliveryId, CargoSnapshot cargo, TripSnapshot trip, VehicleSpecSnapshot vehicle, CancellationToken ct)
+        Guid deliveryId, CargoSnapshot cargo, TripSnapshot trip, VehicleSpecSnapshot vehicle, CancellationToken ct) =>
+        ComputeCoreAsync(jobId, recommendationId, pickupId, deliveryId, cargo, trip, vehicle, null, ct);
+
+    private async Task<(RecommendationSnapshot Snapshot, ActiveRouteComparison? ActiveRoutes)> ComputeCoreAsync(
+        Guid? jobId, Guid recommendationId, Guid pickupId, Guid deliveryId, CargoSnapshot cargo,
+        TripSnapshot trip, VehicleSpecSnapshot vehicle, RecommendationSnapshot? submitted, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!vehicle.Active || vehicle.Id != trip.VehicleId || vehicle.DriverId != trip.DriverId ||
@@ -67,6 +73,8 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             throw new ContractFailure(ErrorCodes.NoRoute);
 
         var current = trip.CurrentRoute;
+        var target = trip.FlexibleFinish is not null || submitted?.FinishChange is not null ? submitted : null;
+        bool? requireFinishChange = submitted is null ? null : submitted.FinishChange is not null;
         var completed = current.Stops.TakeWhile(s => s.Stop.State == StopState.Completed).Count();
         var remaining = current.Stops.Skip(completed).Select(s => s.Stop).ToImmutableArray();
         if (remaining.IsEmpty) throw new ContractFailure(ErrorCodes.NoRoute);
@@ -80,8 +88,13 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
         }
         if (current.Stops.Length > 48 || remaining.Length + 2 > limits.MaxRoutingStops)
             throw new ContractFailure(ErrorCodes.NotFoundWithinBudget);
-        int frozen = current.Stops.TakeWhile(s => s.Stop.State != StopState.Pending ||
-            s.Arrival <= trip.StartForCalculation.AddSeconds(trip.FrozenHorizonSeconds)).Count();
+        var freezeFrom = trip.StartForCalculation;
+        var nowAtStart = clock.GetUtcNow();
+        if (trip.FlexibleFinish is not null && requireFinishChange != false &&
+            trip.State == TripState.Active && nowAtStart > freezeFrom)
+            freezeFrom = nowAtStart;
+        var frozenUntil = freezeFrom.AddSeconds(trip.FrozenHorizonSeconds);
+        int frozen = current.Stops.TakeWhile(s => s.Stop.State != StopState.Pending || s.Arrival <= frozenUntil).Count();
         int first = Math.Max(1, Math.Max(1, frozen) - completed + (active ? 1 : 0));
         if (first >= remaining.Length) throw new ContractFailure(ErrorCodes.NoRoute);
         if (!current.Capacity.Skip(completed + first - 1 - (active ? 1 : 0)).Any(leg =>
@@ -108,7 +121,8 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
         for (int i = 1; i < remaining.Length; i++)
             estimates[(remaining[i - 1].Id, remaining[i].Id)] = baseRoute.Legs[i - 1];
 
-        var candidates = new List<(long Duration, long Meters, int Pickup, int Delivery)>();
+        var candidates = new List<(long Duration, long Meters, int Pickup, int Delivery, bool MoveFinish)>();
+        var finish = trip.FlexibleFinish;
         bool physicalOnly = true;
         bool estimatedNoRoute = false;
         for (int i = first; i < remaining.Length; i++)
@@ -124,14 +138,26 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
                 }
                 physicalOnly = false;
                 var stops = remaining.Insert(i, pickup).Insert(j, delivery);
-                var arcs = stops.Zip(stops.Skip(1), (a, b) => estimates[(a.Id, b.Id)]).ToArray();
-                if (arcs.Any(leg => leg is null)) { estimatedNoRoute = true; continue; }
-                var legs = arcs.Select(leg => leg!).ToImmutableArray();
-                var timed = Schedule(stops, legs, trip);
-                if (!timed.IsEmpty)
-                    candidates.Add(((long)(timed[^1].Departure - baseline[^1].Departure).TotalSeconds,
-                        legs.Sum(l => l.DistanceMeters), i, j));
-                else estimatedNoRoute = true;
+                var arcs = stops.Zip(stops.Skip(1), (a, b) => estimates[(a.Id, b.Id)]).ToImmutableArray();
+                if (requireFinishChange != true)
+                    Consider(stops, arcs, false);
+                if (requireFinishChange != false && finish?.Allows(stops[^1], stops[^2]) == true)
+                    Consider(MoveFinish(stops), arcs.SetItem(arcs.Length - 1, new(0, 0)), true);
+
+                void Consider(ImmutableArray<Stop> items, ImmutableArray<Leg?> estimates, bool move)
+                {
+                    if (target is not null &&
+                        !current.Stops.Take(completed).Select(s => s.Stop.Id).Concat(items.Skip(active ? 1 : 0).Select(s => s.Id))
+                            .SequenceEqual(target.ProposedRoute.Stops.Select(s => s.Stop.Id)))
+                        return;
+                    if (estimates.Any(leg => leg is null)) { estimatedNoRoute = true; return; }
+                    var legs = estimates.Select(leg => leg!).ToImmutableArray();
+                    var timed = Schedule(items, legs, trip);
+                    if (!timed.IsEmpty && (!move || trip.State != TripState.Active || timed[i].Arrival > frozenUntil))
+                        candidates.Add(((long)(timed[^1].Departure - baseline[^1].Departure).TotalSeconds,
+                            legs.Sum(l => l.DistanceMeters), i, j, move));
+                    else estimatedNoRoute = true;
+                }
             }
         }
 
@@ -141,12 +167,18 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
         bool uncertain = false;
         bool manual = false;
         bool nonPhysical = estimatedNoRoute;
-        RecommendationSnapshot? best = null;
-        ActiveRouteComparison? activeRoutes = null;
-        foreach (var candidate in candidates.Take(limits.FinalVariants))
+        var ranked = candidates.GroupBy(item => item.MoveFinish).Select(group => group.First()).ToArray();
+        // Give each finish a road check before spending the rest of the same budget on alternatives.
+        var selected = ranked.OrderBy(item => item.MoveFinish).Concat(candidates.Except(ranked)).Take(limits.FinalVariants);
+        RecommendationSnapshot? bestKept = null;
+        RecommendationSnapshot? bestMoved = null;
+        ActiveRouteComparison? keptRoutes = null;
+        ActiveRouteComparison? movedRoutes = null;
+        foreach (var candidate in selected)
         {
             ct.ThrowIfCancellationRequested();
             var stops = remaining.Insert(candidate.Pickup, pickup).Insert(candidate.Delivery, delivery);
+            if (candidate.MoveFinish) stops = MoveFinish(stops);
             var all = current.Stops.Take(completed).Select(s => s.Stop).Concat(stops.Skip(active ? 1 : 0)).ToImmutableArray();
             var capacity = Capacity(all, catalog, vehicle.MaxPayloadKg, volume);
             if (capacity.IsDefault) { failure = ErrorCodes.ProvenInfeasible; continue; }
@@ -168,10 +200,12 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             }
             if (!verifier.Verify(input, packing, ct).Passed) throw new ContractFailure(ErrorCodes.NeedsManualReview);
             RouteResult route;
-            try { route = await RouteAsync(stops); }
+            try { route = await RouteAsync(stops, candidate.MoveFinish); }
             catch (ContractFailure e) when (e.Code == ErrorCodes.NoRoute) { nonPhysical = true; failure = e.Code; continue; }
             var timed = Schedule(stops, route.Legs, trip);
-            if (timed.IsEmpty || route.Territory == Territory.ForeignDetected) { nonPhysical = true; failure = ErrorCodes.NoRoute; continue; }
+            if (timed.IsEmpty || route.Territory == Territory.ForeignDetected ||
+                candidate.MoveFinish && trip.State == TripState.Active && timed[candidate.Pickup].Arrival <= frozenUntil)
+            { nonPhysical = true; failure = ErrorCodes.NoRoute; continue; }
             var distance = route.Total.DistanceMeters - baseRoute.Total.DistanceMeters;
             var driving = route.Total.DrivingSeconds - baseRoute.Total.DrivingSeconds;
             var duration = (long)(timed[^1].Departure - baseline[^1].Departure).TotalSeconds;
@@ -184,6 +218,16 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
             { nonPhysical = true; failure = ErrorCodes.NoRoute; continue; }
             var plan = new RoutePlanSnapshot(checked(current.Version + 1), full,
                 active ? JoinHistory(current, completed, route) : route, capacity);
+            if (trip.State == TripState.Active && finish is not null && requireFinishChange != false)
+            {
+                var protectedLegs = Math.Max(0, frozen - 1);
+                if (!plan.Route.Legs.Take(protectedLegs).SequenceEqual(current.Route.Legs.Take(protectedLegs)))
+                { nonPhysical = true; failure = ErrorCodes.NoRoute; continue; }
+                plan = plan with
+                {
+                    Route = plan.Route with { Lines = [.. current.Route.Lines.Take(protectedLegs), .. plan.Route.Lines.Skip(protectedLegs)] }
+                };
+            }
             if (plan.Route.Territory == Territory.ForeignDetected) { nonPhysical = true; failure = ErrorCodes.NoRoute; continue; }
             var inputs = new Inputs(cargo.Version, trip.Version, vehicle.Version, route.ProviderRevision, packing.AlgorithmVersion);
             ImmutableArray<Guid> ids = [pickupId, deliveryId];
@@ -195,7 +239,9 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
                 new[] { now.AddSeconds(limits.RecommendationTtlSeconds), cargo.ExpiresAt }.Min(), inputs, terms, plan, packing, distance, driving, duration,
                 TripEconomics.Calculate(cargo.OfferPrice, trip.Costs, baseRoute, route, duration),
                 fingerprint.Sha256(PlanHashInput.Create(inputs, plan, packing, ids)), MatchingRouteWarnings.From(plan.Route),
-                jobId.HasValue ? RecommendationSource.Automatic : RecommendationSource.Manual);
+                jobId.HasValue ? RecommendationSource.Automatic : RecommendationSource.Manual,
+                candidate.MoveFinish ? new(current.Stops[^1].Stop.Visit.Place, stops[^1].Visit.Place) : null);
+            var best = candidate.MoveFinish ? bestMoved : bestKept;
             if (best is null || Rank(recommendation).CompareTo(Rank(best)) < 0)
             {
                 best = recommendation with
@@ -206,22 +252,38 @@ public sealed class InsertionSearch(IRoutingProvider routing, ILoadFeasibilitySt
                     TermsHashInput.Create(recommendation, cargo, trip, vehicle, ids))
                     }
                 };
+                if (candidate.MoveFinish) bestMoved = best;
+                else bestKept = best;
                 if (trip.State == TripState.Active)
-                    activeRoutes = new(baseRoute.Lines, route.Lines, [.. remaining.Select(s => s.Visit.Place.Location)]);
+                {
+                    var comparison = new ActiveRouteComparison(baseRoute.Lines, route.Lines,
+                        [.. remaining.Select(s => s.Visit.Place.Location)]);
+                    if (candidate.MoveFinish) movedRoutes = comparison;
+                    else keptRoutes = comparison;
+                }
             }
         }
-        if (best is not null) return (best, activeRoutes);
+        bool incomplete = finish is not null && requireFinishChange is null &&
+            (uncertain || candidates.Count > limits.FinalVariants);
+        if (bestMoved is not null && (bestKept is null || Rank(bestMoved).CompareTo(Rank(bestKept)) < 0))
+            return (bestMoved with { SearchIncomplete = incomplete }, movedRoutes);
+        if (bestKept is not null) return (bestKept with { SearchIncomplete = incomplete }, keptRoutes);
         throw new ContractFailure(manual ? ErrorCodes.NeedsManualReview :
             candidates.Count > limits.FinalVariants || uncertain ? ErrorCodes.NotFoundWithinBudget :
             nonPhysical ? ErrorCodes.NoRoute : failure);
 
-        Task<RouteResult> RouteAsync(ImmutableArray<Stop> items)
+        Task<RouteResult> RouteAsync(ImmutableArray<Stop> items, bool moveFinish = false)
         {
             RouteRequest request = new([.. items.Select(stop => stop.Visit.Place.Location)], profile);
-            return trip.PrimaryOrderId.HasValue
+            bool coincidentFinish = current.Route.Legs[^1] == new Leg(0, 0) &&
+                items[^1].Visit.Place.Location == items[^2].Visit.Place.Location;
+            return trip.PrimaryOrderId.HasValue || moveFinish || coincidentFinish
                 ? routing.RouteLogicalStopsAsync(request, ct)
                 : routing.RouteAsync(request, ct);
         }
+
+        ImmutableArray<Stop> MoveFinish(ImmutableArray<Stop> items) =>
+            items.SetItem(items.Length - 1, finish!.AfterDelivery(items[^1], items[^2]));
     }
 
     private static (bool Incomplete, decimal NegativeProfit, long Seconds, long Meters) Rank(RecommendationSnapshot r) =>

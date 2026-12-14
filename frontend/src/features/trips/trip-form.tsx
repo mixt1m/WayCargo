@@ -58,7 +58,12 @@ function TripForm({ vehicles, initial, onReload }: { vehicles: Vehicle[]; initia
   const trip = initial?.trip;
   const active = trip?.state === "Active";
   const committed = !!trip?.commitments.length;
-  const fixedEnd = !!trip?.primaryOrderId;
+  const currentFinish = trip?.plan?.stops.at(-1)?.stop.visit.place;
+  const originalFinish = trip?.input.stops.at(-1)?.visit.place;
+  const movedFinish = !!currentFinish && !!originalFinish &&
+    (currentFinish.location.latitude !== originalFinish.location.latitude ||
+      currentFinish.location.longitude !== originalFinish.location.longitude);
+  const fixedEnd = !!trip?.primaryOrderId || movedFinish;
   const cutoff = openedAt + Number(trip?.input.frozenHorizonSeconds ?? 0) * 1000;
   const fixedStops = new Set<string>();
   let restCutoff = cutoff;
@@ -137,6 +142,9 @@ function TripForm({ vehicles, initial, onReload }: { vehicles: Vehicle[]; initia
         error={errors.departure} value={form.departure} onChange={departure => change({ departure })} />}
       {index === last && <TripDateField name="latestEnd" label="Закончить не позже" zone={stop.timeZoneId}
         error={errors.latestEnd} value={form.latestEnd} onChange={latestEnd => change({ latestEnd })} />}
+      {index === last && movedFinish && <p className="notice tone-warning">
+        Финиш на карте рейса сейчас {currentFinish.displayAddress}. В адресном поле указан первоначальный ориентир для подбора.
+      </p>}
     </StopFields>)}
     <div className="form-actions">
       {([["Waypoint", "Добавить остановку", MapPin], ["Break", "Добавить отдых", Coffee]] as const).map(([kind, label, Icon]) =>

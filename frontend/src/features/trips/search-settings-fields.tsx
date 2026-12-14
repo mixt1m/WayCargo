@@ -1,4 +1,4 @@
-import { FormField, Input } from "@/components/ui/fields";
+import { FormField, Input, Select } from "@/components/ui/fields";
 import { Card } from "@/components/ui/primitives";
 import type { FormErrors } from "@/lib/use-form-errors";
 import { MAX_SEARCH_RADIUS_KM, MIN_SEARCH_RADIUS_KM, type SearchFormValue } from "./trip-model";
@@ -8,6 +8,21 @@ export function SearchSettingsFields({ value, errors, onChange }: {
 }) {
   return <Card className="panel form" role="group" aria-labelledby="matching-title">
     <h2 id="matching-title">Подбор попутных грузов</h2>
+    <FormField id="finishMode" label="Режим завершения рейса"
+      description="В гибком режиме подбор может предложить финиш в точке последней выгрузки. Новый финиш применяется после вашего согласия при отклике и подтверждения отправителем.">
+      {props => <Select {...props} value={value.finishMode}
+        onChange={event => onChange({ finishMode: event.target.value === "Flexible" ? "Flexible" : "Fixed" })}>
+        <option value="Fixed">Завершить рейс в указанной точке</option>
+        <option value="Flexible">Разрешить завершение после последней выгрузки</option>
+      </Select>}
+    </FormField>
+    {value.finishMode === "Flexible" && <FormField id="maxFinishDistanceKm" label="Максимальное удаление финиша, км"
+      description="Расстояние по прямой от первоначального финиша, даже если его уже меняли в этом рейсе."
+      error={errors.maxFinishDistanceKm}>
+      {props => <Input {...props} className="short" type="number" inputMode="numeric" min={0} max={500}
+        step={1} required value={value.maxFinishDistanceKm}
+        onChange={event => onChange({ maxFinishDistanceKm: event.target.value })} />}
+    </FormField>}
     <FormField id="searchRadiusKm" label="Радиус поиска грузов, км" error={errors.searchRadiusKm}
       description="Расстояние от маршрута до каждой из точек погрузки и выгрузки.">
       {props => <Input {...props} className="short" type="number" inputMode="numeric" required

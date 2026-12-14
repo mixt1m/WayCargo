@@ -12,10 +12,11 @@ import { tripFailure } from "@/features/trips/trip-api";
 import { formatRubles } from "@/lib/format";
 import { submitApplication, type ApplicationInput } from "./application-api";
 
-export function ApplyCard({ input, price, applied, onApplied, onOutdated, primary }: {
+export function ApplyCard({ input, price, applied, onApplied, onOutdated, primary, finish }: {
   input: ApplicationInput; price: Parameters<typeof formatRubles>[0]; applied?: string; onApplied: (id: string) => void;
   onOutdated: (code: string) => void;
   primary?: { vehicle: string; schedule: string; errors: Record<string, string> };
+  finish?: { previous: string; proposed: string };
 }) {
   const commandKey = useCommandKey();
   const [busy, setBusy] = useState(false);
@@ -26,7 +27,8 @@ export function ApplyCard({ input, price, applied, onApplied, onOutdated, primar
     setBusy(true);
     setFailure(undefined);
     try {
-      await submitApplication(input, commandKey(input));
+      const body = finish && "recommendationId" in input ? { ...input, acceptFinishChange: true } : input;
+      await submitApplication(body, commandKey(body));
       onApplied(id);
     } catch (error) {
       const code = errorCode(error) ?? "";
@@ -52,14 +54,20 @@ export function ApplyCard({ input, price, applied, onApplied, onOutdated, primar
       : "По этому рейсу уже отправлен отклик на другой груз. Дождитесь ответа или отзовите его в разделе"} <Link href="/carrier/applications">«Мои отклики»</Link>.</p>;
   }
   return <Card className="panel">
+    {finish && <dl className="details">
+      <div><dt>Текущий финиш</dt><dd>{finish.previous}</dd></div>
+      <div><dt>Предлагаемый финиш</dt><dd>{finish.proposed}</dd></div>
+    </dl>}
     <div className="row-between"><p>{primary
       ? "Рейс и заказ появятся после подтверждения отправителем. До этого автомобиль остаётся доступен."
       : "Подходит? Отправьте отклик, отправитель выберет перевозчика сам."}</p>
       <ConfirmDialog trigger={<Button loading={busy}><Send size={16} aria-hidden />Откликнуться</Button>} title="Отправить отклик?"
-        description={primary
+        description={finish
+          ? `Перевозка за ${formatRubles(price)}. После подтверждения отправителем финиш изменится с «${finish.previous}» на «${finish.proposed}».`
+          : primary
           ? `Перевозка за ${formatRubles(price)}. ${primary.vehicle} · ${primary.schedule}. Отправка отклика не создаёт рейс и не резервирует автомобиль.`
           : `Вы согласны перевезти груз за ${formatRubles(price)}. Пока отправитель не ответит, по этому рейсу нельзя откликнуться на другой груз. Отклик можно отозвать.`}
-        confirmLabel="Отправить" closeOnConfirm onConfirm={() => void submit()} /></div>
+        confirmLabel={finish ? "Согласиться и отправить" : "Отправить"} closeOnConfirm onConfirm={() => void submit()} /></div>
     {failure && <p className="notice tone-danger table-note" role="alert">{failure}</p>}
   </Card>;
 }

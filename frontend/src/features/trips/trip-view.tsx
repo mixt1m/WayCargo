@@ -148,9 +148,13 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
             <div><dt>Расстояние</dt><dd>{formatKilometres(plan.route.total.distanceMeters)}</dd></div>
             <div><dt>За рулём</dt><dd>{formatDuration(plan.route.total.drivingSeconds)}</dd></div>
           </>}
-          <div><dt>Закончить до</dt><dd>{formatDateTime(input.latestEnd, input.stops.at(-1)!.visit.place.timeZoneId)}</dd></div>
+          <div><dt>Закончить до</dt><dd>{formatDateTime(input.latestEnd,
+            (plan?.stops.at(-1)?.stop ?? input.stops.at(-1)!).visit.place.timeZoneId)}</dd></div>
           <div><dt>Крюк ради груза</dt><dd>до {formatKilometres(input.maxExtraMeters)}, {formatDuration(input.maxExtraSeconds)}</dd></div>
           <div><dt>Радиус поиска</dt><dd>{searchRadiusKm} км</dd></div>
+          <div><dt>Режим завершения</dt><dd>{input.finishMode === "Flexible"
+            ? `После последней выгрузки, до ${input.maxFinishDistanceKm ?? 50} км от исходной точки`
+            : "В указанной точке"}</dd></div>
         </dl>
         {plan && <RouteNotes route={plan.route} />}
         {(state === "Planned" || state === "Active" && next) && <Link className="button primary matching-link" href={`/carrier/matching?trip=${id}`}><PackageSearch size={16} aria-hidden />Подобрать грузы</Link>}

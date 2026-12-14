@@ -111,6 +111,28 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         await activeIndex.PageAsync(activeTrip with { Version = 3 }, SearchTests.Vehicle, null, 10, default);
         Assert.Equal(2, detourMap.Calls);
 
+        var movedEnd = activeTrip.CurrentRoute.Stops[^1] with
+        {
+            Stop = activeTrip.CurrentRoute.Stops[^1].Stop with
+            {
+                Visit = activeTrip.CurrentRoute.Stops[^1].Stop.Visit with
+                {
+                    Place = activeTrip.CurrentRoute.Stops[^1].Stop.Visit.Place with { Location = activeTrip.OriginForCalculation }
+                }
+            }
+        };
+        var atFinish = activeTrip with
+        {
+            Version = 4,
+            CurrentRoute = activeTrip.CurrentRoute with
+            {
+                Stops = activeTrip.CurrentRoute.Stops.SetItem(1, movedEnd),
+                Route = activeTrip.CurrentRoute.Route with { Legs = [new(0, 0)] }
+            }
+        };
+        await activeIndex.PageAsync(atFinish, SearchTests.Vehicle, null, 10, default);
+        Assert.Equal(2, detourMap.Calls);
+
         var commandKey = Guid.NewGuid().ToString();
         Task<JobView> Start() => jobs.CommandAsync(driver, ports.Trip.Id, "start", commandKey, "", _ => null, default);
         ports.Eligible = false;
@@ -165,6 +187,25 @@ public sealed class PostgresMatchingTests(Xunit.Abstractions.ITestOutputHelper o
         var next = await jobs.PageAsync(job, driver, page[0].Id, 1, default);
         Assert.Equal(page[1].Id, next.Items.Single().Id);
         Assert.Equal(total, next.TotalCount);
+
+        var fixedTrip = ports.Trip;
+        ports.Trip = fixedTrip with { FlexibleFinish = new(fixedTrip.CurrentRoute.Stops[^1].Stop.Visit.Place, 50) };
+        var limitedMap = new SearchTests.Map();
+        var limitedSearch = new InsertionSearch(limitedMap, new ExtremePointsStrategy(), new LoadPlanVerifier(),
+            new SearchTests.Hash(), TimeProvider.System, new(FinalVariants: 1));
+        var limitedHandler = new ComputeHandler(db, index, access, ports, limitedSearch, new(1, 1));
+        var flexibleJob = await jobs.CommandAsync(driver, ports.Trip.Id, "start", Guid.NewGuid().ToString(), "", _ => null, default);
+        await limitedHandler.HandleAsync(new(flexibleJob.Id), default);
+        var firstPass = await jobs.JobAsync(flexibleJob.Id, driver, default);
+        Assert.Equal(("Partial", "CandidateBudget", 1), (firstPass.State, firstPass.Reason, firstPass.Processed));
+        await Continue(firstPass);
+        await limitedHandler.HandleAsync(new(flexibleJob.Id), default);
+        var lastPass = await jobs.JobAsync(flexibleJob.Id, driver, default);
+        Assert.Equal(("Partial", "VariantBudget", 2), (lastPass.State, lastPass.Reason, lastPass.Processed));
+        Assert.Equal(2, (await jobs.PageAsync(flexibleJob.Id, driver, null, 10, default)).TotalCount);
+        Assert.Equal(2, limitedMap.Routes);
+        Assert.Equal(ErrorCodes.StateConflict, (await Assert.ThrowsAsync<ContractFailure>(() => Continue(lastPass))).Code);
+        ports.Trip = fixedTrip;
         // The ranked scan must cross a full batch even when Cargo rejects every entry in it.
         await using (var staleBatch = db.CreateCommand("""
             INSERT INTO matching.recommendations

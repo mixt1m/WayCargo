@@ -174,6 +174,8 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
                     updated.Input.MaxExtraMeters == locked.Input.MaxExtraMeters &&
                     updated.Input.MaxExtraSeconds == locked.Input.MaxExtraSeconds &&
                     updated.Input.FrozenHorizonSeconds == locked.Input.FrozenHorizonSeconds &&
+                    updated.Input.FinishMode == locked.Input.FinishMode &&
+                    updated.Input.MaxFinishDistanceKm == locked.Input.MaxFinishDistanceKm &&
                     updated.Input.Costs == locked.Input.Costs =>
                     TripsEventTypes.SearchRadiusChanged,
                 TripAction.Edit when updated.Version != locked!.Version => TripsEventTypes.PlanChanged,
@@ -201,7 +203,8 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
         }
 
         // Keep the original fingerprint for retries of pre-R01 create requests.
-        if (command.Action == TripAction.Create && command.Input is { HasSearchRadius: false } input)
+        if (command.Action == TripAction.Create &&
+            command.Input is { HasSearchRadius: false, FinishMode: null, MaxFinishDistanceKm: null } input)
         {
             return fingerprint.Sha256(new
             {

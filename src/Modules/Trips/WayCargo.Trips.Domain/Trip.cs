@@ -15,7 +15,9 @@ public sealed record TripInput(Guid VehicleId, DateTimeOffset Departure, DateTim
     ImmutableArray<StopInput> Stops, ImmutableArray<Window> Unavailable,
     long MaxExtraMeters = TripSearchSettings.DefaultExtraMeters,
     long MaxExtraSeconds = TripSearchSettings.DefaultExtraSeconds,
-    long FrozenHorizonSeconds = TripSearchSettings.DefaultFrozenSeconds, CostProfile? Costs = null)
+    long FrozenHorizonSeconds = TripSearchSettings.DefaultFrozenSeconds, CostProfile? Costs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TripFinishMode? FinishMode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxFinishDistanceKm = null)
 {
     private readonly int? searchRadiusKm;
 
@@ -29,7 +31,8 @@ public sealed record TripInput(Guid VehicleId, DateTimeOffset Departure, DateTim
     public bool HasSearchRadius => searchRadiusKm.HasValue;
 
     public TripSearchSettings GetSearchSettings() =>
-        new(SearchRadiusKm, MaxExtraMeters, MaxExtraSeconds, FrozenHorizonSeconds);
+        new(SearchRadiusKm, MaxExtraMeters, MaxExtraSeconds, FrozenHorizonSeconds,
+            FinishMode ?? TripFinishMode.Fixed, MaxFinishDistanceKm ?? TripSearchSettings.DefaultFinishDistanceKm);
 }
 public sealed record OperationalBase(Point Location, DateTimeOffset At);
 public sealed record Commitment(Guid OrderId, CargoSnapshot Cargo);
@@ -73,7 +76,8 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
         var settings = initial.SearchSettings ?? new();
         var input = new TripInput(initial.VehicleId, initial.Departure, initial.LatestEnd,
             [new(start.Id, StopKind.Start, start.Visit), new(end.Id, StopKind.End, end.Visit)], initial.Unavailable,
-            settings.MaxExtraMeters, settings.MaxExtraSeconds, settings.FrozenHorizonSeconds, initial.Costs)
+            settings.MaxExtraMeters, settings.MaxExtraSeconds, settings.FrozenHorizonSeconds, initial.Costs,
+            settings.FinishMode, settings.MaxFinishDistanceKm)
         { SearchRadiusKm = settings.SearchRadiusKm };
         var anchored = plan with
         {
@@ -105,7 +109,7 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
         {
             Require(next.Departure == Input.Departure && next.Stops[0] == Input.Stops[0]);
         }
-        if (PrimaryOrderId.HasValue)
+        if (PrimaryOrderId.HasValue || HasMovedFinish)
         {
             Require(next.Stops[^1].Visit.Place == Input.Stops[^1].Visit.Place &&
                 next.Stops[^1].Visit.ServiceSeconds == Input.Stops[^1].Visit.ServiceSeconds);
@@ -215,8 +219,16 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
             Input.LatestEnd, Input.Unavailable, Input.MaxExtraMeters, Input.MaxExtraSeconds,
             Input.FrozenHorizonSeconds, Input.Costs!, Plan!, Packing,
             [.. Commitments.Select(item => item.Cargo)], Onboard,
-            Input.SearchRadiusKm * TripSearchRadius.MetersPerKm, PrimaryOrderId);
+            Input.SearchRadiusKm * TripSearchRadius.MetersPerKm, PrimaryOrderId, GetFlexibleFinish());
     }
+
+    public FlexibleFinish? GetFlexibleFinish() => Input.FinishMode == TripFinishMode.Flexible
+        ? new(Input.Stops[^1].Visit.Place, Input.MaxFinishDistanceKm ?? TripSearchSettings.DefaultFinishDistanceKm)
+        : null;
+
+    [JsonIgnore]
+    public bool HasMovedFinish => Plan is { } plan &&
+        plan.Stops[^1].Stop.Visit.Place.Location != Input.Stops[^1].Visit.Place.Location;
 
     public void Require(bool condition)
     {
@@ -229,6 +241,11 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
     private static TripInput Normalize(TripInput input, TripInput? previous)
     {
         var radiusKm = input.HasSearchRadius ? input.SearchRadiusKm : previous?.SearchRadiusKm ?? TripSearchRadius.DefaultKm;
+        input = input with
+        {
+            FinishMode = input.FinishMode ?? previous?.FinishMode,
+            MaxFinishDistanceKm = input.MaxFinishDistanceKm ?? previous?.MaxFinishDistanceKm
+        };
         (input.GetSearchSettings() with { SearchRadiusKm = radiusKm }).Validate();
         if (input.VehicleId == Guid.Empty || !ValidWindow(new(input.Departure, input.LatestEnd)) ||
             input.LatestEnd - input.Departure > TimeSpan.FromDays(365) ||

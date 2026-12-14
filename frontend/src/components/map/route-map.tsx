@@ -11,6 +11,7 @@ export type RouteMapProps = {
   emptyLeg?: boolean;
   // A suggested change of the route, drawn over the current one.
   proposal?: readonly (readonly Point[])[];
+  proposedFinish?: Point;
   cargoStops?: readonly { kind: string; location: Point }[];
   completed?: number;
   pin?: Point;

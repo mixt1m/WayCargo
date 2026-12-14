@@ -15,6 +15,23 @@ public static class TripsOpenApi
         options.AddSchemaTransformer((schema, context, _) =>
         {
             var owner = context.JsonPropertyInfo?.DeclaringType;
+            if (owner == typeof(TripInput) || owner == typeof(TripSearchSettings))
+            {
+                switch (context.JsonPropertyInfo!.Name)
+                {
+                    case "finishMode":
+                        schema.Description = owner == typeof(TripInput)
+                            ? "Defaults to Fixed on ordinary create. Omit on edit to preserve the stored mode."
+                            : "New primary cargo calculations default to Flexible. Historical calculations without a mode use Fixed.";
+                        break;
+                    case "maxFinishDistanceKm":
+                        schema.Minimum = "0";
+                        schema.Maximum = "500";
+                        schema.MultipleOf = 1;
+                        schema.Description = "Maximum straight-line distance from the original finish in whole kilometres. Defaults to 50.";
+                        break;
+                }
+            }
             if ((owner == typeof(TripInput) || owner == typeof(ChangeTripSearchRadius) || owner == typeof(TripSearchSettings)) &&
                 context.JsonPropertyInfo!.Name == "searchRadiusKm")
             {

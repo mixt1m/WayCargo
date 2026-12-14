@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Domain;
@@ -65,7 +66,8 @@ public sealed record TripSnapshot(Guid Id, long Version, Guid DriverId, Guid Veh
     RoutePlanSnapshot CurrentRoute, PackingPlan? CurrentPacking,
     ImmutableArray<CargoSnapshot> Commitments, ImmutableArray<Placement> Onboard,
     int SearchRadiusMeters = TripSearchRadius.DefaultKm * TripSearchRadius.MetersPerKm,
-    Guid? PrimaryOrderId = null);
+    Guid? PrimaryOrderId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FlexibleFinish? FlexibleFinish = null);
 
 public interface ITripSnapshotReader
 {

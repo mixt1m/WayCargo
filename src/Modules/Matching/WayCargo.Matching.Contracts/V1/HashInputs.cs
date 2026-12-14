@@ -30,7 +30,8 @@ public sealed record TermsHashInput(
     long AdditionalDrivingSeconds,
     long AdditionalTotalSeconds,
     Economics Economics,
-    ImmutableArray<string> Warnings)
+    ImmutableArray<string> Warnings,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishChange? FinishChange = null)
 {
     public static TermsHashInput Create(RecommendationSnapshot recommendation, CargoSnapshot cargo,
         TripSnapshot trip, VehicleSpecSnapshot vehicle, ImmutableArray<Guid> newStopIds)
@@ -63,7 +64,7 @@ public sealed record TermsHashInput(
             recommendation.AdditionalMeters, recommendation.AdditionalDrivingSeconds,
             recommendation.AdditionalTotalSeconds,
             recommendation.Economics with { MissingCosts = HashSets.Ordinal(recommendation.Economics.MissingCosts) },
-            HashSets.Ordinal(recommendation.Warnings));
+            HashSets.Ordinal(recommendation.Warnings), recommendation.FinishChange);
     }
 
     private static DateTimeOffset TruncateToSecond(DateTimeOffset value) =>

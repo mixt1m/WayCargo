@@ -47,7 +47,8 @@ internal sealed class PostgresTripStore(IDbContextFactory<TripsDbContext> contex
             SELECT id AS "Id", vehicle_id AS "VehicleId", version AS "Version", state AS "State",
               departure AS "Departure", latest_end AS "LatestEnd",
               snapshot->'input'->'stops'->0->'visit'->'place'->>'displayAddress' AS "Origin",
-              snapshot->'input'->'stops'->(-1)->'visit'->'place'->>'displayAddress' AS "Destination"
+              COALESCE(snapshot->'plan'->'stops'->(-1)->'stop'->'visit'->'place'->>'displayAddress',
+                snapshot->'input'->'stops'->(-1)->'visit'->'place'->>'displayAddress') AS "Destination"
             FROM trips.trips WHERE driver_id = {{driverId}} AND id > {{cursor}}
             ORDER BY id LIMIT {{limit}}
             """).ToListAsync(ct);

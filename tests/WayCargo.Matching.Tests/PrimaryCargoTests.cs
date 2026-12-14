@@ -37,7 +37,7 @@ public sealed class PrimaryCargoTests
     {
         var fixture = new Fixture();
         var service = fixture.Service();
-        var settings = new TripSearchSettings(500, 90_000, 900, 0);
+        var settings = new TripSearchSettings(500, 90_000, 900, 0, TripFinishMode.Fixed, 34);
         var request = fixture.Request with { SearchSettings = settings };
         var result = await service.CalculateAsync(Fixture.Driver, request, "settings", default);
         Assert.Equal(settings, result.Request.SearchSettings);
@@ -48,6 +48,23 @@ public sealed class PrimaryCargoTests
         var changed = await Assert.ThrowsAsync<ContractFailure>(() =>
             service.CalculateAsync(Fixture.Driver, fixture.Request, "settings", default));
         Assert.Equal(ErrorCodes.StateConflict, changed.Code);
+    }
+
+    [Fact]
+    public async Task DefaultsToFlexibleOnlyForNewCalculationsAndPreservesLegacyTerms()
+    {
+        var fixture = new Fixture();
+        var service = fixture.Service();
+        var current = await service.CalculateAsync(Fixture.Driver, fixture.Request, "new", default);
+        Assert.Equal(TripFinishMode.Flexible, current.Request.SearchSettings!.FinishMode);
+        Assert.Equal(50, current.Request.SearchSettings.MaxFinishDistanceKm);
+        var legacyRequest = current.Request with { SearchSettings = new() };
+        var legacy = await service.RecalculateAsync(current with { Request = legacyRequest }, default);
+        var restored = System.Text.Json.JsonSerializer.Deserialize<PrimaryCargoCalculation>(
+            System.Text.Json.JsonSerializer.Serialize(legacy, WayCargo.BuildingBlocks.Infrastructure.WireJson.Options),
+            WayCargo.BuildingBlocks.Infrastructure.WireJson.Options)!;
+        Assert.Null(restored.Request.SearchSettings!.FinishMode);
+        Assert.Equal(legacy.Terms.TermsHash, (await service.RecalculateAsync(restored, default)).Terms.TermsHash);
     }
 
     [Theory]

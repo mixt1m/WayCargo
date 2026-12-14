@@ -65,7 +65,10 @@ export type RestForm = { key: string; start: string; end: string };
 export type JourneyFormValue = {
   vehicleId: string; departure: string; latestEnd: string; unavailable: RestForm[]; costs: Record<CostName, string>;
 };
-export type SearchFormValue = { searchRadiusKm: string; extraKm: string; extraMinutes: string; frozenMinutes: string };
+export type SearchFormValue = {
+  searchRadiusKm: string; extraKm: string; extraMinutes: string; frozenMinutes: string;
+  finishMode: NonNullable<Schemas["TripFinishMode"]>; maxFinishDistanceKm: string;
+};
 export type TripFormValue = JourneyFormValue & SearchFormValue & { stops: StopForm[] };
 
 export const emptyStop = (kind: StopKind): StopForm => ({
@@ -81,6 +84,7 @@ export const emptyJourney = (vehicleId = ""): JourneyFormValue => ({
 
 export const defaultSearchSettings: SearchFormValue = {
   searchRadiusKm: String(DEFAULT_SEARCH_RADIUS_KM), extraKm: "50", extraMinutes: "120", frozenMinutes: "30",
+  finishMode: "Fixed", maxFinishDistanceKm: "50",
 };
 
 export const emptyTrip = (vehicleId = ""): TripFormValue => ({
@@ -106,6 +110,7 @@ export function toForm({ input }: Trip): TripFormValue {
     searchRadiusKm: String(input.searchRadiusKm ?? DEFAULT_SEARCH_RADIUS_KM),
     extraKm: decimalInput((Number(input.maxExtraMeters) / 1000).toFixed(3)) || "0",
     extraMinutes: minutes(input.maxExtraSeconds), frozenMinutes: minutes(input.frozenHorizonSeconds),
+    finishMode: input.finishMode ?? "Fixed", maxFinishDistanceKm: String(input.maxFinishDistanceKm ?? 50),
     costs: Object.fromEntries(costNames.map(name => [name, decimalInput(input.costs?.[name])])) as TripFormValue["costs"],
   };
 }
@@ -183,6 +188,9 @@ export function validateSearchSettings(form: SearchFormValue): FormErrors {
   if (!decimal(form.extraKm, 3, 0, 10_000)) errors.maxExtraMeters = "От 0 до 10 000 км.";
   if (!integer(form.extraMinutes, 0, MAX_MINUTES)) errors.maxExtraSeconds = `Целое число минут, до ${MAX_MINUTES}.`;
   if (!integer(form.frozenMinutes, 0, MAX_MINUTES)) errors.frozenHorizonSeconds = `Целое число минут, до ${MAX_MINUTES}.`;
+  if (form.finishMode === "Flexible" && !integer(form.maxFinishDistanceKm, 0, 500)) {
+    errors.maxFinishDistanceKm = "Введите целое число от 0 до 500 км.";
+  }
   return errors;
 }
 
@@ -201,6 +209,8 @@ export function searchSettingsBody(form: SearchFormValue) {
     searchRadiusKm: Number(form.searchRadiusKm),
     maxExtraMeters: String(Math.round(Number(normalize(form.extraKm)) * 1000)),
     maxExtraSeconds: seconds(form.extraMinutes), frozenHorizonSeconds: seconds(form.frozenMinutes),
+    finishMode: form.finishMode,
+    maxFinishDistanceKm: integer(form.maxFinishDistanceKm, 0, 500) ? Number(form.maxFinishDistanceKm) : undefined,
   };
 }
 
@@ -250,6 +260,8 @@ export function editBody(form: TripFormValue, baseline: TripFormValue, input: Tr
   });
   if (form.extraMinutes === baseline.extraMinutes) body.maxExtraSeconds = input.maxExtraSeconds;
   if (form.frozenMinutes === baseline.frozenMinutes) body.frozenHorizonSeconds = input.frozenHorizonSeconds;
+  if (form.finishMode === baseline.finishMode) body.finishMode = input.finishMode;
+  if (form.maxFinishDistanceKm === baseline.maxFinishDistanceKm) body.maxFinishDistanceKm = input.maxFinishDistanceKm;
   if (input.costs && body.costs) {
     for (const name of costNames) {
       if (form.costs[name] === baseline.costs[name]) body.costs[name] = input.costs[name];

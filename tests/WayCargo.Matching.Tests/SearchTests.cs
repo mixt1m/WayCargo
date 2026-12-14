@@ -84,6 +84,130 @@ public sealed class SearchTests(ITestOutputHelper output)
         search.ComputeAsync(Id(20), Id(21), Id(22), Id(23), cargo ?? Cargo(), trip ?? Trip(), Vehicle, ct);
 
     [Fact]
+    public async Task FlexibleFinishCutsTheReturnAndKeepsSignedChangesAndLegacyTerms()
+    {
+        var baseline = Trip();
+        var original = baseline.CurrentRoute.Stops[^1].Stop.Visit.Place;
+        var trip = baseline with { FlexibleFinish = new(original, 50) };
+        var fixedResult = await Compute(Search(new()), trip: baseline);
+        Assert.Equal(original, fixedResult.ProposedRoute.Stops[^1].Stop.Visit.Place);
+        Assert.Null(fixedResult.FinishChange);
+        var map = new Map();
+        var search = Search(map);
+        var moved = await Compute(search, trip: trip);
+        Assert.Equal(new FinishChange(original, Cargo().Delivery.Place), moved.FinishChange);
+        Assert.Equal(-2000, moved.AdditionalMeters);
+        Assert.Equal(-200, moved.AdditionalDrivingSeconds);
+        Assert.Equal(-80, moved.AdditionalTotalSeconds);
+        Assert.True(moved.Economics.KnownExtraCosts.Amount < 0);
+        Assert.Equal(2, map.Matrices);
+        Assert.Equal(2, map.Routes);
+        Assert.Equal(moved.PlanHash, (await search.RecalculateAsync(moved, Cargo(), trip, Vehicle, default)).PlanHash);
+        Assert.Equal(fixedResult.Terms, (await search.RecalculateAsync(fixedResult, Cargo(), trip, Vehicle, default)).Terms);
+        Assert.DoesNotContain("finishChange", JsonSerializer.Serialize(fixedResult, WireJson.Options), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FlexibleFinishUsesTheOriginalRadiusAndSharesTheFinalBudget()
+    {
+        var baseline = Trip();
+        var firstEnd = baseline.CurrentRoute.Stops[^1].Stop;
+        var trip = baseline with { FlexibleFinish = new(firstEnd.Visit.Place, 2) };
+        var map = new Map();
+        var limited = new InsertionSearch(map, new ExtremePointsStrategy(), new LoadPlanVerifier(),
+            new Hash(), new FixedClock(), new(FinalVariants: 1));
+        var partial = await Compute(limited, trip: trip);
+        Assert.True(partial.SearchIncomplete);
+        Assert.Null(partial.FinishChange);
+        Assert.Equal(1, map.Routes);
+        var moved = await Compute(Search(new()), trip: trip);
+        Assert.NotNull(moved.FinishChange);
+        var next = Cargo(11);
+        next = next with
+        {
+            Pickup = Visit(1, 60) with { Window = new(Start.AddMinutes(8), Start.AddHours(7)) },
+            Delivery = Visit(-1, 60)
+        };
+        // The second point is within 2 km of the moved finish and outside 2 km of the original.
+        Assert.True(new FlexibleFinish(moved.FinishChange.Proposed, 2).Includes(next.Delivery.Place.Location));
+        Assert.False(trip.FlexibleFinish!.Includes(next.Delivery.Place.Location));
+        var subsequent = await Search(new()).ComputeAsync(Id(20), Id(31), Id(32), Id(33), next,
+            trip with { CurrentRoute = moved.ProposedRoute, Commitments = [Cargo()], Version = 2 }, Vehicle, default);
+        Assert.Equal(moved.FinishChange.Proposed, subsequent.ProposedRoute.Stops[^1].Stop.Visit.Place);
+        Assert.Equal(moved.ProposedRoute.Stops.Select(s => s.Stop),
+            subsequent.ProposedRoute.Stops.Where(s => s.Stop.CargoId != next.Id).Select(s => s.Stop));
+    }
+
+    [Fact]
+    public async Task ActiveFlexibleFinishPreservesCompletedStopsAndTheProtectedLeg()
+    {
+        var trip = Trip();
+        var start = trip.CurrentRoute.Stops[0] with
+        {
+            Stop = trip.CurrentRoute.Stops[0].Stop with { State = StopState.Completed, ActualAt = Start }
+        };
+        var stop = new Stop(Id(70), StopKind.Waypoint, StopState.Pending, null, null, Visit(1, 0), null);
+        var end = trip.CurrentRoute.Stops[^1];
+        var road = Map.Result([start.Stop.Visit.Place.Location, stop.Visit.Place.Location, end.Stop.Visit.Place.Location]);
+        var waypoint = new TimedStop(stop, Start.AddSeconds(100), Start.AddSeconds(100));
+        trip = trip with
+        {
+            State = TripState.Active,
+            FlexibleFinish = new(end.Stop.Visit.Place, 50),
+            FrozenHorizonSeconds = 110,
+            CurrentRoute = new(2, [start, waypoint, end], road,
+                [new(start.Stop.Id, stop.Id, 100, 12), new(stop.Id, end.Stop.Id, 100, 12)])
+        };
+        var cargo = Cargo() with { Pickup = Visit(2, 60), Delivery = Visit(3, 60) };
+        var result = await Compute(Search(new()), cargo, trip);
+        Assert.NotNull(result.FinishChange);
+        Assert.Equal([start, waypoint], result.ProposedRoute.Stops.Take(2));
+        Assert.Equal(road.Lines[0], result.ProposedRoute.Route.Lines[0]);
+        Assert.Equal(cargo.Delivery.Place, result.ProposedRoute.Stops[^1].Stop.Visit.Place);
+        var frozen = await Assert.ThrowsAsync<ContractFailure>(() =>
+            Compute(Search(new()), cargo, trip with { FrozenHorizonSeconds = 410 }));
+        Assert.Equal(ErrorCodes.NoRoute, frozen.Code);
+    }
+
+    [Theory]
+    [InlineData(false, "Казань")]
+    [InlineData(true, "Пестрецы")]
+    public async Task MoscowKazanTripCanFinishAfterThePestretsyDelivery(bool flexible, string expected)
+    {
+        var trip = Trip();
+        var start = At(trip.CurrentRoute.Stops[0].Stop.Visit, 55.7558, 37.6176, "Москва");
+        var end = At(trip.CurrentRoute.Stops[^1].Stop.Visit, 55.7961, 49.1064, "Казань");
+        var route = Map.Result([start.Place.Location, end.Place.Location]);
+        var arrival = Start.AddSeconds(route.Total.DrivingSeconds);
+        var stops = trip.CurrentRoute.Stops.SetItem(0, new(trip.CurrentRoute.Stops[0].Stop with { Visit = start }, Start, Start))
+            .SetItem(1, new(trip.CurrentRoute.Stops[1].Stop with { Visit = end }, arrival, arrival));
+        trip = trip with
+        {
+            OriginForCalculation = start.Place.Location,
+            CurrentRoute = trip.CurrentRoute with { Stops = stops, Route = route },
+            MaxExtraMeters = 200_000,
+            FlexibleFinish = flexible ? new(end.Place, 50) : null,
+            LatestEnd = Start.AddDays(3)
+        };
+        trip = trip with { CurrentRoute = trip.CurrentRoute with
+        {
+            Stops = [.. stops.Select(s => s with { Stop = s.Stop with { Visit = Extend(s.Stop.Visit) } })]
+        } };
+        var cargo = Cargo();
+        cargo = cargo with
+        {
+            Pickup = Extend(At(cargo.Pickup, 55.6789, 37.2636, "Одинцово")),
+            Delivery = Extend(At(cargo.Delivery, 55.7531, 49.6545, "Пестрецы"))
+        };
+        var result = await Compute(Search(new()), cargo, trip with { MaxExtraSeconds = 86_400 });
+        Assert.Equal(expected, result.ProposedRoute.Stops[^1].Stop.Visit.Place.DisplayAddress);
+        Assert.Equal(flexible, result.FinishChange is not null);
+        Visit Extend(Visit visit) => visit with { Window = new(Start, trip.LatestEnd) };
+        static Visit At(Visit visit, double latitude, double longitude, string name) =>
+            visit with { Place = new(new(latitude, longitude), name, "Europe/Moscow") };
+    }
+
+    [Fact]
     public async Task RevalidationKeepsStopIdsAndRebuildsTermsAfterTtl()
     {
         var search = Search(new());

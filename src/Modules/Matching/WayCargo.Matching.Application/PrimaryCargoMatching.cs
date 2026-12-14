@@ -45,7 +45,16 @@ public sealed class PrimaryCargoMatching(MatchingAccess access, ICargoReadServic
                     return await ReplayAsync(completed, token);
 
                 var inputs = await ReadInputsAsync(driver, request, null, token);
-                var result = await BuildAsync(driver, Guid.CreateVersion7(), request, inputs, null, token);
+                var searchSettings = request.SearchSettings ?? new();
+                var effectiveRequest = request with
+                {
+                    SearchSettings = searchSettings with
+                    {
+                        FinishMode = searchSettings.FinishMode ?? TripFinishMode.Flexible,
+                        MaxFinishDistanceKm = searchSettings.MaxFinishDistanceKm ?? TripSearchSettings.DefaultFinishDistanceKm
+                    }
+                };
+                var result = await BuildAsync(driver, Guid.CreateVersion7(), effectiveRequest, inputs, null, token);
                 await ValidateAsync(driver, result, checkCalculationTtl: true, token);
                 if (await store.TrySaveAsync(driver, key, new(hash, result), token)) return result;
 

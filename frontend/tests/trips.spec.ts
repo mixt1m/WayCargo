@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { emptyStop, emptyTrip, toBody, toForm, tripLoad, validateTrip, type Trip, type TripFormValue } from "../src/features/trips/trip-model";
+import { editBody, emptyStop, emptyTrip, toBody, toForm, tripLoad, validateTrip, type Trip, type TripFormValue } from "../src/features/trips/trip-model";
 import { backend, problem } from "./backend";
 import { departure, draft, id, latestEnd, places, planned, uuid, vehicle } from "./trip-data";
 
@@ -14,7 +14,8 @@ test("the form keeps exact values of a trip", () => {
   const body = toBody(form);
   expect(body.costs?.litersPer100Km).toBe("31.5");
   const plain = (value: unknown) => JSON.parse(JSON.stringify(value).replaceAll(".000Z", "Z")) as unknown;
-  expect(plain({ ...body, costs: null })).toEqual({ ...draft.input, costs: null });
+  expect(plain({ ...body, costs: null })).toEqual({ ...draft.input, costs: null, finishMode: "Fixed", maxFinishDistanceKm: 50 });
+  expect(plain(editBody(form, form, draft.input, new Set()))).toEqual(draft.input);
 });
 
 test("validation follows the rules of the server", () => {
@@ -88,12 +89,13 @@ test("a trip is created with a point picked on the map", async ({ page, context 
   await expect(page).toHaveURL(`/carrier/trips/${id}`);
   expect(sent).toMatchObject({ vehicleId: vehicle.id, departure: "2027-03-01T06:00:00.000Z",
     latestEnd: "2027-03-02T16:00:00.000Z", maxExtraMeters: "85500", searchRadiusKm: 100,
+    finishMode: "Fixed", maxFinishDistanceKm: 50,
     maxExtraSeconds: "5700", frozenHorizonSeconds: "900" });
   expect(sent!.stops.map(stop => [stop.id, stop.kind, stop.visit.place.timeZoneId])).toEqual([[null, "Start", "Europe/Moscow"], [null, "End", "Europe/Samara"]]);
   expect(sent!.stops[1].visit.place.location.latitude).not.toBe(places.Samara.location.latitude);
 });
 
-test("the full edit form opens the saved radius and can change it on its own", async ({ page, context }) => {
+test("the full edit form changes radius and finish settings independently", async ({ page, context }) => {
   let trip = { ...draft, input: { ...draft.input, searchRadiusKm: 100 } };
   await backend(context, { handle: (route, call) => {
     if (call === "GET /vehicles/mine") return route.fulfill({ json: { items: [vehicle], nextCursor: null } });
@@ -101,8 +103,9 @@ test("the full edit form opens the saved radius and can change it on its own", a
     if (call === `GET /trips/${id}`) return route.fulfill(answer(trip));
     if (call !== `PATCH /trips/${id}`) return undefined;
     expect(route.request().headers()["if-match"]).toBe('"1"');
-    expect(route.request().postDataJSON()).toEqual({ ...draft.input, searchRadiusKm: 1 });
-    trip = { ...trip, version: "2", input: { ...trip.input, searchRadiusKm: 1 } };
+    const input = { ...draft.input, searchRadiusKm: 1, finishMode: "Flexible" as const, maxFinishDistanceKm: 32 };
+    expect(route.request().postDataJSON()).toEqual(input);
+    trip = { ...trip, version: "2", input };
     return route.fulfill(answer(trip));
   } });
   await page.goto(`/carrier/trips/${id}/edit`);
@@ -113,6 +116,10 @@ test("the full edit form opens the saved radius and can change it on its own", a
   await expect(field).toBeFocused();
   await expect(page.getByText("Введите целое число от 1 до 500 км.")).toBeVisible();
   await field.fill("1");
+  const finishMode = page.getByLabel("Режим завершения рейса");
+  await expect(finishMode).toHaveValue("Fixed");
+  await finishMode.selectOption("Flexible");
+  await page.getByLabel("Максимальное удаление финиша, км").fill("32");
   await page.getByRole("button", { name: "Сохранить", exact: true }).click();
   await expect(page.getByText("Радиус поиска", { exact: true })).toBeVisible();
   await expect(page.getByText("1 км", { exact: true })).toBeVisible();

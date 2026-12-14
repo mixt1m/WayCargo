@@ -20,7 +20,8 @@ public sealed partial class ApplicationCommands(ICurrentActor current, IActorRea
     IPrimaryCargoCalculationReader primaryCalculations, IPrimaryCargoRevalidator primaryRevalidator,
     ITripAvailabilityReader availability, IInitialTripPort initialTrips)
 {
-    public async Task<OrdersReply> SubmitAsync(Guid recommendationId, OrdersRequest request, CancellationToken ct)
+    public async Task<OrdersReply> SubmitAsync(Guid recommendationId, OrdersRequest request, CancellationToken ct,
+        bool acceptFinishChange = false)
     {
         await AuthorizeAsync(request.ActorId, BusinessRole.Driver, ReadMode.Snapshot, ct);
         if (await ReplayAsync(request, false, ct) is { } replay) return replay;
@@ -42,6 +43,12 @@ public sealed partial class ApplicationCommands(ICurrentActor current, IActorRea
             if (eligibility is null) throw new ContractFailure(ErrorCodes.Forbidden);
             if (recommendation.ValidUntil <= now || load!.ExpiresAt <= now) throw new ContractFailure(ErrorCodes.Expired);
             if (!Versions(recommendation.Inputs, load!, trip!, vehicle!)) throw new ContractFailure(ErrorCodes.StaleVersion);
+            var previousFinish = trip!.CurrentRoute.Stops.LastOrDefault(s => s.Stop.Kind == StopKind.End)?.Stop.Visit.Place;
+            var proposedFinish = recommendation.ProposedRoute.Stops.LastOrDefault(s => s.Stop.Kind == StopKind.End)?.Stop.Visit.Place;
+            if ((previousFinish != proposedFinish || recommendation.FinishChange is not null) &&
+                (!acceptFinishChange || previousFinish is null || proposedFinish is null ||
+                    recommendation.FinishChange != new FinishChange(previousFinish, proposedFinish)))
+                throw new ContractFailure(ErrorCodes.InvalidInput, recommendationId);
             foreach (var item in pending.Where(item => item.ExpiresAt <= now))
                 await maintenance.FinishAsync(item, ApplicationState.Expired, ErrorCodes.Expired, request.ActorId, token);
             if (pending.Any(item => item.ExpiresAt > now && (item.TripId == terms.TripId ||
@@ -117,7 +124,8 @@ public sealed partial class ApplicationCommands(ICurrentActor current, IActorRea
             }
         }
         catch (ContractFailure failure) when (failure.Code is ErrorCodes.TermsChanged or ErrorCodes.ProvenInfeasible
-            or ErrorCodes.NeedsManualReview or ErrorCodes.StateConflict)
+            or ErrorCodes.NeedsManualReview or ErrorCodes.StateConflict ||
+            submitted.FinishChange is not null && failure.Code == ErrorCodes.NoRoute)
         {
             refusal = failure.Code;
         }

@@ -1910,6 +1910,10 @@ export interface components {
         };
         /** @enum {unknown} */
         FileFormat: "Pdf" | "Jpeg" | "Png";
+        FinishChange: {
+            previous: components["schemas"]["Place"];
+            proposed: components["schemas"]["Place"];
+        };
         FleetVehiclePage: {
             items: components["schemas"]["VehicleSpecSnapshot"][];
             nextCursor: null | string;
@@ -2423,12 +2427,14 @@ export interface components {
             cargoVersion: string;
             drivingSeconds: string;
             economics: components["schemas"]["Economics"];
+            finishChange?: null | components["schemas"]["FinishChange"];
             /** Format: uuid */
             id: string;
             minimumKg: string;
             minimumM3: string;
             revenue: components["schemas"]["Money"];
             route: null | components["schemas"]["GeoJsonMultiLineString"];
+            searchIncomplete?: null | boolean;
             source: components["schemas"]["RecommendationSource"];
             stops: components["schemas"]["ImmutableArrayOfStopEstimate"];
             totalSeconds: string;
@@ -2570,6 +2576,8 @@ export interface components {
             /** Format: date-time */
             departure: string;
             kind: components["schemas"]["StopKind"];
+            /** Format: uuid */
+            stopId?: null | string;
             window: components["schemas"]["Window"];
             zone: string;
         };
@@ -2584,6 +2592,8 @@ export interface components {
         /** @enum {unknown} */
         StopState: "Pending" | "Arrived" | "Completed" | "Skipped";
         SubmitApplicationRequest: {
+            /** @description Set to true to accept the finish change shown on the selected recommendation. */
+            acceptFinishChange?: null | boolean;
             /** Format: uuid */
             primaryCalculationId?: null | string;
             /** Format: uuid */
@@ -2639,10 +2649,16 @@ export interface components {
             vehicleVersion: null | string;
             version: string;
         };
+        /**
+         * @description Defaults to Fixed on ordinary create. Omit on edit to preserve the stored mode.
+         * @enum {unknown}
+         */
+        TripFinishMode: "Fixed" | "Flexible" | null;
         TripInput: {
             costs?: null | components["schemas"]["CostProfile"];
             /** Format: date-time */
             departure: string;
+            finishMode?: null | components["schemas"]["TripFinishMode"];
             /** @default 1800 */
             frozenHorizonSeconds: string;
             /** Format: date-time */
@@ -2651,6 +2667,11 @@ export interface components {
             maxExtraMeters: string;
             /** @default 7200 */
             maxExtraSeconds: string;
+            /**
+             * Format: int32
+             * @description Maximum straight-line distance from the original finish in whole kilometres. Defaults to 50.
+             */
+            maxFinishDistanceKm?: null | number;
             /**
              * Format: int32
              * @description Defaults to 25 km on create. Omit on edit to preserve the stored radius.
@@ -2680,12 +2701,18 @@ export interface components {
             nextCursor: null | string;
         };
         TripSearchSettings: {
+            finishMode?: null | components["schemas"]["TripFinishMode"];
             /** @default 1800 */
             frozenHorizonSeconds: string;
             /** @default 50000 */
             maxExtraMeters: string;
             /** @default 7200 */
             maxExtraSeconds: string;
+            /**
+             * Format: int32
+             * @description Maximum straight-line distance from the original finish in whole kilometres. Defaults to 50.
+             */
+            maxFinishDistanceKm?: null | number;
             /**
              * Format: int32
              * @default 25

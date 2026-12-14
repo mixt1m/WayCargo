@@ -24,6 +24,7 @@ export const jobStates: Record<Job["state"], { label: string; tone: Tone }> = {
 const reasons: Record<string, string> = {
   Deadline: "Закончилось время на один проход. Продолжите, чтобы проверить остальные.",
   CandidateBudget: "За один проход проверяется ограниченное число грузов. Продолжите, чтобы проверить остальные.",
+  VariantBudget: "Часть вариантов не проверена в пределах лимита расчёта. Показаны проверенные рекомендации.",
   LeaseExpired: "Расчёт прервался. Продолжите с того же места.",
   ProviderUnavailable: "Сервис маршрутов недоступен. Продолжите позже.",
   InvalidProviderResponse: "Сервис маршрутов ответил с ошибкой. Продолжите позже.",
@@ -83,8 +84,12 @@ const warnings: Record<string, string> = {
 };
 export const warningList = (codes: string[]) => [...new Set(codes.map(code => warnings[code]).filter(text => text !== undefined))];
 
-export const detour = (meters: string) => Number(meters) > 0 ? `крюк ${formatKilometres(meters)}` : "без крюка";
-export const delay = (seconds: string) => Number(seconds) >= 30 ? `дольше на ${formatDuration(seconds)}` : "без задержки";
+export const detour = (meters: string) => Number(meters) < 0 ? `короче на ${Math.abs(Number(meters)) < 100
+  ? `${meters.slice(1)} м` : formatKilometres(meters.slice(1))}`
+  : Number(meters) > 0 ? `крюк ${formatKilometres(meters)}` : "без крюка";
+export const delay = (seconds: string) => Number(seconds) < 0 ? `раньше на ${Math.abs(Number(seconds)) < 30
+  ? `${seconds.slice(1)} с` : formatDuration(seconds.slice(1))}`
+  : Number(seconds) >= 30 ? `дольше на ${formatDuration(seconds)}` : "без задержки";
 
 export const routeLines = (route: NonNullable<RecommendationDetail["route"]>): Point[][] =>
   route.coordinates.map(line => line.map(([longitude, latitude]) => ({ latitude, longitude })));
@@ -92,14 +97,14 @@ export const routeLines = (route: NonNullable<RecommendationDetail["route"]>): P
 type Estimate = RecommendationDetail["stops"][number];
 type PlannedStop = NonNullable<Trip["plan"]>["stops"][number]["stop"];
 
-// The answer names no stops. The planned ones keep their order, so whatever does not match them is the new cargo.
 export function matchStops(stops: Estimate[], plan: Trip["plan"]): { estimate: Estimate; planned?: PlannedStop }[] {
   const left = plan?.stops.map(({ stop }) => stop) ?? [];
   const same = (time: string, other: string) => Date.parse(time) === Date.parse(other);
   return stops.map(estimate => {
     const next = left[0];
-    const planned = next?.kind === estimate.kind && next.visit.place.timeZoneId === estimate.zone &&
-      same(next.visit.window.start, estimate.window.start) && same(next.visit.window.end, estimate.window.end) ? left.shift() : undefined;
-    return { estimate, planned };
+    const matches = estimate.stopId ? next?.id === estimate.stopId
+      : next?.kind === estimate.kind && next.visit.place.timeZoneId === estimate.zone &&
+        same(next.visit.window.start, estimate.window.start) && same(next.visit.window.end, estimate.window.end);
+    return { estimate, planned: matches ? left.shift() : undefined };
   });
 }

@@ -75,7 +75,7 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
                 legacyRadius = reader.IsDBNull(9) ? null : reader.GetDouble(9);
             }
             if (checkVersion(existing.Version) is { } error) throw new ContractFailure(error.Code);
-            if (action == "continue" && existing.State == "Partial")
+            if (action == "continue" && existing is { State: "Partial", Reason: not "VariantBudget" })
             {
                 var (trip, vehicle) = await access.InputsAsync(driver, existing.TripId, ct);
                 if (trip.Version != tripVersion || vehicle.Version != vehicleVersion ||

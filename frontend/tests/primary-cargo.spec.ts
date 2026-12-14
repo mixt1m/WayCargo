@@ -120,6 +120,7 @@ test("the default catalog works without trips and primary cargo can be calculate
   await expect(all).toHaveAttribute("aria-selected", "true");
   const dialog = await openForm(page);
   const radius = dialog.getByLabel("Радиус поиска грузов, км");
+  await expect(dialog.getByLabel("Режим завершения рейса")).toHaveValue("Flexible");
   await expect(radius).toHaveValue("25");
   await radius.fill("501");
   await dialog.getByRole("button", { name: "Рассчитать перевозку" }).click();
@@ -156,7 +157,8 @@ test("the default catalog works without trips and primary cargo can be calculate
   expect(bodies).toEqual([0, 1].map(() => ({
     ...request, unavailable: [{ start: "2027-03-01T19:00:00.000Z", end: "2027-03-02T03:00:00.000Z" }],
     departure: "2027-03-01T06:00:00.000Z", latestEnd: "2027-03-02T16:00:00.000Z",
-    searchSettings: { searchRadiusKm: 175, maxExtraMeters: "85000", maxExtraSeconds: "5400", frozenHorizonSeconds: "900" },
+    searchSettings: { searchRadiusKm: 175, maxExtraMeters: "85000", maxExtraSeconds: "5400", frozenHorizonSeconds: "900",
+      finishMode: "Flexible", maxFinishDistanceKm: 50 },
     costs: { litersPer100Km: "31.5", rubPerLiter: null, operatingRubPerKm: null, drivingRubPerHour: null, serviceWaitRubPerHour: null },
   })));
   expect(calls.filter(call => call.includes("/route"))).toEqual([]);

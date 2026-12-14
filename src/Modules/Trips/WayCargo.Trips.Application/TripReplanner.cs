@@ -4,6 +4,7 @@ using WayCargo.BuildingBlocks.Application;
 using WayCargo.Fleet.Contracts.V1;
 using WayCargo.Matching.Contracts.V1;
 using WayCargo.Packing.Contracts.V1;
+using WayCargo.Routing.Contracts.V1;
 using WayCargo.Trips.Contracts.V1;
 using WayCargo.Trips.Domain;
 
@@ -11,7 +12,7 @@ namespace WayCargo.Trips.Application;
 
 public sealed class TripReplanner(ITripStore store, TripPlanner planner,
     IEnumerable<ILoadFeasibilityStrategy> solvers, IEnumerable<ILoadPlanVerifier> verifiers,
-    ITripFingerprint fingerprint) : ITripReplanner
+    ITripFingerprint fingerprint, ITripsCommandScope scope) : ITripReplanner
 {
     public async Task<RemainingPlan> WithoutOrderAsync(TripSnapshot trip, VehicleSpecSnapshot vehicle,
         Guid orderId, CancellationToken ct)
@@ -34,7 +35,19 @@ public sealed class TripReplanner(ITripStore store, TripPlanner planner,
         var commitments = current.Commitments.Remove(removed!);
         var stops = current.Plan!.Stops.Where(item => item.Stop.OrderId != orderId)
             .Select(item => item.Stop).ToImmutableArray();
-        var route = await planner.BuildAsync(current, vehicle, stops, ct);
+        RoutePlanSnapshot route;
+        if (current.State == TripState.Active && current.HasMovedFinish)
+        {
+            var now = await scope.UtcNowAsync(ct);
+            var prefix = TripPlanEdit.ProtectedPrefix(current, current, now);
+            route = await planner.EditActiveAsync(current, vehicle, stops, prefix, now, ct);
+        }
+        else
+        {
+            route = await planner.BuildAsync(current, vehicle, stops, ct);
+        }
+        if (current.HasMovedFinish && route.Route.Territory == Territory.ForeignDetected)
+            throw new ContractFailure(ErrorCodes.NoRoute, trip.Id);
         route = route with { Capacity = TripPlanner.Capacity(route, vehicle, commitments) };
 
         var cargoById = commitments.ToDictionary(item => item.Cargo.Id, item => item.Cargo);

@@ -69,7 +69,7 @@ function View({ stops, lines, proposal, cargoStops, pin, truck, onPick }: RouteM
 }
 
 export default function LeafletMap(props: RouteMapProps) {
-  const { label, stops, lines, proposal, cargoStops, completed = 0, emptyLeg, pin, truck, truckStale, onPick } = props;
+  const { label, stops, lines, proposal, cargoStops, proposedFinish, completed = 0, emptyLeg, pin, truck, truckStale, onPick } = props;
   const [key, setKey] = useState<string | null>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -97,6 +97,9 @@ export default function LeafletMap(props: RouteMapProps) {
       {cargoStops?.map(({ location, kind }) => <Marker key={kind} position={latLng(location)} interactive={false} keyboard={false}
         title={kind === "Pickup" ? "Новая погрузка" : "Новая выгрузка"} zIndexOffset={100}
         icon={divIcon({ className: "map-stop cargo-stop", html: kind === "Pickup" ? "П" : "В", iconSize: [26, 26] })} />)}
+      {proposedFinish && <Marker position={latLng(proposedFinish)} interactive={false} keyboard={false}
+        title="Предлагаемый финиш" zIndexOffset={110}
+        icon={divIcon({ className: "map-stop cargo-stop", html: "Ф", iconSize: [26, 26], iconAnchor: [13, 35] })} />}
       {pin && <CircleMarker center={latLng(pin)} radius={9} interactive={false} className="map-pin" />}
       {truck && <Marker position={latLng(truck)} interactive={false} keyboard={false} zIndexOffset={1000}
         icon={divIcon({ className: truckStale ? "map-truck stale" : "map-truck", html: truckIcon, iconSize: [36, 36] })} />}

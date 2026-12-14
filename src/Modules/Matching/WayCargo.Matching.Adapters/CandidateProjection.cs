@@ -71,8 +71,11 @@ public sealed class CandidateProjection(NpgsqlDataSource db, ICargoReadService c
             if (activeCorridor is not { } cached || cached.Trip != trip.Id ||
                 cached.TripVersion != trip.Version || cached.VehicleVersion != vehicle.Version)
             {
-                var route = await routing.RouteAsync(new([trip.OriginForCalculation, .. remaining],
-                    new(vehicle.Exterior, vehicle.MaxGrossKg, vehicle.Version.ToString(CultureInfo.InvariantCulture))), ct);
+                RouteRequest request = new([trip.OriginForCalculation, .. remaining],
+                    new(vehicle.Exterior, vehicle.MaxGrossKg, vehicle.Version.ToString(CultureInfo.InvariantCulture)));
+                var route = trip.PrimaryOrderId.HasValue || trip.CurrentRoute.Route.Legs[^1] == new Leg(0, 0)
+                    ? await routing.RouteLogicalStopsAsync(request, ct)
+                    : await routing.RouteAsync(request, ct);
                 activeCorridor = (trip.Id, trip.Version, vehicle.Version, route);
             }
             lines = activeCorridor.Value.Route.Lines.ToArray();

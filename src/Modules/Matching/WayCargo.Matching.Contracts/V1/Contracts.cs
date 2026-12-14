@@ -20,12 +20,16 @@ public sealed record OfferTerms(Guid CargoId, Guid TripId, Guid VehicleId, Guid 
 
 public enum RecommendationSource { Automatic, Manual }
 
+public sealed record FinishChange(Place Previous, Place Proposed);
+
 public sealed record RecommendationSnapshot(Guid Id, Guid? JobId, DateTimeOffset ValidUntil,
     Inputs Inputs, OfferTerms Terms, RoutePlanSnapshot ProposedRoute, PackingPlan Packing,
     long AdditionalMeters, long AdditionalDrivingSeconds, long AdditionalTotalSeconds,
     Economics Economics, string PlanHash, ImmutableArray<string> Warnings,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    RecommendationSource Source = RecommendationSource.Automatic);
+    RecommendationSource Source = RecommendationSource.Automatic,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FinishChange? FinishChange = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SearchIncomplete = false);
 
 public interface IRecommendationReader
 {

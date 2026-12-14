@@ -52,7 +52,46 @@ const basics: Record<string, unknown> = {
 test("new stops are told apart from the planned ones", () => {
   expect(matchStops(detail(offer).stops, trip.plan).map(({ estimate, planned: stop }) => [estimate.kind, stop?.visit.place.displayAddress])).toEqual([
     ["Start", places.Moscow.displayAddress], ["Pickup", undefined], ["Break", places.Vladimir.displayAddress], ["Delivery", undefined], ["End", places.Samara.displayAddress]]);
-  expect([detour("12400"), detour("-20"), delay("5100"), delay("0")]).toEqual(["крюк 12 км", "без крюка", "дольше на 1 ч 25 мин", "без задержки"]);
+  expect([detour("12400"), detour("-2000"), delay("5100"), delay("-120"), delay("0")])
+    .toEqual(["крюк 12 км", "короче на 2 км", "дольше на 1 ч 25 мин", "раньше на 2 мин", "без задержки"]);
+});
+
+test("a proposed finish appears on the map and timeline and requires consent", async ({ page, context }) => {
+  const bodies: unknown[] = [];
+  const updated = detail({ ...offer, additionalMeters: "-12000", totalSeconds: "-1800" });
+  const proposed = { ...places.Samara, location: updated.cargoStops[1].location, displayAddress: "Пестрецы, тестовая выгрузка" };
+  await backend(context, { handle: (route, call) => {
+    if (call === "POST /transport-applications") {
+      bodies.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: {}, headers: { ETag: '"1"' } });
+    }
+    if (call === `GET /matching-jobs/${jobId}`) return route.fulfill({ json: job({ state: "Partial", reason: "VariantBudget" }) });
+    if (call === `GET /matching-jobs/${jobId}/recommendations`) {
+      return route.fulfill({ json: { items: [offer], nextCursor: null, totalCount: 1 } });
+    }
+    if (call === `GET /matching-jobs/${jobId}/recommendations/${offer.id}`) {
+      return route.fulfill({ json: { ...updated, finishChange: { previous: places.Samara, proposed }, searchIncomplete: true } });
+    }
+    return basics[call] ? route.fulfill({ json: basics[call], headers: { ETag: '"2"' } }) : problem(route, 404, "NotFound");
+  } });
+  await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
+  await expect(page.getByText("Частичный результат")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Карта сравнения маршрутов" }).locator('[title="Предлагаемый финиш"]')).toBeVisible();
+  await expect(page.locator(".timeline li").last()).toContainText(proposed.displayAddress);
+  await expect(page.getByText(/короче на 12 км, раньше на 30 мин/)).toBeVisible();
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.getByText("Предлагаемый финиш", { exact: true }).first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await page.getByRole("button", { name: "Откликнуться" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(proposed.displayAddress);
+  await expect(dialog).toContainText(places.Samara.displayAddress);
+  expect(bodies).toEqual([]);
+  await dialog.getByRole("button", { name: "Согласиться и отправить" }).click();
+  await expect(page.getByText(/Отклик отправлен/)).toBeVisible();
+  expect(bodies).toEqual([{ recommendationId: offer.id, acceptFinishChange: true }]);
 });
 
 test("a search runs, pauses, continues and survives a reload", async ({ page, context }) => {

@@ -12,7 +12,7 @@ import { vehicleTitle, type Vehicle } from "@/features/fleet/vehicle-model";
 import { CostFields, RestFields, TripDateField, VehicleField } from "@/features/trips/journey-fields";
 import { tripFailure } from "@/features/trips/trip-api";
 import { SearchSettingsFields } from "@/features/trips/search-settings-fields";
-import { defaultSearchSettings, emptyJourney, journeyBody, searchSettingsBody, validateJourney, validateSearchSettings } from "@/features/trips/trip-model";
+import { defaultSearchSettings, emptyJourney, journeyBody, searchSettingsBody, validateJourney, validateSearchSettings, type SearchFormValue } from "@/features/trips/trip-model";
 import { emptyPlace, placeError, toPlace } from "@/lib/place";
 import { useFormErrors } from "@/lib/use-form-errors";
 import { calculatePrimary, type PrimaryCargoReceipt } from "./matching-api";
@@ -43,7 +43,8 @@ function PrimaryCargoForm({ cargoId, vehicles, deliveryZone }: {
   cargoId: string; vehicles: Vehicle[]; deliveryZone: string;
 }) {
   const [form, setForm] = useState(() => ({
-    ...emptyJourney(vehicles.length === 1 ? vehicles[0].id : ""), ...defaultSearchSettings, origin: emptyPlace,
+    ...emptyJourney(vehicles.length === 1 ? vehicles[0].id : ""), ...defaultSearchSettings,
+    finishMode: "Flexible" as SearchFormValue["finishMode"], origin: emptyPlace,
   }));
   const zone = form.origin.timeZoneId;
   const vehicle = vehicles.find(item => item.id === form.vehicleId);

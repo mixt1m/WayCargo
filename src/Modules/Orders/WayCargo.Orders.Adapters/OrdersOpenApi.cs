@@ -14,6 +14,9 @@ public static class OrdersOpenApi
                 schema.OneOf = [Submission("recommendationId", "primaryCalculationId"),
                     Submission("primaryCalculationId", "recommendationId")];
             }
+            if (context.JsonPropertyInfo is { DeclaringType: var owner, Name: "acceptFinishChange" } &&
+                owner == typeof(SubmitApplicationRequest))
+                schema.Description = "Set to true to accept the finish change shown on the selected recommendation.";
             if (context.JsonPropertyInfo?.DeclaringType.Namespace?.StartsWith("WayCargo.", StringComparison.Ordinal) == true)
             {
                 var propertyType = context.JsonPropertyInfo.PropertyType;

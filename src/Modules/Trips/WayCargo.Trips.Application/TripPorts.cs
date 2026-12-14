@@ -83,6 +83,19 @@ public sealed class TripPorts(ITripStore store, IVehicleReadService vehicles, Tr
         var oldIds = old.Stops.Select(item => item.Stop.Id).ToHashSet();
         var inserted = proposal.Stops.Where(item => !oldIds.Contains(item.Stop.Id)).ToImmutableArray();
         var commitments = trip.Commitments;
+        var previousEnd = old.Stops[^1].Stop;
+        var nextEnd = proposal.Stops[^1].Stop;
+        bool movedFinish = previousEnd != nextEnd;
+        if (movedFinish)
+        {
+            var finish = trip.GetFlexibleFinish();
+            var delivery = proposal.Stops[^2].Stop;
+            trip.Require(cargo is not null && finish is not null && finish.Allows(previousEnd, delivery) &&
+                nextEnd == finish.AfterDelivery(previousEnd, delivery) &&
+                proposal.Route.Legs.Length == proposal.Stops.Length - 1 &&
+                proposal.Route.Legs[^1] == new Leg(0, 0) &&
+                proposal.Stops[^1].Arrival == proposal.Stops[^2].Departure);
+        }
         long cargoVersion;
         if (cargo is not null)
         {
@@ -112,8 +125,20 @@ public sealed class TripPorts(ITripStore store, IVehicleReadService vehicles, Tr
             cargoVersion = selected!.Cargo.Version;
         }
 
+        if (trip.State == TripState.Active && (movedFinish || cargo is null && trip.HasMovedFinish))
+        {
+            var now = await scope.UtcNowAsync(ct);
+            if (trip.Base is { } operationalBase && operationalBase.At > now) now = operationalBase.At;
+            var count = TripPlanEdit.ProtectedPrefix(trip, trip, now);
+            trip.Require(proposal.Stops.Take(count).SequenceEqual(old.Stops.Take(count)));
+            if (movedFinish)
+                trip.Require(inserted[0].Arrival > now.AddSeconds(trip.Input.FrozenHorizonSeconds));
+            var legs = Math.Max(0, count - 1);
+            trip.Require(proposal.Route.Legs.Take(legs).SequenceEqual(old.Route.Legs.Take(legs)) &&
+                proposal.Route.Lines.Take(legs).Zip(old.Route.Lines.Take(legs)).All(pair => pair.First.SequenceEqual(pair.Second)));
+        }
         var expected = old.Stops.Where(item => cargo is not null || item.Stop.OrderId != change.OrderId)
-            .Select(item => item.Stop);
+            .Select(item => item.Stop.Id == previousEnd.Id ? nextEnd : item.Stop);
         trip.Require(proposal.Stops.Where(item => oldIds.Contains(item.Stop.Id)).Select(item => item.Stop)
             .SequenceEqual(expected) && proposal.Stops[0].Stop.Kind == StopKind.Start &&
             proposal.Stops[^1].Stop.Kind == StopKind.End &&

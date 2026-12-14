@@ -24,14 +24,16 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
               lease_until=clock_timestamp()+make_interval(secs=>@seconds), settings=COALESCE(settings,@settings::jsonb)
             WHERE id=@id AND (state='Queued' OR (state='Running' AND lease_until < clock_timestamp()))
             RETURNING driver_id,trip_id,trip_version,vehicle_version,last_window,last_cargo,
-              (settings #- '{budget,radiusMeters}') = @settings::jsonb,
-              (settings #>> '{budget,radiusMeters}')::double precision
+              ((settings #- '{budget,radiusMeters}') - 'variantBudgetReached') = @settings::jsonb,
+              (settings #>> '{budget,radiusMeters}')::double precision,
+              COALESCE((settings->>'variantBudgetReached')::boolean, false)
             """);
         Sql.Bind(claim, ("lease", lease), ("id", message.JobId), ("seconds", budget.DeadlineSeconds + 15), ("settings", settings));
         Guid driver, tripId;
         long tripVersion, vehicleVersion;
         CandidateKey? cursor;
         bool sameSettings;
+        bool variantBudgetReached;
         double? legacyRadius;
         await using (var r = await claim.ExecuteReaderAsync(ct))
         {
@@ -49,6 +51,7 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
             cursor = r.IsDBNull(4) ? null : new(r.GetGuid(5), r.GetFieldValue<DateTimeOffset>(4));
             sameSettings = r.GetBoolean(6);
             legacyRadius = r.IsDBNull(7) ? null : r.GetDouble(7);
+            variantBudgetReached = r.GetBoolean(8);
         }
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -95,19 +98,24 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
                     {
                         await CurrentInputsAsync();
                     }
-                    if (!await CheckpointAsync(message.JobId, lease, key, vehicle.Id, result, activeRoutes, rejection, token))
+                    bool hitVariantBudget = trip.FlexibleFinish is not null &&
+                        (rejection == ErrorCodes.NotFoundWithinBudget || result?.SearchIncomplete == true);
+                    if (!await CheckpointAsync(message.JobId, lease, key, vehicle.Id, result, activeRoutes,
+                        rejection, hitVariantBudget, token))
                     {
                         await Finish("Partial", "LeaseExpired");
                         return;
                     }
+                    variantBudgetReached |= hitVariantBudget;
                     processed++;
                     cursor = key;
                 }
                 if (keys.Count <= count || processed >= budget.Candidates)
                 {
                     await CurrentInputsAsync();
-                    if (keys.Count <= count) await Finish("Completed", null);
-                    else await Finish("Partial", "CandidateBudget");
+                    if (keys.Count > count) await Finish("Partial", "CandidateBudget");
+                    else if (variantBudgetReached) await Finish("Partial", "VariantBudget");
+                    else await Finish("Completed", null);
                     return;
                 }
             }
@@ -166,7 +174,7 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
     }
 
     private async Task<bool> CheckpointAsync(Guid job, Guid lease, CandidateKey cursor, Guid vehicle, RecommendationSnapshot? result,
-        ActiveRouteComparison? activeRoutes, string? rejection, CancellationToken ct)
+        ActiveRouteComparison? activeRoutes, string? rejection, bool hitVariantBudget, CancellationToken ct)
     {
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
@@ -175,12 +183,13 @@ public sealed class ComputeHandler(NpgsqlDataSource db, CandidateProjection proj
         command.CommandText = """
             UPDATE matching.jobs SET last_window=@window,last_cargo=@cargo,processed=processed+1,version=version+1,
               vehicle_id=COALESCE(vehicle_id,@vehicle),
+              settings=CASE WHEN @variantBudget THEN jsonb_set(settings,'{variantBudgetReached}','true'::jsonb) ELSE settings END,
               rejected=CASE WHEN @reason::text IS NULL THEN rejected ELSE
                 jsonb_set(rejected,ARRAY[@reason],to_jsonb(COALESCE((rejected->>@reason)::int,0)+1)) END
             WHERE id=@job AND lease=@lease AND lease_until > clock_timestamp()
             """;
         Sql.Bind(command, ("window", cursor.WindowEnd), ("cargo", cursor.Id), ("job", job), ("lease", lease),
-            ("reason", rejection), ("vehicle", vehicle));
+            ("reason", rejection), ("vehicle", vehicle), ("variantBudget", hitVariantBudget));
         if (await command.ExecuteNonQueryAsync(ct) == 0) return false;
         if (result is not null)
         {
