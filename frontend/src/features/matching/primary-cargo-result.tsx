@@ -7,12 +7,13 @@ import { errorCode } from "@/api/errors";
 import { useResource } from "@/api/use-resource";
 import { RouteMap } from "@/components/map/route-map";
 import { Button, Card, EmptyState, ErrorState, Spinner } from "@/components/ui/primitives";
+import { StopScheduleDetails, TripCostDetails, TripTimeDetails } from "@/components/ui/trip-calculation";
 import { ApplyCard } from "@/features/applications/apply-card";
 import { stopKinds } from "@/features/trips/trip-model";
-import { formatDateTime, formatDecimal, formatDuration, formatKilometres, formatRubles, formatWindow } from "@/lib/format";
+import { formatDateTime, formatDecimal, formatKilometres } from "@/lib/format";
 import { timeZoneLabel } from "@/lib/time-zones";
 import { loadPrimary, type PrimaryCargoCalculation, type PrimaryCargoReceipt } from "./matching-api";
-import { missingCosts, primaryReasons, warningList } from "./matching-model";
+import { primaryReasons, warningList } from "./matching-model";
 
 export function PrimaryCargoResult({ receipt, vehicle, onRecalculate, onApplied }: {
   receipt: PrimaryCargoReceipt; vehicle: string; onRecalculate: () => void; onApplied: () => void;
@@ -53,24 +54,23 @@ export function PrimaryCargoResult({ receipt, vehicle, onRecalculate, onApplied 
   const pickup = proposedRoute.stops.find(({ stop }) => stop.kind === "Pickup")!;
   const delivery = proposedRoute.stops.find(({ stop }) => stop.kind === "Delivery")!;
   const time = (value: string, zone: string) => `${formatDateTime(value, zone)} (${timeZoneLabel(zone)})`;
+  const pickupLabel = pickup.timing ? "Погрузка" : "Прибытие на погрузку";
   return <div className="stack">
     <PrimaryRoute data={data} />
     <PrimaryEconomics data={data} />
     <ApplyCard input={{ primaryCalculationId: data.id }} price={terms.price} onApplied={onApplied} onOutdated={setUnavailable}
       primary={{ vehicle, errors: primaryReasons,
-        schedule: `Погрузка ${time(pickup.arrival, pickup.stop.visit.place.timeZoneId)}, выгрузка до ${time(delivery.departure, delivery.stop.visit.place.timeZoneId)}`,
+        schedule: `${pickupLabel} ${time(pickup.timing?.serviceStart ?? pickup.arrival, pickup.stop.visit.place.timeZoneId)}, выгрузка до ${time(delivery.timing?.serviceEnd ?? delivery.departure, delivery.stop.visit.place.timeZoneId)}`,
       }} />
     <div><Button variant="secondary" onClick={onRecalculate}>Изменить параметры расчёта</Button></div>
   </div>;
 }
 
 const PrimaryRoute = memo(function PrimaryRoute({ data }: { data: PrimaryCargoCalculation }) {
-  const { request, proposedRoute: { route, stops } } = data;
+  const { proposedRoute: { route, stops, metrics } } = data;
   const visits = useMemo(() => stops.filter(({ stop }) => stop.kind !== "End"), [stops]);
   const markers = useMemo(() => visits.map(({ stop }) => stop.visit.place.location), [visits]);
   const emptyLeg = Number(route.legs[0]?.distanceMeters) > 0;
-  const end = stops.at(-1)!;
-  const duration = (Date.parse(end.departure) - Date.parse(request.departure)) / 1000;
   const notes = warningList(data.warnings);
   return <Card className="panel stack">
     <h3>Маршрут перевозки</h3>
@@ -82,17 +82,16 @@ const PrimaryRoute = memo(function PrimaryRoute({ data }: { data: PrimaryCargoCa
     </ul>
     <dl className="details">
       <div><dt>Пробег</dt><dd>{formatKilometres(route.total.distanceMeters)}</dd></div>
-      <div><dt>Продолжительность перевозки</dt><dd>{formatDuration(String(duration))}</dd></div>
     </dl>
+    <TripTimeDetails time={metrics?.time} total={data.totalSeconds} driving={route.total.drivingSeconds} />
     {notes.length > 0 && <ul className="route-notes">{notes.map(note => <li key={note}>{note}</li>)}</ul>}
     <h3>Расписание перевозки</h3>
-    <ol className="timeline">{visits.map(({ stop, arrival, departure }) => {
+    <ol className="timeline">{stops.map(({ stop, arrival, departure, timing }) => {
       const { displayAddress, timeZoneId } = stop.visit.place;
       return <li key={stop.id}>
         <small>{stopKinds[stop.kind]}</small>
         <strong>{displayAddress}</strong>
-        <p>{arrival === departure ? formatDateTime(arrival, timeZoneId) : formatWindow({ start: arrival, end: departure }, timeZoneId)}
-          {" "}<span className="muted">· {timeZoneLabel(timeZoneId)}</span></p>
+        <StopScheduleDetails kind={stop.kind} arrival={arrival} departure={departure} zone={timeZoneId} timing={timing} />
       </li>;
     })}</ol>
   </Card>;
@@ -104,22 +103,16 @@ function PrimaryEconomics({ data }: { data: PrimaryCargoCalculation }) {
     kg: Math.min(...proposedRoute.capacity.map(leg => Number(leg.remainingKg))),
     m3: Math.min(...proposedRoute.capacity.map(leg => Number(leg.remainingM3))),
   } : undefined;
-  const { amount } = economics.knownCosts;
-  const missing = economics.missingCosts.length > 0;
   return <Card className="panel stack">
     <h3>Стоимость и вместимость</h3>
+    <TripCostDetails costs={economics.knownCosts} missing={economics.missingCosts} details={economics.details}
+      price={terms.price} profit={economics.profit} afterKnown={economics.afterKnownCosts} />
     <dl className="details">
-      <div><dt>Стоимость перевозки</dt><dd>{formatRubles(terms.price)}</dd></div>
-      <div><dt>{missing ? "Известные расходы" : "Расходы на перевозку"}</dt>
-        <dd>{missing && Number(amount) === 0 ? "Нет известных расходов к вычету" : formatRubles(economics.knownCosts)}</dd></div>
-      <div><dt>{economics.profit ? "Прибыль" : "Сумма после известных расходов"}</dt>
-        <dd>{formatRubles(economics.profit ?? economics.afterKnownCosts)}</dd></div>
       <div><dt>Проверка укладки</dt><dd>Груз помещается, размещение проверено</dd></div>
       {remaining && <div><dt>Минимальный остаток вместимости</dt>
         <dd>{formatDecimal(String(remaining.kg))} кг · {formatDecimal(remaining.m3.toFixed(2))} м³</dd></div>}
       <div><dt>Расчёт действует до</dt>
         <dd>{formatDateTime(data.validUntil, data.request.origin.timeZoneId)} · {timeZoneLabel(data.request.origin.timeZoneId)}</dd></div>
     </dl>
-    {missing && <p className="muted">Нет данных для полного расчёта расходов: {missingCosts(economics.missingCosts)}.</p>}
   </Card>;
 }

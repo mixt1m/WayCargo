@@ -25,30 +25,9 @@ public static class TripSchedule
             throw new ContractFailure(ErrorCodes.InvalidProviderResponse);
         }
 
-        var result = ImmutableArray.CreateBuilder<TimedStop>(stops.Length);
-        var departure = start;
-        try
-        {
-            for (int i = 0; i < stops.Length; i++)
-            {
-                var stop = stops[i];
-                var arrival = i == 0 ? start : TravelTime.SlotEnd(departure, route.Legs[i - 1].DrivingSeconds, unavailable);
-                var service = arrival > stop.Visit.Window.Start ? arrival : stop.Visit.Window.Start;
-                departure = TravelTime.SlotEnd(service, stop.Visit.ServiceSeconds, stop.Kind == StopKind.Break ? [] : unavailable);
-                if (departure > stop.Visit.Window.End || departure > latestEnd)
-                {
-                    throw new ContractFailure(ErrorCodes.NoRoute);
-                }
-
-                result.Add(new(stop, arrival, departure));
-            }
-        }
-        catch (ArgumentOutOfRangeException)
-        {
-            throw new ContractFailure(ErrorCodes.NoRoute);
-        }
-
-        return new(version, result.MoveToImmutable(), route, capacity);
+        var timed = StopSchedule.Build(stops, route.Legs, start, latestEnd, unavailable);
+        if (timed.IsEmpty) throw new ContractFailure(ErrorCodes.NoRoute);
+        return new(version, timed, route, capacity, StopSchedule.Measure(timed, route, start));
     }
 
     public static decimal BodyVolume(VehicleSpecSnapshot vehicle) => vehicle.Interior is { } size

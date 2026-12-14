@@ -281,8 +281,15 @@ public sealed partial class ApiCompositionTests
 
         await using (var age = db.CreateCommand("""
             WITH aged AS (
-              UPDATE orders.transport_applications SET primary_submitted=jsonb_set(primary_submitted,'{validUntil}',
-                to_jsonb('2020-01-01T00:00:00Z'::text)) WHERE id IN ($1,$2) RETURNING id
+              UPDATE orders.transport_applications
+              SET primary_submitted=jsonb_set(
+                jsonb_set((primary_submitted #- '{proposedRoute,metrics}' #- '{economics,details}') - 'totalSeconds',
+                  '{validUntil}', to_jsonb('2020-01-01T00:00:00Z'::text)),
+                '{proposedRoute,stops}', (
+                  SELECT jsonb_agg(item - 'timing' ORDER BY index)
+                  FROM jsonb_array_elements(primary_submitted#>'{proposedRoute,stops}') WITH ORDINALITY AS stops(item,index)
+                ))
+              WHERE id IN ($1,$2) RETURNING id
             )
             UPDATE matching.primary_cargo_calculations SET valid_until='2020-01-01T00:00:00Z',
               snapshot=jsonb_set(snapshot,'{validUntil}',to_jsonb('2020-01-01T00:00:00Z'::text)) WHERE id IN ($3,$4)

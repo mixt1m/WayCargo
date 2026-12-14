@@ -27,6 +27,21 @@ const detail = (item: Recommendation): RecommendationDetail => ({
   stops: [own[0], { kind: "Pickup", arrival: "2027-03-01T10:30:00Z", departure: "2027-03-01T11:00:00Z", window, zone: "Europe/Moscow" }, own[1],
     { kind: "Delivery", arrival: "2027-03-02T04:00:00Z", departure: "2027-03-02T04:30:00Z", window: { start: "2027-03-02T04:00:00Z", end: "2027-03-02T09:00:00Z" }, zone: "Europe/Samara" }, own[2]],
 });
+const basisTime = { drivingSeconds: "7000", waitingSeconds: "3000", serviceSeconds: "0", otherSeconds: "0", totalSeconds: "10000" };
+const detailedOffer: RecommendationDetail = {
+  ...detail(offer), additionalMeters: "-12000", drivingSeconds: "-1200", totalSeconds: "-1800",
+  time: {
+    baseline: basisTime,
+    proposed: { drivingSeconds: "5800", waitingSeconds: "600", serviceSeconds: "1800", otherSeconds: "0", totalSeconds: "8200" },
+    change: { drivingSeconds: "-1200", waitingSeconds: "-2400", serviceSeconds: "1800", otherSeconds: "0", totalSeconds: "-1800" },
+  },
+  economics: {
+    knownExtraCosts: { amount: "-700.00", currency: "RUB" }, extraProfit: null, missingCosts: ["Toll"],
+    afterKnownCosts: { amount: "48700.00", currency: "RUB" },
+    details: { knownTotal: { amount: "-700.00", currency: "RUB" },
+      fuel: "-500", operating: "-100", driving: "-150", serviceWait: "50", toll: null, missingCosts: ["Toll"] },
+  },
+};
 const cargo: CargoCard = {
   id: offer.cargoId, version: "2", title: "Оборудование в ящиках", description: null, price: offer.revenue, expiresAt: "2027-03-01T10:00:00Z",
   pieceCount: 4, totalMassKg: "800.000", totalVolumeM3: "3.200", groups: [],
@@ -58,7 +73,7 @@ test("new stops are told apart from the planned ones", () => {
 
 test("a proposed finish appears on the map and timeline and requires consent", async ({ page, context }) => {
   const bodies: unknown[] = [];
-  const updated = detail({ ...offer, additionalMeters: "-12000", totalSeconds: "-1800" });
+  const updated = detailedOffer;
   const proposed = { ...places.Samara, location: updated.cargoStops[1].location, displayAddress: "Пестрецы, тестовая выгрузка" };
   await backend(context, { handle: (route, call) => {
     if (call === "POST /transport-applications") {
@@ -78,7 +93,15 @@ test("a proposed finish appears on the map and timeline and requires consent", a
   await expect(page.getByText("Частичный результат")).toBeVisible();
   await expect(page.getByRole("region", { name: "Карта сравнения маршрутов" }).locator('[title="Предлагаемый финиш"]')).toBeVisible();
   await expect(page.locator(".timeline li").last()).toContainText(proposed.displayAddress);
-  await expect(page.getByText(/короче на 12 км, раньше на 30 мин/)).toBeVisible();
+  await expect(page.getByText("короче на 12 км", { exact: true })).toBeVisible();
+  await expect(page.getByText("−30 мин", { exact: true })).toBeVisible();
+  await expect(page.getByText("−40 мин", { exact: true })).toBeVisible();
+  await expect(page.getByText("+30 мин", { exact: true })).toBeVisible();
+  await expect(page.getByText("Сумма после известных расходов")).toBeVisible();
+  await expect(page.getByText("Расчётная прибыль")).toHaveCount(0);
+  await page.getByText("Статьи расходов", { exact: true }).click();
+  await expect(page.getByText("−500,00 ₽")).toBeVisible();
+  await expect(page.getByText("Платные дороги", { exact: true }).locator("..")).toContainText("Нет данных");
   for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 800]]) {
     await page.setViewportSize({ width, height });
     await expect(page.getByText("Предлагаемый финиш", { exact: true }).first()).toBeVisible();
@@ -378,7 +401,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 80
           return route.fulfill({ json: { id: offer.id } });
         }
         if (call === resultPath) return stale ? problem(route, 409, "StaleVersion")
-          : route.fulfill({ json: { ...detail(offer), source: "Manual" } });
+          : route.fulfill({ json: { ...detailedOffer, source: "Manual" } });
         if (call === "GET /trips/mine") return route.fulfill({ json: { items: [
           { ...item, id: uuid("e0"), state: "Draft" }, item, { ...item, id: activeId, state: "Active" },
         ], nextCursor: null } });
@@ -415,6 +438,9 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 80
     await expect(dialog.getByText(publishedDetails.shipperDisplayName)).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "Расписание с грузом" })).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "Деньги и место" })).toBeVisible();
+    await expect(dialog.getByText("−20 мин", { exact: true })).toBeVisible();
+    await dialog.getByText("Статьи расходов", { exact: true }).click();
+    await expect(dialog.getByText("−500,00 ₽")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     expect(await dialog.evaluate(element => element.scrollWidth)).toBe(await dialog.evaluate(element => element.clientWidth));
     expect(keys[0]).toBeTruthy();

@@ -56,6 +56,7 @@ public sealed class TripPlanner(IRoutingProvider routing) : IInitialTripPlanner
         return plan with
         {
             Route = route with { Total = new(route.Legs.Sum(leg => leg.DistanceMeters), route.Legs.Sum(leg => leg.DrivingSeconds)) },
+            Metrics = plan.Metrics! with { DistanceMeters = route.Legs.Sum(leg => leg.DistanceMeters) },
             Capacity = Capacity(plan, vehicle, new Dictionary<Guid, CargoSnapshot> { [cargo.Id] = cargo })
         };
     }
@@ -98,6 +99,7 @@ public sealed class TripPlanner(IRoutingProvider routing) : IInitialTripPlanner
             schedule = schedule with
             {
                 Stops = schedule.Stops.RemoveAt(0),
+                Metrics = schedule.Metrics! with { IsRemaining = true },
                 Route = route with
                 {
                     Legs = route.Legs.RemoveAt(0), Lines = route.Lines.RemoveAt(0),
@@ -125,6 +127,7 @@ public sealed class TripPlanner(IRoutingProvider routing) : IInitialTripPlanner
         return schedule with
         {
             Stops = [.. old.Stops.Take(count), .. schedule.Stops.Skip(1)],
+            Metrics = schedule.Metrics! with { IsRemaining = true },
             Route = route with
             {
                 Legs = legs,

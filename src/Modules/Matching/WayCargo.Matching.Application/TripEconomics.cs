@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Domain;
 using WayCargo.Matching.Contracts.V1;
@@ -11,16 +9,18 @@ namespace WayCargo.Matching.Application;
 public static class TripEconomics
 {
     public static Economics Calculate(Money price, CostProfile costs, RouteResult baseline, RouteResult next,
-        long totalSecondsDelta)
+        long totalSecondsDelta, long? drivingSecondsDelta = null)
     {
-        var (known, balance, missing) = CalculateCore(price, costs, baseline, next, totalSecondsDelta);
-        return new(known, balance, missing);
+        var (details, balance) = CalculateCore(price, costs, baseline, next, totalSecondsDelta, drivingSecondsDelta);
+        return new(details.KnownTotal, details.MissingCosts.IsEmpty ? balance : null,
+            details.MissingCosts, details, details.MissingCosts.Length == 5 ||
+                balance.Amount is <= -TripCosts.MoneyLimit or >= TripCosts.MoneyLimit ? null : balance);
     }
 
     public static PrimaryCargoEconomics CalculateTotal(Money price, CostProfile costs, RouteResult route, long totalSeconds)
     {
-        var (known, balance, missing) = CalculateCore(price, costs, null, route, totalSeconds);
-        return new(known, balance!, missing.IsEmpty ? balance : null, missing);
+        var (details, balance) = CalculateCore(price, costs, null, route, totalSeconds, null);
+        return new(details.KnownTotal, balance, details.MissingCosts.IsEmpty ? balance : null, details.MissingCosts, details);
     }
 
     internal static void Validate(CostProfile costs)
@@ -32,40 +32,24 @@ public static class TripEconomics
             throw new ContractFailure(ErrorCodes.InvalidInput);
     }
 
-    private static (Money Known, Money? Balance, ImmutableArray<string> Missing) CalculateCore(Money price, CostProfile costs, RouteResult? baseline,
-        RouteResult next, long totalSeconds)
+    private static (TripCosts Details, Money Balance) CalculateCore(Money price, CostProfile costs, RouteResult? baseline,
+        RouteResult next, long totalSeconds, long? drivingSeconds)
     {
-        try { return Sum(price, costs, baseline, next, totalSeconds); }
-        catch (OverflowException) { throw new ContractFailure(ErrorCodes.InvalidInput); }
-    }
-
-    private static (Money Known, Money? Balance, ImmutableArray<string> Missing) Sum(Money price, CostProfile costs, RouteResult? baseline, RouteResult next,
-        long totalSeconds)
-    {
-        if (price.Currency != "RUB") throw new ContractFailure(ErrorCodes.InvalidInput);
-        Validate(costs);
-        decimal km = ((decimal)next.Total.DistanceMeters - (baseline?.Total.DistanceMeters ?? 0)) / 1000m;
-        decimal driving = (decimal)next.Total.DrivingSeconds - (baseline?.Total.DrivingSeconds ?? 0);
-        decimal known = 0;
-        var missing = ImmutableArray.CreateBuilder<string>();
-        Add(costs.LitersPer100Km is null || costs.RubPerLiter is null ? null :
-            km == 0 || costs.LitersPer100Km == 0 || costs.RubPerLiter == 0 ? 0 :
-            km / 100 * costs.LitersPer100Km * costs.RubPerLiter, "Fuel");
-        Add(km * costs.OperatingRubPerKm, "Operating");
-        Add(driving * costs.DrivingRubPerHour / 3600, "Driving");
-        Add((totalSeconds - driving) * costs.ServiceWaitRubPerHour / 3600, "ServiceWait");
-        Add(Toll(next) - (baseline is null ? 0 : Toll(baseline)), "Toll");
-        known = decimal.Round(known, 2, MidpointRounding.ToEven);
-        var balance = missing.Count == 0 || baseline is null ? price.Amount - known : (decimal?)null;
-        if (Math.Abs(known) >= 10_000_000_000_000_000m || balance is <= -10_000_000_000_000_000m or >= 10_000_000_000_000_000m)
-            throw new ContractFailure(ErrorCodes.InvalidInput);
-        return (new(known, "RUB"), balance.HasValue ? new(balance.Value, "RUB") : null, missing.ToImmutable());
-
-        void Add(decimal? amount, string name)
+        try
         {
-            if (amount.HasValue) known += amount.Value;
-            else missing.Add(name);
+            if (price.Currency != "RUB") throw new ContractFailure(ErrorCodes.InvalidInput);
+            Validate(costs);
+            long meters = checked(next.Total.DistanceMeters - (baseline?.Total.DistanceMeters ?? 0));
+            decimal driving = drivingSeconds ?? ((decimal)next.Total.DrivingSeconds - (baseline?.Total.DrivingSeconds ?? 0));
+            var details = TripCosts.Calculate(costs, meters, driving, totalSeconds,
+                Toll(next) - (baseline is null ? 0 : Toll(baseline)));
+            var balance = price.Amount - details.KnownTotal.Amount;
+            if ((baseline is null || details.MissingCosts.IsEmpty) &&
+                balance is <= -TripCosts.MoneyLimit or >= TripCosts.MoneyLimit)
+                throw new ContractFailure(ErrorCodes.InvalidInput);
+            return (details, new(balance, "RUB"));
         }
+        catch (OverflowException) { throw new ContractFailure(ErrorCodes.InvalidInput); }
     }
 
     private static decimal? Toll(RouteResult route) => route.HasToll == false ? 0 :

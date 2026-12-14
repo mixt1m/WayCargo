@@ -44,9 +44,45 @@ public sealed class TripTests
         Assert.Equal(Start.AddMinutes(60), plan.Stops[1].Arrival);
         Assert.Equal(Start.AddMinutes(90), plan.Stops[1].Departure);
         Assert.Equal(Start.AddMinutes(110), plan.Stops[2].Arrival);
+        Assert.Equal(600, plan.Stops[1].Timing!.WindowWaitSeconds);
+        Assert.Equal(0, plan.Stops[1].Timing!.SlotWaitSeconds);
+        Assert.Equal(new TripTime(2400, 600, 600, 3000), plan.Metrics!.Time);
         var failure = Assert.Throws<ContractFailure>(() =>
             TripSchedule.Build(1, stops, route, Start, Start.AddMinutes(100), input.Unavailable, []));
         Assert.Equal(ErrorCodes.NoRoute, failure.Code);
+    }
+
+    [Theory]
+    [InlineData(0, 5340)]
+    [InlineData(125, 5339)]
+    public void ScheduleRecordsWindowAndSlotWaitAndCompletesAtTheWindowBoundary(int milliseconds, long windowWait)
+    {
+        var departure = Start.AddHours(-6).AddMinutes(11).AddMilliseconds(milliseconds);
+        var arrival = departure.AddMinutes(20);
+        var opens = Start.AddHours(-4);
+        var afterBreak = opens.AddMinutes(20);
+        var end = afterBreak.AddMinutes(30);
+        var origin = new Stop(Guid.NewGuid(), StopKind.Start, StopState.Pending, null, null,
+            VisitAt(55, 37, departure, end, 0), null);
+        var pickup = new Stop(Guid.NewGuid(), StopKind.Pickup, StopState.Pending, Guid.NewGuid(), null,
+            VisitAt(56, 38, opens, end, 1800), null);
+        var route = Route([origin.Visit.Place.Location, pickup.Visit.Place.Location]);
+
+        var beforeBreak = TripSchedule.Build(1, [origin, pickup], route, departure, end, [], []);
+        Assert.Equal(arrival, beforeBreak.Stops[1].Arrival);
+        Assert.Equal(opens, beforeBreak.Stops[1].Timing!.ServiceStart);
+        Assert.Equal(windowWait, beforeBreak.Stops[1].Timing!.WaitingSeconds);
+        Assert.Equal(opens.AddMinutes(30), beforeBreak.Stops[1].Departure);
+
+        var plan = TripSchedule.Build(1, [origin, pickup], route, departure, end,
+            [new(opens.AddMinutes(10), afterBreak)], []);
+        var timing = plan.Stops[1].Timing!;
+        Assert.Equal(windowWait, timing.WindowWaitSeconds);
+        Assert.Equal(1200, timing.SlotWaitSeconds);
+        Assert.Equal(afterBreak, timing.ServiceStart);
+        Assert.Equal(end, timing.ServiceEnd);
+        Assert.Equal(end, plan.Stops[1].Departure);
+        Assert.Equal(new TripTime(1200, windowWait + 1200, 1800, 0), plan.Metrics!.Time);
     }
 
     [Fact]
@@ -74,6 +110,7 @@ public sealed class TripTests
         Assert.Equal(Start.AddMinutes(70), plan.Stops[2].Arrival);
         Assert.Equal(Start.AddMinutes(75), plan.Stops[^1].Departure);
         Assert.Equal(new Leg(0, 0), plan.Route.Legs[^1]);
+        Assert.Equal(new TripTime(2400, 300, 600, 1200), plan.Metrics!.Time);
         var narrow = stops.SetItem(1, stops[1] with { Visit = pickup with { Window = new(Start.AddMinutes(25), Start.AddMinutes(29)) } });
         foreach (var (sequence, latestEnd) in new[] { (narrow, end), (stops, Start.AddMinutes(74)) })
         {

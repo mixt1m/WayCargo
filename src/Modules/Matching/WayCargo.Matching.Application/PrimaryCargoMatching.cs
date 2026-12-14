@@ -122,7 +122,7 @@ public sealed class PrimaryCargoMatching(MatchingAccess access, ICargoReadServic
             throw new ContractFailure(ErrorCodes.NeedsManualReview);
 
         var plan = await planner.BuildAsync(vehicle, cargo, [.. stops], interval, request.Unavailable, ct);
-        var duration = (long)(plan.Stops[^1].Departure - request.Departure).TotalSeconds;
+        var duration = plan.Metrics?.Time.TotalSeconds ?? (long)(plan.Stops[^1].Departure - request.Departure).TotalSeconds;
         var economics = TripEconomics.CalculateTotal(cargo.OfferPrice, request.Costs!, plan.Route, duration);
         var warnings = MatchingRouteWarnings.From(plan.Route);
         PrimaryCargoInputs inputs = new(cargo.Version, vehicle.Version, driverVersion, documents.DriverDocumentId,
@@ -135,12 +135,12 @@ public sealed class PrimaryCargoMatching(MatchingAccess access, ICargoReadServic
                 cargo.OfferPrice, cargo.Pickup, cargo.Delivery, VehicleVersion = vehicle.Version,
                 PickupArrival = plan.Stops[1].Arrival, PickupDeparture = plan.Stops[1].Departure,
                 DeliveryArrival = plan.Stops[2].Arrival, DeliveryDeparture = plan.Stops[2].Departure,
-                Road = plan.Route.Total, Economics = economics, Warnings = warnings
+                Road = plan.Route.Total, Economics = economics with { Details = null }, Warnings = warnings
             }));
         var ttl = clock.GetUtcNow().AddSeconds(limits.RecommendationTtlSeconds);
         var validUntil = submitted?.ValidUntil ?? (ttl < cargo.ExpiresAt ? ttl : cargo.ExpiresAt);
         return new(id, validUntil, request, inputs, terms, plan, packing, economics,
-            fingerprint.Sha256(new PrimaryCargoPlanHashInput("PrimaryCargoPlan.v1", inputs, plan, packing)), warnings);
+            fingerprint.Sha256(PrimaryCargoPlanHashInput.Create(inputs, plan, packing)), warnings);
 
         Stop MakeStop(int index, StopKind kind, Visit visit, Guid? cargoId) =>
             new(submitted?.ProposedRoute.Stops[index].Stop.Id ?? Guid.CreateVersion7(),

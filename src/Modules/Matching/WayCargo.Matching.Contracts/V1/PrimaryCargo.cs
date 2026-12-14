@@ -21,14 +21,24 @@ public sealed record PrimaryCargoTerms(Guid CargoId, Guid VehicleId, Guid Driver
     Money Price, Window Pickup, Window Delivery, string TermsHash);
 
 public sealed record PrimaryCargoEconomics(Money KnownCosts, Money AfterKnownCosts, Money? Profit,
-    ImmutableArray<string> MissingCosts);
+    ImmutableArray<string> MissingCosts,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TripCosts? Details = null);
 
 public sealed record PrimaryCargoCalculation(Guid Id, DateTimeOffset ValidUntil, PrimaryCargoRequest Request,
     PrimaryCargoInputs Inputs, PrimaryCargoTerms Terms, RoutePlanSnapshot ProposedRoute, PackingPlan Packing,
-    PrimaryCargoEconomics Economics, string PlanHash, ImmutableArray<string> Warnings);
+    PrimaryCargoEconomics Economics, string PlanHash, ImmutableArray<string> Warnings)
+{
+    public long TotalSeconds => ProposedRoute.Metrics?.Time.TotalSeconds ??
+        (ProposedRoute.Stops[^1].Departure - Request.Departure).Ticks / TimeSpan.TicksPerSecond;
+}
 
 public sealed record PrimaryCargoPlanHashInput(string Schema, PrimaryCargoInputs Inputs,
-    RoutePlanSnapshot Plan, PackingPlan Packing);
+    RoutePlanSnapshot Plan, PackingPlan Packing)
+{
+    public static PrimaryCargoPlanHashInput Create(PrimaryCargoInputs inputs, RoutePlanSnapshot plan, PackingPlan packing) =>
+        new("PrimaryCargoPlan.v1", inputs,
+            plan with { Metrics = null, Stops = [.. plan.Stops.Select(stop => stop with { Timing = null })] }, packing);
+}
 
 public interface IPrimaryCargoCalculationReader
 {

@@ -147,9 +147,11 @@ test("the default catalog works without trips and primary cargo can be calculate
   await expect(dialog.getByRole("heading", { name: "Расписание перевозки" })).toBeVisible();
   await expect(dialog.getByText(origin.displayAddress)).toBeVisible();
   await expect(dialog.getByText(pickup.displayAddress)).toBeVisible();
-  await expect(dialog.getByText(delivery.displayAddress)).toBeVisible();
-  await expect(dialog.getByText("Сумма после известных расходов")).toBeVisible();
-  await expect(dialog.getByText("Нет известных расходов к вычету")).toBeVisible();
+  await expect(dialog.locator(".timeline li").filter({ hasText: "Выгрузка" }).getByText(delivery.displayAddress)).toBeVisible();
+  await expect(dialog.locator(".timeline li").last()).toContainText("Финиш");
+  await expect(dialog.getByText("Сумма после известных расходов")).toHaveCount(0);
+  await expect(dialog.getByText("Нет данных для расчёта")).toBeVisible();
+  await expect(dialog.getByText("Подробная разбивка расходов отсутствует.", { exact: false })).toBeVisible();
   await expect(dialog.getByText(/^0,00/)).toHaveCount(0);
   await expect(dialog.locator('a[href^="tel:"], a[href^="mailto:"]')).toHaveCount(0);
   expect(keys[0]).toBeTruthy();
@@ -183,6 +185,39 @@ test("the default catalog works without trips and primary cargo can be calculate
   await expect(page.getByRole("row").last()).toContainText("Основной груз");
   await expect(page.getByRole("row").last()).toContainText("Ждёт ответа");
   await expect(page.getByRole("link", { name: "Открыть рейс" })).toHaveCount(0);
+});
+
+test("primary cargo shows the full trip and the server's service slot", async ({ page, context }) => {
+  const [start, loading, ...tail] = result.proposedRoute.stops;
+  const time = { drivingSeconds: "2700", waitingSeconds: "5340", serviceSeconds: "3600", otherSeconds: "0", totalSeconds: "11640" };
+  await carrier(context, (route, call) => {
+    if (call !== read) return;
+    return route.fulfill({ json: {
+      ...result, totalSeconds: time.totalSeconds,
+      proposedRoute: { ...result.proposedRoute, metrics: { from: departure, isRemaining: false,
+        distanceMeters: "1070500", time, toll: { amount: "0.00", currency: "RUB" } },
+        stops: [start, { ...loading, arrival: "2027-03-01T01:31:00Z", departure: "2027-03-01T03:30:00Z",
+          timing: { serviceStart: "2027-03-01T03:00:00Z", serviceEnd: "2027-03-01T03:30:00Z",
+            serviceSeconds: "1800", waitingSeconds: "5340", windowWaitSeconds: "5340", slotWaitSeconds: "0" } }, ...tail] },
+      economics: { ...result.economics, missingCosts: [], profit: result.terms.price,
+        details: { knownTotal: result.economics.knownCosts, fuel: "0", operating: "0", driving: "0", serviceWait: "0", toll: "0", missingCosts: [] } },
+    } });
+  });
+  await page.goto("/carrier/matching");
+  const dialog = await openForm(page);
+  await dialog.getByRole("button", { name: "Рассчитать перевозку" }).click();
+  await expect(dialog.getByText("Ожидание 1 ч 29 мин", { exact: false })).toBeVisible();
+  await expect(dialog.getByText(/Прибытие .*04:31.*Отправление .*06:30/)).toBeVisible();
+  await expect(dialog.getByText(/Обслуживание 30 мин.*начало .*06:00.*окончание .*06:30/)).toBeVisible();
+  await expect(dialog.getByText("3 ч 14 мин", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Расчётная прибыль")).toBeVisible();
+  await dialog.getByText("Статьи расходов", { exact: true }).click();
+  await expect(dialog.getByText("Платные дороги", { exact: true }).locator("..")).toContainText("0,00");
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
 });
 
 test("cancelling the calculation keeps the form and reuses the request key", async ({ page, context }) => {

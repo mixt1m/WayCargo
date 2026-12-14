@@ -1,7 +1,7 @@
 import type { components } from "@/api/generated/waycargo-v1";
 import type { Tone } from "@/components/ui/primitives";
 import type { Trip } from "@/features/trips/trip-model";
-import { formatDuration, formatKilometres } from "@/lib/format";
+import { exactDuration, formatKilometres } from "@/lib/format";
 import type { Point } from "@/lib/place";
 
 type Schemas = components["schemas"];
@@ -70,11 +70,6 @@ export const primaryReasons: Record<string, string> = {
   QuotaExceeded: "Достигнут лимит расчётов маршрута. Повторите позже.",
 };
 
-const costs: Record<string, string> = {
-  Fuel: "топливо", Operating: "износ и обслуживание", Driving: "время за рулём", ServiceWait: "ожидание", Toll: "платные дороги",
-};
-export const missingCosts = (codes: string[]) => codes.map(code => costs[code] ?? "другие расходы").join(", ");
-
 const warnings: Record<string, string> = {
   TruckLengthAndWidthNotVerified: "Ограничения по длине и ширине машины сервис маршрутов не проверял.",
   DomesticRouteUnconfirmed: "Не подтверждено, что маршрут целиком идёт по России.",
@@ -84,12 +79,14 @@ const warnings: Record<string, string> = {
 };
 export const warningList = (codes: string[]) => [...new Set(codes.map(code => warnings[code]).filter(text => text !== undefined))];
 
-export const detour = (meters: string) => Number(meters) < 0 ? `короче на ${Math.abs(Number(meters)) < 100
-  ? `${meters.slice(1)} м` : formatKilometres(meters.slice(1))}`
-  : Number(meters) > 0 ? `крюк ${formatKilometres(meters)}` : "без крюка";
-export const delay = (seconds: string) => Number(seconds) < 0 ? `раньше на ${Math.abs(Number(seconds)) < 30
-  ? `${seconds.slice(1)} с` : formatDuration(seconds.slice(1))}`
-  : Number(seconds) >= 30 ? `дольше на ${formatDuration(seconds)}` : "без задержки";
+export const detour = (meters: string) => {
+  const value = Number(meters);
+  const absolute = Math.abs(value);
+  const distance = absolute < 100 ? `${absolute} м` : formatKilometres(String(absolute));
+  return value < 0 ? `короче на ${distance}` : value > 0 ? `крюк ${distance}` : "без крюка";
+};
+export const delay = (seconds: string) => Number(seconds) < 0 ? `раньше на ${exactDuration(seconds.slice(1))}`
+  : Number(seconds) > 0 ? `дольше на ${exactDuration(seconds)}` : "без задержки";
 
 export const routeLines = (route: NonNullable<RecommendationDetail["route"]>): Point[][] =>
   route.coordinates.map(line => line.map(([longitude, latitude]) => ({ latitude, longitude })));

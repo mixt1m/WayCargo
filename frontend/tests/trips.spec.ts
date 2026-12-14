@@ -163,6 +163,12 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 80
   test(`early finish preserves the timeline at ${width}×${height}`, async ({ page, context }) => {
     await page.setViewportSize({ width, height });
     let trip: Trip = { ...planned(1), state: "Active" };
+    const plan = trip.plan!;
+    const rest = plan.stops[1];
+    trip = { ...trip, plan: { ...plan, stops: [plan.stops[0], {
+      ...rest, timing: { serviceStart: rest.arrival, serviceEnd: rest.departure, windowWaitSeconds: "0",
+        slotWaitSeconds: "0", waitingSeconds: "0", serviceSeconds: "2700" },
+    }, plan.stops[2]] } };
     const refusal = ["TripCargoOnboard", "TripOrdersOutstanding"];
     await backend(context, { handle: (route, call) => {
       if (call === `GET /trips/${id}`) return route.fulfill(answer(trip));
@@ -194,6 +200,9 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 80
     await confirm();
     await expect(page.getByText("Завершён досрочно")).toBeVisible();
     await expect(page.getByText("Фактическое окончание")).toBeVisible();
+    await expect(page.getByText("Фактическое выполнение", { exact: false })).toHaveCount(1);
+    await expect(page.getByText("Перерыв 45 мин", { exact: false })).toBeVisible();
+    await expect(page.getByText(/^Ожидание /)).toHaveCount(0);
     await expect(page.getByText("Выполнена", { exact: true })).toHaveCount(1);
     await expect(page.getByText("Не посещена", { exact: true })).toHaveCount(2);
     await expect(page.getByRole("link", { name: "Подобрать грузы" })).toHaveCount(0);
@@ -235,7 +244,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 80
     await field.press("Enter");
     await expect(page.getByText("500 км", { exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Изменить", exact: true })).toBeVisible();
-    await expect(page.getByText("Отмечено")).toHaveCount(1);
+    await expect(page.getByText("Фактическое выполнение", { exact: false })).toHaveCount(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });
 }
@@ -310,7 +319,7 @@ test("a trip goes from a draft to the finish", async ({ page, context }) => {
     await confirm("Готово");
   };
   await complete("Старт");
-  await expect(page.getByText("Отмечено")).toHaveCount(1);
+  await expect(page.getByText("Фактическое выполнение", { exact: false })).toHaveCount(1);
   await page.getByRole("button", { name: "Я в другом месте" }).click();
   await page.getByRole("button", { name: "Определить автоматически" }).click();
   await page.getByRole("button", { name: "Пересчитать отсюда" }).click();

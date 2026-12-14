@@ -1924,6 +1924,12 @@ export interface components {
             url: string;
         };
         Economics: {
+            afterKnownCosts?: {
+                amount: string;
+                /** @enum {string} */
+                currency: "RUB";
+            };
+            details?: null | components["schemas"]["TripCosts"];
             extraProfit: null | components["schemas"]["Money"];
             knownExtraCosts: components["schemas"]["Money"];
             missingCosts: components["schemas"]["ImmutableArrayOfstring"];
@@ -2265,6 +2271,14 @@ export interface components {
             /** Format: int32 */
             zmm: number;
         };
+        PlanMetrics: {
+            distanceMeters: string;
+            /** Format: date-time */
+            from: string;
+            isRemaining: boolean;
+            time: components["schemas"]["TripTime"];
+            toll: null | components["schemas"]["Money"];
+        };
         Point: {
             latitude: number;
             longitude: number;
@@ -2279,12 +2293,14 @@ export interface components {
             proposedRoute: components["schemas"]["RoutePlanSnapshot"];
             request: components["schemas"]["PrimaryCargoRequest"];
             terms: components["schemas"]["PrimaryCargoTerms"];
+            totalSeconds?: string;
             /** Format: date-time */
             validUntil: string;
             warnings: components["schemas"]["ImmutableArrayOfstring"];
         };
         PrimaryCargoEconomics: {
             afterKnownCosts: components["schemas"]["Money"];
+            details?: null | components["schemas"]["TripCosts"];
             knownCosts: components["schemas"]["Money"];
             missingCosts: components["schemas"]["ImmutableArrayOfstring"];
             profit: null | components["schemas"]["Money"];
@@ -2432,6 +2448,7 @@ export interface components {
             minimumKg: string;
             minimumM3: string;
             revenue: components["schemas"]["Money"];
+            timeChange?: null | components["schemas"]["TripTime"];
             totalSeconds: string;
             /** Format: date-time */
             validUntil: string;
@@ -2457,6 +2474,7 @@ export interface components {
             searchIncomplete?: null | boolean;
             source: components["schemas"]["RecommendationSource"];
             stops: components["schemas"]["ImmutableArrayOfStopEstimate"];
+            time?: null | components["schemas"]["TripTimeComparison"];
             totalSeconds: string;
             tripVersion: string;
             /** Format: date-time */
@@ -2541,6 +2559,7 @@ export interface components {
         };
         RoutePlanSnapshot: {
             capacity: components["schemas"]["ImmutableArrayOfLegCapacity"];
+            metrics?: null | components["schemas"]["PlanMetrics"];
             route: components["schemas"]["RouteResult"];
             stops: components["schemas"]["ImmutableArrayOfTimedStop"];
             version: string;
@@ -2592,12 +2611,16 @@ export interface components {
         };
         StopEstimate: {
             /** Format: date-time */
+            actualAt?: null | string;
+            /** Format: date-time */
             arrival: string;
             /** Format: date-time */
             departure: string;
             kind: components["schemas"]["StopKind"];
+            state?: null | components["schemas"]["StopState"];
             /** Format: uuid */
             stopId?: null | string;
+            timing?: null | components["schemas"]["StopTiming"];
             window: components["schemas"]["Window"];
             zone: string;
         };
@@ -2611,6 +2634,16 @@ export interface components {
         StopKind: "Start" | "Pickup" | "Delivery" | "Break" | "Waypoint" | "End";
         /** @enum {unknown} */
         StopState: "Pending" | "Arrived" | "Completed" | "Skipped";
+        StopTiming: {
+            /** Format: date-time */
+            serviceEnd: string;
+            serviceSeconds: string;
+            /** Format: date-time */
+            serviceStart: string;
+            slotWaitSeconds: string;
+            waitingSeconds?: string;
+            windowWaitSeconds: string;
+        };
         SubmitApplicationRequest: {
             /** @description Set to true to accept the finish change shown on the selected recommendation. */
             acceptFinishChange?: null | boolean;
@@ -2648,6 +2681,7 @@ export interface components {
             /** Format: date-time */
             departure: string;
             stop: components["schemas"]["Stop"];
+            timing?: null | components["schemas"]["StopTiming"];
         };
         Trip: {
             appliedProfile?: null | components["schemas"]["TruckProfile"];
@@ -2665,6 +2699,7 @@ export interface components {
             onboard: components["schemas"]["ImmutableArrayOfPlacement"];
             packing: null | components["schemas"]["PackingPlan"];
             plan: null | components["schemas"]["RoutePlanSnapshot"];
+            plannedCosts?: components["schemas"]["TripCosts"];
             /** Format: uuid */
             primaryOrderId?: null | string;
             state: components["schemas"]["TripState"];
@@ -2672,6 +2707,15 @@ export interface components {
             vehicleId?: string;
             vehicleVersion: null | string;
             version: string;
+        };
+        TripCosts: {
+            driving: null | string;
+            fuel: null | string;
+            knownTotal: components["schemas"]["Money"];
+            missingCosts: components["schemas"]["ImmutableArrayOfstring"];
+            operating: null | string;
+            serviceWait: null | string;
+            toll: null | string;
         };
         /**
          * @description Defaults to Fixed on ordinary create. Omit on edit to preserve the stored mode.
@@ -2745,6 +2789,18 @@ export interface components {
         };
         /** @enum {unknown} */
         TripState: "Draft" | "Planned" | "Active" | "Completed" | "Cancelled";
+        TripTime: {
+            drivingSeconds: string;
+            otherSeconds: string;
+            serviceSeconds: string;
+            totalSeconds?: string;
+            waitingSeconds: string;
+        };
+        TripTimeComparison: {
+            baseline: components["schemas"]["TripTime"];
+            change?: components["schemas"]["TripTime"];
+            proposed: components["schemas"]["TripTime"];
+        };
         TruckProfile: {
             exterior: null | components["schemas"]["SizeMm"];
             grossKg: null | string;

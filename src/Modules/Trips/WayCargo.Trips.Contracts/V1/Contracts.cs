@@ -40,13 +40,31 @@ public enum StopState
 public sealed record Stop(Guid Id, StopKind Kind, StopState State, Guid? CargoId, Guid? OrderId,
     Visit Visit, DateTimeOffset? ActualAt);
 
-public sealed record TimedStop(Stop Stop, DateTimeOffset Arrival, DateTimeOffset Departure);
+public sealed record TimedStop(Stop Stop, DateTimeOffset Arrival, DateTimeOffset Departure,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StopTiming? Timing = null);
+
+public sealed record StopTiming(DateTimeOffset ServiceStart, DateTimeOffset ServiceEnd,
+    long WindowWaitSeconds, long SlotWaitSeconds, long ServiceSeconds)
+{
+    public long WaitingSeconds => WindowWaitSeconds + SlotWaitSeconds;
+}
+
+public sealed record TripTime(long DrivingSeconds, long WaitingSeconds, long ServiceSeconds, long OtherSeconds)
+{
+    public long TotalSeconds => DrivingSeconds + WaitingSeconds + ServiceSeconds + OtherSeconds;
+
+    public TripTime ChangeFrom(TripTime baseline) => new(DrivingSeconds - baseline.DrivingSeconds,
+        WaitingSeconds - baseline.WaitingSeconds, ServiceSeconds - baseline.ServiceSeconds, OtherSeconds - baseline.OtherSeconds);
+}
+
+public sealed record PlanMetrics(DateTimeOffset From, bool IsRemaining, long DistanceMeters, TripTime Time, Money? Toll);
 
 public sealed record LegCapacity(Guid FromStopId, Guid ToStopId, decimal RemainingKg,
     decimal RemainingM3);
 
 public sealed record RoutePlanSnapshot(long Version, ImmutableArray<TimedStop> Stops,
-    RouteResult Route, ImmutableArray<LegCapacity> Capacity);
+    RouteResult Route, ImmutableArray<LegCapacity> Capacity,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlanMetrics? Metrics = null);
 
 public sealed record CostProfile(decimal? LitersPer100Km, decimal? RubPerLiter,
     decimal? OperatingRubPerKm, decimal? DrivingRubPerHour, decimal? ServiceWaitRubPerHour);

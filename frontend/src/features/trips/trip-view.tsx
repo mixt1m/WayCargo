@@ -19,6 +19,7 @@ import { TripSharing, useSharing } from "@/features/tracking/trip-sharing";
 import { formatDateTime, formatDecimal, formatDuration, formatKilometres, formatWindow } from "@/lib/format";
 import type { Point } from "@/lib/place";
 import { timeZoneLabel } from "@/lib/time-zones";
+import { StopScheduleDetails, TripCostDetails, TripTimeDetails } from "@/components/ui/trip-calculation";
 import { api } from "@/session/session";
 import { loadTrip, tripFailure, type LoadedTrip } from "./trip-api";
 import { completedStops, DEFAULT_SEARCH_RADIUS_KM, isChangeable, nextStop, originalFinishLabel, stopKinds, tripFinishes, tripLoad, tripStates, type Trip } from "./trip-model";
@@ -161,10 +162,6 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
         {vehicle && <Load trip={trip} loaded={vehicle} />}
         <dl className="details">
           {vehicle && <div><dt>Автомобиль</dt><dd><Link href={`/carrier/fleet/${input.vehicleId}`}>{vehicleTitle(vehicle.vehicle)}</Link></dd></div>}
-          {plan && <>
-            <div><dt>Расстояние</dt><dd>{formatKilometres(plan.route.total.distanceMeters)}</dd></div>
-            <div><dt>За рулём</dt><dd>{formatDuration(plan.route.total.drivingSeconds)}</dd></div>
-          </>}
           {finishes.moved && <>
             <div><dt>Первоначальная конечная точка</dt><dd>{finishes.original.displayAddress}</dd></div>
             <div><dt>Текущая конечная точка</dt><dd>{finishes.current.displayAddress}</dd></div>
@@ -178,6 +175,16 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
             ? `После последней выгрузки, до ${input.maxFinishDistanceKm ?? 50} км от исходной точки`
             : "В указанной точке"}</dd></div>
         </dl>
+        {plan && <>
+          <h2>{plan.metrics?.isRemaining ? "План от точки пересчёта" : "План рейса"}</h2>
+          {plan.metrics?.isRemaining && <p className="muted text-small">{formatDateTime(plan.metrics.from, start.timeZoneId)}</p>}
+          <dl className="details"><div><dt>Расстояние</dt>
+            <dd>{formatKilometres(plan.metrics?.distanceMeters ?? plan.route.total.distanceMeters)}</dd></div></dl>
+          <TripTimeDetails time={plan.metrics?.time} driving={plan.route.total.drivingSeconds} />
+          {trip.plannedCosts ? <TripCostDetails costs={trip.plannedCosts.knownTotal}
+            missing={trip.plannedCosts.missingCosts} details={trip.plannedCosts} />
+            : <p className="muted text-small">Подробный расчёт расходов отсутствует.</p>}
+        </>}
         {plan && <RouteNotes route={plan.route} />}
         {(state === "Planned" || state === "Active" && next) && <Link className="button primary matching-link" href={`/carrier/matching?trip=${id}`}><PackageSearch size={16} aria-hidden />Подобрать грузы</Link>}
       </Card>
@@ -215,13 +222,13 @@ function Stops({ trip: { id, plan, input, state } }: { trip: Trip }) {
     </li>)}</ol>;
   }
   const next = state === "Active" ? plan.stops.findIndex(({ stop }) => stop.state !== "Completed") : -1;
-  return <ol className="timeline">{plan.stops.map(({ stop, arrival, departure }, index) => {
+  return <ol className="timeline">{plan.stops.map(({ stop, arrival, departure, timing }, index) => {
     const zone = stop.visit.place.timeZoneId;
     const leg = plan.capacity.at(index);
     return <li key={stop.id} className={stop.state === "Completed" ? "done" : undefined} aria-current={index === next ? "step" : undefined}>
       <small>{stop.id === id && stop.kind === "Waypoint" ? originalFinishLabel : stopKinds[stop.kind]}{stay(stop.visit.serviceSeconds)}</small><strong>{stop.visit.place.displayAddress}</strong>
-      <p>{stop.actualAt ? `Отмечено ${formatDateTime(stop.actualAt, zone)}`
-        : arrival === departure ? formatDateTime(arrival, zone) : formatWindow({ start: arrival, end: departure }, zone)} <span className="muted">· {timeZoneLabel(zone)}</span></p>
+      <StopScheduleDetails kind={stop.kind} arrival={arrival} departure={departure} timing={timing}
+        zone={zone} actualAt={stop.actualAt} state={stop.state} />
       {state === "Completed" && <p className="text-small">
         {stop.state === "Completed" ? "Выполнена" : stop.state === "Arrived" ? "Прибытие отмечено" : "Не посещена"}
       </p>}

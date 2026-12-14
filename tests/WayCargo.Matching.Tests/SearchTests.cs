@@ -99,12 +99,101 @@ public sealed class SearchTests(ITestOutputHelper output)
         Assert.Equal(-2000, moved.AdditionalMeters);
         Assert.Equal(-200, moved.AdditionalDrivingSeconds);
         Assert.Equal(-80, moved.AdditionalTotalSeconds);
+        Assert.Equal(new TripTime(-200, 0, 120, 0), moved.Time!.Change);
+        Assert.Equal(moved.AdditionalTotalSeconds, moved.Time.Change.TotalSeconds);
+        Assert.Equal(-14.40m, moved.Economics.Details!.Fuel);
+        Assert.Equal(-10m, moved.Economics.Details.Driving);
+        Assert.Equal(3m, moved.Economics.Details.ServiceWait);
         Assert.True(moved.Economics.KnownExtraCosts.Amount < 0);
         Assert.Equal(2, map.Matrices);
         Assert.Equal(2, map.Routes);
         Assert.Equal(moved.PlanHash, (await search.RecalculateAsync(moved, Cargo(), trip, Vehicle, default)).PlanHash);
         Assert.Equal(fixedResult.Terms, (await search.RecalculateAsync(fixedResult, Cargo(), trip, Vehicle, default)).Terms);
         Assert.DoesNotContain("finishChange", JsonSerializer.Serialize(fixedResult, WireJson.Options), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RevalidatesHistoricalTermsWithRoundedProviderTotals()
+    {
+        var trip = Trip();
+        var route = trip.CurrentRoute.Route;
+        trip = trip with
+        {
+            CurrentRoute = trip.CurrentRoute with { Route = route with { Total = route.Total with { DrivingSeconds = 401 } } }
+        };
+        var search = Search(new());
+        var detail = await Compute(search, trip: trip);
+        Assert.Equal(0, detail.AdditionalDrivingSeconds);
+        Assert.Equal(120, detail.Time!.Change.TotalSeconds);
+
+        var historical = detail with { Time = null };
+        var legacy = await search.RecalculateAsync(historical, Cargo(), trip, Vehicle, default);
+        Assert.Equal(-1, legacy.AdditionalDrivingSeconds);
+        Assert.Equal(120, legacy.AdditionalTotalSeconds);
+        Assert.Equal(legacy.Terms, (await search.RecalculateAsync(legacy, Cargo(), trip, Vehicle, default)).Terms);
+    }
+
+    [Fact]
+    public async Task ActiveComparisonStartsAfterTheCompletedLeg()
+    {
+        var trip = Trip();
+        var plan = trip.CurrentRoute;
+        var from = Start.AddHours(1);
+        var start = plan.Stops[0] with { Stop = plan.Stops[0].Stop with { State = StopState.Completed, ActualAt = Start } };
+        var passed = new TimedStop(new(Id(90), StopKind.Waypoint, StopState.Completed, null, null, Visit(1, 0), from), from, from);
+        var end = plan.Stops[^1] with { Arrival = from.AddSeconds(300), Departure = from.AddSeconds(300) };
+        var route = Map.Result([start.Stop.Visit.Place.Location, passed.Stop.Visit.Place.Location, end.Stop.Visit.Place.Location]);
+        trip = trip with
+        {
+            State = TripState.Active,
+            StartForCalculation = from,
+            OriginForCalculation = passed.Stop.Visit.Place.Location,
+            CurrentRoute = plan with
+            {
+                Stops = [start, passed, end],
+                Route = route with { Legs = route.Legs.SetItem(0, new(80_000, 3600)), Total = new(83_000, 3900) },
+                Capacity = [new(start.Stop.Id, passed.Stop.Id, 100, 12), new(passed.Stop.Id, end.Stop.Id, 100, 12)]
+            }
+        };
+        var result = await Compute(Search(new()), Cargo() with { Pickup = Visit(2, 60), Delivery = Visit(3, 60) }, trip);
+        Assert.Equal([start, passed], result.ProposedRoute.Stops.Take(2));
+        Assert.Equal(new Leg(80_000, 3600), result.ProposedRoute.Route.Legs[0]);
+        Assert.Equal(new TripTime(300, 0, 0, 0), result.Time!.Baseline);
+        Assert.Equal(new TripTime(300, 0, 120, 0), result.Time.Proposed);
+        Assert.Equal(0, result.AdditionalMeters);
+        Assert.Equal(3m, result.Economics.KnownExtraCosts.Amount);
+        Assert.Equal(from, result.ProposedRoute.Metrics!.From);
+        Assert.True(result.ProposedRoute.Metrics.IsRemaining);
+    }
+
+    [Fact]
+    public async Task OverlappingLoadsCountEachServiceOnce()
+    {
+        var trip = Trip();
+        var existing = SmallCargo(Cargo(81) with { Pickup = Visit(1, 120), Delivery = Visit(4, 180) });
+        var added = SmallCargo(Cargo() with { Pickup = Visit(2, 60), Delivery = Visit(3, 60) });
+        var start = trip.CurrentRoute.Stops[0].Stop;
+        var end = trip.CurrentRoute.Stops[^1].Stop with { Visit = Visit(5, 0) };
+        Stop pickup = new(Id(82), StopKind.Pickup, StopState.Pending, existing.Id, Id(85), existing.Pickup, null);
+        Stop delivery = new(Id(83), StopKind.Delivery, StopState.Pending, existing.Id, Id(85), existing.Delivery, null);
+        var route = Map.Result([start.Visit.Place.Location, pickup.Visit.Place.Location,
+            delivery.Visit.Place.Location, end.Visit.Place.Location]);
+        var timed = StopSchedule.Build([start, pickup, delivery, end], route.Legs, Start, trip.LatestEnd, []);
+        trip = trip with
+        {
+            Commitments = [existing],
+            CurrentRoute = new(1, timed, route, [new(start.Id, pickup.Id, 100, 12),
+                new(pickup.Id, delivery.Id, 60, 11), new(delivery.Id, end.Id, 100, 12)])
+        };
+        var result = await Compute(Search(new()), added, trip);
+        Assert.Equal([existing.Id, added.Id, added.Id, existing.Id],
+            result.ProposedRoute.Stops.Where(stop => stop.Stop.CargoId.HasValue).Select(stop => stop.Stop.CargoId!.Value));
+        Assert.Equal(300, result.Time!.Baseline.ServiceSeconds);
+        Assert.Equal(420, result.Time.Proposed.ServiceSeconds);
+        Assert.Equal(new TripTime(0, 0, 120, 0), result.Time.Change);
+
+        static CargoSnapshot SmallCargo(CargoSnapshot cargo) =>
+            cargo with { TotalMassKg = 40, Pieces = [cargo.Pieces[0] with { MassKg = 40 }] };
     }
 
     [Fact]
@@ -391,6 +480,17 @@ public sealed class SearchTests(ITestOutputHelper output)
         Assert.Equal(2500, partial.KnownExtraCosts.Amount);
         Assert.Null(partial.ExtraProfit);
         Assert.Equal<string>(["Fuel", "Toll"], partial.MissingCosts);
+        Assert.Equal(15500, partial.AfterKnownCosts!.Amount);
+        Assert.Null(partial.Details!.Fuel);
+        Assert.Null(partial.Details.Toll);
+        var unknown = TripEconomics.Calculate(Cargo().OfferPrice, new(null, null, null, null, null), route,
+            next with { KnownTollCost = new(1000, "USD") }, 7200);
+        Assert.Equal(5, unknown.MissingCosts.Length);
+        Assert.Null(unknown.AfterKnownCosts);
+        var zero = TripEconomics.Calculate(Cargo().OfferPrice, new(0, 0, 0, 0, 0), route, route, 0);
+        Assert.Empty(zero.MissingCosts);
+        Assert.Equal(0m, zero.Details!.Toll);
+        Assert.Equal(0m, zero.Details.Fuel);
     }
 
     [Fact]

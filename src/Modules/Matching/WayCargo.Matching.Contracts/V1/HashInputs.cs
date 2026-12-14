@@ -63,7 +63,12 @@ public sealed record TermsHashInput(
                 vehicle.Exterior, vehicle.TareKg, vehicle.Supports, vehicle.OperatingRange, HashSets.Ordinal(vehicle.Tags)),
             recommendation.AdditionalMeters, recommendation.AdditionalDrivingSeconds,
             recommendation.AdditionalTotalSeconds,
-            recommendation.Economics with { MissingCosts = HashSets.Ordinal(recommendation.Economics.MissingCosts) },
+            recommendation.Economics with
+            {
+                MissingCosts = HashSets.Ordinal(recommendation.Economics.MissingCosts),
+                Details = null,
+                AfterKnownCosts = null
+            },
             HashSets.Ordinal(recommendation.Warnings), recommendation.FinishChange);
     }
 

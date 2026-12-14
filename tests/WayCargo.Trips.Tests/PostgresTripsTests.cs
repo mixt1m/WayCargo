@@ -217,6 +217,12 @@ public sealed partial class PostgresTripsTests
         Assert.Equal(TripState.Planned, planned.State);
         Assert.Equal(1, planned.Plan!.Version);
         Assert.Equal(16m, Assert.Single(planned.Plan.Capacity).RemainingM3);
+        Assert.Equal(new TripTime(1200, 0, 0, 0), planned.Plan.Metrics!.Time);
+        Assert.All(planned.Plan.Stops, stop => Assert.NotNull(stop.Timing));
+        using var persistedResponse = await SendAsync(client, HttpMethod.Get, path, id);
+        var persisted = await ReadAsync(persistedResponse, HttpStatusCode.OK);
+        Assert.Equal(planned.Plan.Metrics, persisted.Plan!.Metrics);
+        Assert.Equal(planned.Plan.Stops.Select(stop => stop.Timing), persisted.Plan.Stops.Select(stop => stop.Timing));
 
         await using var geometry = app.Services.GetRequiredService<NpgsqlDataSource>().CreateCommand("""
             SELECT ST_SRID(geometry), ST_X(ST_StartPoint(ST_GeometryN(geometry,1))) FROM trips.route_plans
@@ -247,6 +253,10 @@ public sealed partial class PostgresTripsTests
                 HttpStatusCode.OK, $"stop-{index}", 3 + index);
         }
         await StatusAsync(client, HttpMethod.Post, path + "/finish", id, HttpStatusCode.OK, "finish", 5);
+        using var finishedResponse = await SendAsync(client, HttpMethod.Get, path, id);
+        var finished = await ReadAsync(finishedResponse, HttpStatusCode.OK);
+        Assert.Equal(planned.Plan.Metrics, finished.Plan!.Metrics);
+        Assert.All(finished.Plan.Stops, stop => Assert.NotNull(stop.Stop.ActualAt));
         using var afterFinish = await SendAsync(client, HttpMethod.Patch, path + "/search-radius", id,
             new { SearchRadiusKm = 100 }, version: 6);
         Assert.Equal(HttpStatusCode.Conflict, afterFinish.StatusCode);

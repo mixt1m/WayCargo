@@ -45,6 +45,24 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
 {
     public Guid VehicleId => Input.VehicleId;
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TripCosts? PlannedCosts
+    {
+        get
+        {
+            if (Plan?.Metrics is not { } metrics) return null;
+            try
+            {
+                return TripCosts.Calculate(Input.Costs ?? new(null, null, null, null, null), metrics.DistanceMeters,
+                    metrics.Time.DrivingSeconds, metrics.Time.TotalSeconds, metrics.Toll?.Amount);
+            }
+            catch (OverflowException)
+            {
+                return null;
+            }
+        }
+    }
+
     public static Trip Create(Guid driverId, TripInput input) =>
         new(Guid.CreateVersion7(), driverId, 1, TripState.Draft, Normalize(input, null), null, null, null, [], [], null);
 

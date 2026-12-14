@@ -226,7 +226,13 @@ public sealed partial class ApiCompositionTests
         var detailPath = Root + "/manual-recommendations/" + recommendation;
         using var detail = await SendAsync(client, HttpMethod.Get, detailPath, driver.AccessToken);
         Assert.True(detail.Headers.CacheControl is { Private: true, NoStore: true });
-        Assert.Equal("Manual", (await ReadAsync(detail, HttpStatusCode.OK)).GetProperty("source").GetString());
+        var estimate = await ReadAsync(detail, HttpStatusCode.OK);
+        Assert.Equal("Manual", estimate.GetProperty("source").GetString());
+        var time = estimate.GetProperty("time").GetProperty("change").Deserialize<TripTime>(WireJson.Options)!;
+        Assert.Equal(estimate.GetProperty("totalSeconds").Deserialize<long>(WireJson.Options), time.TotalSeconds);
+        Assert.Equal(240, time.ServiceSeconds);
+        var timedPickup = estimate.GetProperty("stops").EnumerateArray().Single(stop => stop.GetProperty("kind").GetString() == "Pickup");
+        Assert.Equal("120", timedPickup.GetProperty("timing").GetProperty("serviceSeconds").GetString());
         Assert.Equal(calculated, Volatile.Read(ref calls));
         using var hidden = await SendAsync(client, HttpMethod.Get, detailPath, outsider.AccessToken);
         await ReadAsync(hidden, HttpStatusCode.NotFound);
@@ -306,12 +312,44 @@ public sealed partial class ApiCompositionTests
         Assert.Equal(result.ProposedRoute.Stops[2].Departure, result.ProposedRoute.Stops[^1].Departure);
         Assert.Equal(120m, result.Economics.KnownCosts.Amount);
         Assert.Equal(17880m, result.Economics.Profit?.Amount);
+        Assert.Equal(new TripTime(1200, 1680, 240, 0), result.ProposedRoute.Metrics!.Time);
+        Assert.Equal(result.TotalSeconds, result.ProposedRoute.Metrics.Time.TotalSeconds);
+        Assert.Equal(50m, result.Economics.Details!.Fuel);
+        Assert.Equal(50m, result.Economics.Details.Operating);
+        Assert.Equal(20m, result.Economics.Details.Driving);
+        Assert.Equal(0m, result.Economics.Details.ServiceWait);
+        Assert.Equal(0m, result.Economics.Details.Toll);
         Assert.Equal(2, result.Packing.Steps.Length);
         var stored = await services.GetRequiredService<IPrimaryCargoCalculationReader>().GetCurrentAsync(driver.Profile.Id, id, default);
         Assert.Equal(json.GetRawText(), JsonSerializer.Serialize(stored, WireJson.Options));
         Assert.Equal(calculated, Volatile.Read(ref calls));
         using var hidden = await SendAsync(client, HttpMethod.Get, detailPath, outsider.AccessToken);
         await ReadAsync(hidden, HttpStatusCode.NotFound);
+
+        var historical = result with
+        {
+            ProposedRoute = result.ProposedRoute with
+            {
+                Metrics = null,
+                Stops = [.. result.ProposedRoute.Stops.Select(stop => stop with { Timing = null })]
+            },
+            Economics = result.Economics with { Details = null }
+        };
+        await using (var replace = db.CreateCommand("UPDATE matching.primary_cargo_calculations SET snapshot=$1::jsonb WHERE id=$2"))
+        {
+            replace.Parameters.Add(new NpgsqlParameter { Value = JsonSerializer.Serialize(historical, WireJson.Options) });
+            replace.Parameters.Add(new NpgsqlParameter { Value = id });
+            Assert.Equal(1, await replace.ExecuteNonQueryAsync());
+        }
+        using var historicalResponse = await SendAsync(client, HttpMethod.Get, detailPath, driver.AccessToken);
+        var old = (await ReadAsync(historicalResponse, HttpStatusCode.OK)).Deserialize<PrimaryCargoCalculation>(WireJson.Options)!;
+        Assert.Null(old.ProposedRoute.Metrics);
+        Assert.All(old.ProposedRoute.Stops, stop => Assert.Null(stop.Timing));
+        Assert.Null(old.Economics.Details);
+        Assert.Equal(result.TotalSeconds, old.TotalSeconds);
+        Assert.Equal(result.PlanHash, WireJson.Sha256(new PrimaryCargoPlanHashInput("PrimaryCargoPlan.v1",
+            old.Inputs, old.ProposedRoute, old.Packing)));
+        Assert.Equal(calculated, Volatile.Read(ref calls));
 
         await using var racingScope = app.Services.CreateAsyncScope();
         var store = services.GetRequiredService<IPrimaryCargoStore>();

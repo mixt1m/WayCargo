@@ -164,7 +164,7 @@ public sealed partial class ApplicationCommands
 
     private void CheckPlanHash(PrimaryCargoCalculation calculation)
     {
-        var hash = fingerprint.Hash(new PrimaryCargoPlanHashInput("PrimaryCargoPlan.v1",
+        var hash = fingerprint.Hash(PrimaryCargoPlanHashInput.Create(
             calculation.Inputs, calculation.ProposedRoute, calculation.Packing));
         if (hash != calculation.PlanHash) throw new ContractFailure(ErrorCodes.TermsChanged, calculation.Id);
     }

@@ -12,10 +12,10 @@ import { ApplyCard } from "@/features/applications/apply-card";
 import { loadTrip, tripFailure } from "@/features/trips/trip-api";
 import { originalFinishLabel, stopKinds, type Trip } from "@/features/trips/trip-model";
 import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
-import { timeZoneLabel } from "@/lib/time-zones";
+import { StopScheduleDetails, TripCostDetails, TripTimeDetails } from "@/components/ui/trip-calculation";
 import { changeJob, loadJob, loadManualRecommendation, loadPublishedDetails, loadRecommendation, loadRecommendations, startJob } from "./matching-api";
 import {
-  delay, detour, isRunning, jobStates, manualReasons, matchStops, missingCosts, reasonText, routeLines, warningList,
+  delay, detour, isRunning, jobStates, manualReasons, matchStops, reasonText, routeLines, warningList,
   type Job, type Recommendation, type RecommendationDetail,
 } from "./matching-model";
 import { useCargo } from "./use-cargo";
@@ -218,16 +218,18 @@ export function RecommendationDetails({ jobId, id, trip, applied, onApplied }: {
         : <p>Для этого расчёта сравнение на карте недоступно. Запустите новый поиск, чтобы увидеть оба маршрута.</p>}
       {notes.length > 0 && <ul className="route-notes">{notes.map(note => <li key={note}>{note}</li>)}</ul>}
     </Card>
-    <Card className="panel"><h2>Деньги и место</h2><dl className="details">
-      <div><dt>Заплатит отправитель</dt><dd>{formatRubles(data.revenue)}</dd></div>
-      <div><dt>{economics.extraProfit ? "Изменение расходов" : "Известное изменение расходов"}</dt><dd>{formatRubles(economics.knownExtraCosts)}</dd></div>
-      {economics.extraProfit && <div><dt>Останется</dt><dd>{formatRubles(economics.extraProfit)}</dd></div>}
-      <div><dt>Изменение пробега и времени</dt><dd>{detour(data.additionalMeters)}, {delay(data.totalSeconds)} до финиша</dd></div>
-      {changedFinish && <div><dt>Изменение времени за рулём</dt><dd>{delay(data.drivingSeconds)}</dd></div>}
+    <Card className="panel">
+      <h2>{trip?.state === "Active" ? "Время и пробег оставшейся части рейса" : "Время и пробег"}</h2>
+      <dl className="details"><div><dt>Изменение пробега</dt><dd>{detour(data.additionalMeters)}</dd></div></dl>
+      <TripTimeDetails difference time={data.time?.change} total={data.totalSeconds} driving={data.drivingSeconds} />
+    </Card>
+    <Card className="panel stack"><h2>Деньги и место</h2>
+    <TripCostDetails difference costs={economics.knownExtraCosts} missing={economics.missingCosts}
+      details={economics.details} price={data.revenue} profit={economics.extraProfit} afterKnown={economics.afterKnownCosts} />
+    <dl className="details">
       <div><dt>Останется свободно</dt><dd>{formatDecimal(data.minimumKg)} кг, {formatDecimal(Number(data.minimumM3).toFixed(1))} м³</dd></div>
       <div><dt>Расчёт действует до</dt><dd>{formatDateTime(data.validUntil, end.zone)}</dd></div>
     </dl>
-      {economics.missingCosts.length > 0 && <p className="muted text-small map-note">Не учтено: {missingCosts(economics.missingCosts)}. Расходы на топливо и время задаются в рейсе.</p>}
     </Card>
     {trip?.version === data.tripVersion && <Card className="panel"><h2>Расписание с грузом</h2>
       <Schedule stops={matchStops(data.stops, trip.plan)} cargoId={data.cargoId}
@@ -262,7 +264,7 @@ function Schedule({ stops, cargoId, finishAddress, trip }: {
 }) {
   const cargo = useCargo(cargoId).data;
   return <ol className="timeline">{stops.map(({ estimate, planned }, index) => {
-    const { kind, stopId, zone, arrival, departure, window } = estimate;
+    const { kind, stopId, zone, arrival, departure, window, timing } = estimate;
     const changedEnd = kind === "End" && finishAddress;
     const original = kind === "Waypoint" && stopId === trip.id;
     const newCargo = !planned && (kind === "Pickup" || kind === "Delivery");
@@ -271,7 +273,8 @@ function Schedule({ stops, cargoId, finishAddress, trip }: {
     return <li key={index} className={planned && !changedEnd ? undefined : "added"}>
       <small>{changedEnd ? "Предлагаемый финиш" : original ? originalFinishLabel : stopKinds[kind]}{newCargo && " нового груза"}</small>
       <strong>{changedEnd || planned?.visit.place.displayAddress || address || "Место недоступно"}</strong>
-      <p>{arrival === departure ? formatDateTime(arrival, zone) : formatWindow({ start: arrival, end: departure }, zone)} <span className="muted">· {timeZoneLabel(zone)}</span></p>
+      <StopScheduleDetails kind={kind} arrival={arrival} departure={departure} zone={zone} timing={timing}
+        actualAt={estimate.actualAt ?? planned?.actualAt} state={estimate.state ?? planned?.state} />
       {newCargo && <p className="muted text-small">Отправитель ждёт {formatWindow(window, zone)}</p>}
     </li>;
   })}</ol>;
