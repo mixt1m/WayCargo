@@ -588,11 +588,14 @@ public sealed partial class ApiCompositionTests
 
         using var replanned = await SendAsync(client, HttpMethod.Post, tripPath + "/replan", driver.AccessToken,
             key: "after-vehicle-revision", version: tripResponse.Headers.ETag!.Tag);
-        await ReadAsync(replanned, HttpStatusCode.OK);
+        var afterVehicleChanges = (await ReadAsync(replanned, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
         var previous = await ComputeRecommendationAsync(client, cargoId, tripId, driver, "old-trip");
-        using var latestPlan = await SendAsync(client, HttpMethod.Post, tripPath + "/replan", driver.AccessToken,
-            key: "after-plan-change", version: replanned.Headers.ETag!.Tag);
-        await ReadAsync(latestPlan, HttpStatusCode.OK);
+        using var latestPlan = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            JsonContent.Create(afterVehicleChanges.Input with { MaxExtraMeters = 55_000 }, options: WireJson.Options),
+            version: replanned.Headers.ETag!.Tag);
+        var baseline = (await ReadAsync(latestPlan, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Equal(55_000, baseline.Input.MaxExtraMeters);
+        Assert.Equal(WireJson.Sha256(afterVehicleChanges.Plan), WireJson.Sha256(baseline.Plan));
         await EventuallyAsync(ct => ScalarAsync<bool>(database,
             "SELECT inputs_invalidated AND state='Completed' FROM matching.jobs WHERE id=$1", previous.Job, ct));
         await AssertHiddenAsync(previous);
@@ -632,10 +635,14 @@ public sealed partial class ApiCompositionTests
         await ReadAsync(withdrawn, HttpStatusCode.OK);
         var application = await SubmitRecommendationAsync(client, driver, current.Recommendation, "current");
         await worker.StopAsync();
-        using var radius = await SendAsync(client, HttpMethod.Patch, tripPath + "/search-radius", driver.AccessToken,
-            Json("""{"searchRadiusKm":100}"""), version: latestPlan.Headers.ETag!.Tag);
+        int beforeEdit = Volatile.Read(ref geoapifyCalls);
+        using var radius = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            JsonContent.Create(baseline.Input with { SearchRadiusKm = 100 }, options: WireJson.Options),
+            version: latestPlan.Headers.ETag!.Tag);
         var afterRadius = (await ReadAsync(radius, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
         Assert.Equal(100, afterRadius.Input.SearchRadiusKm);
+        Assert.Equal(beforeEdit, Volatile.Read(ref geoapifyCalls));
+        Assert.Equal(WireJson.Sha256(baseline.Plan), WireJson.Sha256(afterRadius.Plan));
         Assert.False(await ScalarAsync<bool>(database,
             "SELECT inputs_invalidated FROM matching.jobs WHERE id=$1", current.Job, CancellationToken.None));
         await AssertHiddenAsync(current);
@@ -651,8 +658,22 @@ public sealed partial class ApiCompositionTests
             Json(JsonSerializer.Serialize(new { recommendationId = current.Recommendation })), "stale-radius-after-event");
         Assert.Equal("StaleVersion", (await ReadAsync(staleAfterEvent, HttpStatusCode.Conflict)).GetProperty("code").GetString());
 
-        using var approved = await SendAsync(client, HttpMethod.Post, Root + $"/transport-applications/{application}/approve",
+        var approvalPath = Root + $"/transport-applications/{application}/approve";
+        Task<HttpResponseMessage> ApproveAsync() => SendAsync(client, HttpMethod.Post, approvalPath,
             shipper.AccessToken, key: "approve-manual-close", version: "\"1\"");
+        var race = await Task.WhenAll(ApproveAsync(),
+            SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+                JsonContent.Create(afterRadius.Input with { SearchRadiusKm = 150 }, options: WireJson.Options),
+                version: radius.Headers.ETag!.Tag));
+        using var firstApproval = race[0];
+        using var racingEdit = race[1];
+        Assert.Contains(racingEdit.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.PreconditionFailed });
+        if (firstApproval.StatusCode == HttpStatusCode.Conflict)
+        {
+            Assert.Equal(HttpStatusCode.OK, racingEdit.StatusCode);
+            Assert.Equal("StaleVersion", (await ReadAsync(firstApproval, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+        }
+        using var approved = firstApproval.StatusCode == HttpStatusCode.Conflict ? await ApproveAsync() : firstApproval;
         Guid order = (await ReadAsync(approved, HttpStatusCode.Created)).GetProperty("id").GetGuid();
         using var committedResponse = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
         var committed = (await ReadAsync(committedResponse, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
@@ -660,16 +681,39 @@ public sealed partial class ApiCompositionTests
         Assert.Equal(proposal.EnumerateArray().SelectMany(line => line.EnumerateArray())
                 .SelectMany(point => point.EnumerateArray()).Select(axis => axis.GetDouble()),
             committed.Plan!.Route.Lines.SelectMany(line => line).SelectMany(point => new[] { point.Longitude, point.Latitude }));
-        using var committedChange = await SendAsync(client, HttpMethod.Patch, tripPath + "/search-radius", driver.AccessToken,
-            Json("""{"searchRadiusKm":500}"""), version: committedResponse.Headers.ETag!.Tag);
+        var newSettings = committed.Input with { SearchRadiusKm = 500, MaxExtraSeconds = 12_000,
+            FrozenHorizonSeconds = 900, Costs = new(25, 55, 10, 150, 100) };
+        using var committedChange = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            JsonContent.Create(newSettings, options: WireJson.Options), version: committedResponse.Headers.ETag!.Tag);
         var afterCommitted = (await ReadAsync(committedChange, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
         Assert.Equal(TripState.Planned, afterCommitted.State);
         Assert.Equal(WireJson.Sha256(committed with
         {
             Version = committed.Version + 1,
-            Input = committed.Input with { SearchRadiusKm = 500 }
+            Input = newSettings
         }), WireJson.Sha256(afterCommitted));
+        using var tooShort = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            JsonContent.Create(afterCommitted.Input with { LatestEnd = afterCommitted.Input.Departure.AddSeconds(1) },
+                options: WireJson.Options), version: committedChange.Headers.ETag!.Tag);
+        await ReadAsync(tooShort, HttpStatusCode.UnprocessableEntity);
+        using var sameSchedule = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            JsonContent.Create(afterCommitted.Input with { LatestEnd = afterCommitted.Input.LatestEnd.AddMinutes(1) },
+                options: WireJson.Options), version: committedChange.Headers.ETag!.Tag);
+        var rescheduled = (await ReadAsync(sameSchedule, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Equal(afterCommitted.Plan!.Version + 1, rescheduled.Plan!.Version);
+        Assert.Equal(afterCommitted.Plan.Stops.Where(item => item.Stop.OrderId.HasValue).Select(item => item.Stop),
+            rescheduled.Plan.Stops.Where(item => item.Stop.OrderId.HasValue).Select(item => item.Stop));
+        Assert.Equal(WireJson.Sha256(afterCommitted.Packing), WireJson.Sha256(rescheduled.Packing));
         var (_, deliveryTag, _) = await ReachDeliveredAsync(client, tripId, order, driver);
+        using var activeResponse = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
+        var active = (await ReadAsync(activeResponse, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Equal(TripState.Active, active.State);
+        var activeInput = active.Input with { MaxExtraMeters = 35_000, FrozenHorizonSeconds = 600 };
+        using var activeEdit = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            JsonContent.Create(activeInput, options: WireJson.Options), version: activeResponse.Headers.ETag!.Tag);
+        var activeEdited = (await ReadAsync(activeEdit, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Equal(WireJson.Sha256(active with { Version = active.Version + 1, Input = activeInput }),
+            WireJson.Sha256(activeEdited));
         using var closed = await SendAsync(client, HttpMethod.Post, Root + $"/orders/{order}/close", shipper.AccessToken,
             key: "shipper-manual-close", version: deliveryTag);
         Assert.Equal("Closed", (await ReadAsync(closed, HttpStatusCode.OK)).GetProperty("state").GetString());

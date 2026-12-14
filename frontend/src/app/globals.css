@@ -318,6 +318,7 @@ h2 .row-link { font-size: 17px; }
 .legend-proposal { border-top: 3px dashed var(--success-ink); }
 .legend-empty-leg { width: 22px; border-top: 3px dashed var(--primary); }
 .dialog fieldset.form { min-width: 0; border: 0; padding: 0; margin: 0; }
+.cargo-form fieldset, fieldset.rest-row { min-width: 0; border: 0; padding: 0; margin: 0; }
 .legend-stop, .legend-cargo { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--primary); color: white; font-weight: 700; }
 .legend-cargo { background: var(--success-ink); }
 .timeline .added::before { border-color: var(--success); }

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Coffee, MapPin, Trash2 } from "lucide-react";
 import { commandHeaders, readApiResponse } from "@/api/client";
-import { errorMessage, fieldErrors, isStale } from "@/api/errors";
+import { fieldErrors, isStale } from "@/api/errors";
 import { useCommandKey } from "@/api/use-command-key";
 import { useResource } from "@/api/use-resource";
 import { AddressField } from "@/components/map/address-field";
@@ -17,9 +17,9 @@ import { useFormErrors, type FormErrors } from "@/lib/use-form-errors";
 import { api } from "@/session/session";
 import { loadTrip, tripFailure, type LoadedTrip } from "./trip-api";
 import { CostFields, PeriodFields, RestFields, TripDateField, VehicleField } from "./journey-fields";
-import { SearchRadiusField } from "./search-radius-field";
+import { SearchSettingsFields } from "./search-settings-fields";
 import {
-  emptyStop, emptyTrip, isChangeable, MAX_STOPS, stopKinds, toBody, toForm, validateTrip,
+  editBody, emptyStop, emptyTrip, isChangeable, MAX_STOPS, stopKinds, toBody, toForm, validateTrip,
   type StopForm, type TripFormValue,
 } from "./trip-model";
 
@@ -39,20 +39,40 @@ export function TripEditor({ id }: { id?: string }) {
     return <Card><EmptyState title="Сначала добавьте автомобиль"><p>Маршрут рассчитывается по габаритам и массе машины.</p>
       <Link className="button primary" href="/carrier/fleet/new">Добавить автомобиль</Link></EmptyState></Card>;
   }
-  return <TripForm vehicles={vehicles} initial={initial} />;
+  return <TripForm key={initial?.etag} vehicles={vehicles} initial={initial} onReload={reload} />;
 }
 
-function TripForm({ vehicles, initial }: { vehicles: Vehicle[]; initial?: LoadedTrip }) {
+function TripForm({ vehicles, initial, onReload }: { vehicles: Vehicle[]; initial?: LoadedTrip; onReload: () => void }) {
   const router = useRouter();
   const commandKey = useCommandKey();
-  const [form, setForm] = useState(() => initial ? toForm(initial.trip) : emptyTrip(vehicles.length === 1 ? vehicles[0].id : ""));
-  const { formRef, errors, hasInvalid, check, reject } = useFormErrors(form, validateTrip);
-  const [etag, setEtag] = useState(initial?.etag);
+  const [baseline] = useState(() => initial ? toForm(initial.trip) : emptyTrip(vehicles.length === 1 ? vehicles[0].id : ""));
+  const [openedAt] = useState(Date.now);
+  const [form, setForm] = useState(baseline);
+  const { formRef, errors, hasInvalid, check, reject } = useFormErrors(form, value => validateTrip(value, initial && baseline));
+  const [stale, setStale] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
   const id = initial?.trip.id;
   const { stops } = form;
   const last = stops.length - 1;
+  const trip = initial?.trip;
+  const active = trip?.state === "Active";
+  const committed = !!trip?.commitments.length;
+  const fixedEnd = !!trip?.primaryOrderId;
+  const cutoff = openedAt + Number(trip?.input.frozenHorizonSeconds ?? 0) * 1000;
+  const fixedStops = new Set<string>();
+  let restCutoff = cutoff;
+  if (active) {
+    fixedStops.add(trip.input.stops[0].id!);
+    for (const item of trip.plan?.stops ?? []) {
+      if (item.stop.state === "Pending" && Date.parse(item.arrival) > cutoff) break;
+      fixedStops.add(item.stop.id);
+      restCutoff = Math.max(restCutoff, Date.parse(item.departure));
+    }
+  }
+  const fixedRests = new Set(active ? baseline.unavailable.filter((_, index) =>
+    Date.parse(trip.input.unavailable[index].start) < restCutoff).map(item => item.key) : []);
+  const locked = (stop: StopForm) => !!stop.id && fixedStops.has(stop.id);
   const change = (value: Partial<TripFormValue>) => setForm(current => ({ ...current, ...value }));
   const setStop = (key: string, value: Partial<StopForm>) =>
     setForm(current => ({ ...current, stops: current.stops.map(stop => stop.key === key ? { ...stop, ...value } : stop) }));
@@ -64,36 +84,26 @@ function TripForm({ vehicles, initial }: { vehicles: Vehicle[]; initial?: Loaded
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFailure(undefined);
-    if (!check()) return;
+    if (busy || stale || !check()) return;
     setBusy(true);
     try {
-      const body = toBody(form);
-      const original = initial && toBody(toForm(initial.trip));
-      const { searchRadiusKm, ...otherFields } = body;
-      const radiusChanged = searchRadiusKm !== original?.searchRadiusKm;
+      const body = trip ? editBody(form, baseline, trip.input, fixedStops) : toBody(form);
       const { data } = readApiResponse(id
-        ? original && radiusChanged &&
-          JSON.stringify({ ...body, searchRadiusKm: original.searchRadiusKm }) === JSON.stringify(original)
-          ? await api.PATCH("/api/v1/trips/{id}/search-radius", {
-            params: { path: { id }, header: { "If-Match": etag! } }, body: { searchRadiusKm: Number(searchRadiusKm) },
-          })
-          : await api.PATCH("/api/v1/trips/{id}", {
-            params: { path: { id }, header: { "If-Match": etag! } }, body: radiusChanged ? body : otherFields,
-          })
+        ? await api.PATCH("/api/v1/trips/{id}", {
+          params: { path: { id }, header: { "If-Match": initial.etag } }, body,
+        })
         : await api.POST("/api/v1/trips", { params: { header: commandHeaders(commandKey(body)) }, body }));
       router.push(`/carrier/trips/${data!.id}`);
     } catch (error) {
       setBusy(false);
       if (id && isStale(error)) {
-        try {
-          setEtag((await loadTrip(id)).etag);
-          setFailure("Рейс изменили в другом окне. Проверьте значения и сохраните ещё раз, чтобы заменить их.");
-        } catch (reload) {
-          setFailure(errorMessage(reload));
-        }
+        setStale(true);
+        setFailure("Рейс уже изменился. Загрузите актуальные данные перед повторным редактированием.");
       } else {
         reject(Object.fromEntries(fieldErrors(error).map(field => [field, "Сервер не принял это значение."])));
-        setFailure(tripFailure(error, { StateConflict: "Автомобиль отключён или рейс уже начат. Проверьте их состояние." }));
+        setFailure(tripFailure(error, { StateConflict: active
+          ? "Изменение затрагивает выполненную или защищённую часть маршрута. Проверьте остановки и перерывы."
+          : "Изменение недоступно при текущем состоянии рейса, автомобиля или заказов." }));
       }
     }
   }
@@ -101,16 +111,27 @@ function TripForm({ vehicles, initial }: { vehicles: Vehicle[]; initial?: Loaded
   return <form ref={formRef} className="cargo-form" onSubmit={submit} noValidate>
     <Card className="panel form" role="group" aria-labelledby="vehicle-title">
       <h2 id="vehicle-title">Автомобиль</h2>
-      <VehicleField vehicles={vehicles} value={form.vehicleId} error={errors.vehicleId}
-        onChange={vehicleId => change({ vehicleId })} />
+      <fieldset disabled={active || committed}>
+        <VehicleField vehicles={vehicles} value={form.vehicleId} error={errors.vehicleId}
+          onChange={vehicleId => change({ vehicleId })} />
+      </fieldset>
+      {(active || committed) && <p className="muted text-small">{active
+        ? "После начала рейса автомобиль закреплён." : "Автомобиль закреплён в подтверждённых заказах."}</p>}
       {gaps.length > 0 && <p className="notice tone-warning">Рейс сохранится, но маршрут не построится. В <Link href={`/carrier/fleet/${form.vehicleId}/edit`}>данных машины</Link> нужно: {gaps.join(", ")}.</p>}
     </Card>
+    {committed && <Card className="panel form">
+      <h2>Остановки по заказам</h2>
+      <p className="muted text-small">Адреса, очередность и временные окна погрузки и выгрузки закреплены в подтверждённых заказах.</p>
+      <ul>{trip?.plan?.stops.filter(item => item.stop.orderId).map(({ stop }) =>
+        <li key={stop.id}>{stopKinds[stop.kind]} · {stop.visit.place.displayAddress}</li>)}</ul>
+    </Card>}
     {stops.map((stop, index) => <StopFields key={stop.key} path={`stops[${index}].visit`} value={stop} errors={errors}
+      locked={locked(stop)} fixedPlace={index === last && fixedEnd}
       number={index + 1} onChange={value => setStop(stop.key, value)}
       actions={index > 0 && index < last && <div className="header-actions">
-        <IconButton label={`Поднять остановку ${index + 1}`} disabled={index === 1} onClick={() => swap(index - 1)}><ArrowUp size={16} aria-hidden /></IconButton>
-        <IconButton label={`Опустить остановку ${index + 1}`} disabled={index === last - 1} onClick={() => swap(index)}><ArrowDown size={16} aria-hidden /></IconButton>
-        <IconButton label={`Удалить остановку ${index + 1}`} onClick={() => change({ stops: stops.filter(item => item.key !== stop.key) })}><Trash2 size={16} aria-hidden /></IconButton>
+        <IconButton label={`Поднять остановку ${index + 1}`} disabled={index === 1 || locked(stop) || locked(stops[index - 1])} onClick={() => swap(index - 1)}><ArrowUp size={16} aria-hidden /></IconButton>
+        <IconButton label={`Опустить остановку ${index + 1}`} disabled={index === last - 1 || locked(stop) || locked(stops[index + 1])} onClick={() => swap(index)}><ArrowDown size={16} aria-hidden /></IconButton>
+        <IconButton label={`Удалить остановку ${index + 1}`} disabled={locked(stop)} onClick={() => change({ stops: stops.filter(item => item.key !== stop.key) })}><Trash2 size={16} aria-hidden /></IconButton>
       </div>}>
       {index === 0 && <TripDateField name="departure" label="Выезд" zone={stop.timeZoneId}
         error={errors.departure} value={form.departure} onChange={departure => change({ departure })} />}
@@ -119,44 +140,44 @@ function TripForm({ vehicles, initial }: { vehicles: Vehicle[]; initial?: Loaded
     </StopFields>)}
     <div className="form-actions">
       {([["Waypoint", "Добавить остановку", MapPin], ["Break", "Добавить отдых", Coffee]] as const).map(([kind, label, Icon]) =>
-        <Button key={kind} variant="secondary" disabled={stops.length >= MAX_STOPS}
+        <Button key={kind} variant="secondary" disabled={stops.length + (trip?.commitments.length ?? 0) * 2 >= MAX_STOPS || locked(stops[last])}
           onClick={() => change({ stops: [...stops.slice(0, -1), emptyStop(kind), stops[last]] })}><Icon size={16} aria-hidden />{label}</Button>)}
     </div>
-    <RestFields zone={stops[0].timeZoneId} unavailable={form.unavailable} errors={errors}
+    <RestFields zone={stops[0].timeZoneId} unavailable={form.unavailable} errors={errors} fixedRests={fixedRests}
       onChange={unavailable => change({ unavailable })} />
-    <Card className="panel form" role="group" aria-labelledby="matching-title">
-      <div><h2 id="matching-title">Попутные грузы</h2><p className="muted text-small">Насколько можно отклониться от маршрута ради груза</p></div>
-      <SearchRadiusField value={form.searchRadiusKm} error={errors.searchRadiusKm}
-        onChange={searchRadiusKm => change({ searchRadiusKm })} />
-      <div className="form-row">
-        {([["maxExtraMeters", "extraKm", "Крюк до, км"], ["maxExtraSeconds", "extraMinutes", "Лишнее время до, мин"], ["frozenHorizonSeconds", "frozenMinutes", "Не менять ближайшие, мин"]] as const).map(([path, name, label]) =>
-          <FormField key={path} id={path} label={label} error={errors[path]}>
-            {props => <Input {...props} inputMode="decimal" value={form[name]} onChange={event => change({ [name]: event.target.value })} />}
-          </FormField>)}
-      </div>
+    <SearchSettingsFields value={form} errors={errors} onChange={change} />
+    <Card className="panel form">
       <CostFields costs={form.costs} errors={errors} onChange={costs => change({ costs })} />
     </Card>
     {(failure || hasInvalid) && <p className="notice tone-danger" role="alert">{hasInvalid ? "Проверьте заполненные поля." : failure}</p>}
     <div className="form-actions">
-      <Button type="submit" loading={busy}>Сохранить</Button>
+      <Button type="submit" loading={busy} disabled={stale}>Сохранить</Button>
+      {stale && <Button variant="secondary" onClick={onReload}>Загрузить актуальный рейс</Button>}
       <Link className="button secondary" href={id ? `/carrier/trips/${id}` : "/carrier/trips"}>Отмена</Link>
     </div>
   </form>;
 }
 
-function StopFields({ path, number, value, errors, actions, children, onChange }: {
+function StopFields({ path, number, value, errors, actions, children, onChange, locked, fixedPlace }: {
   path: string; number: number; value: StopForm; errors: FormErrors; actions: ReactNode; children: ReactNode;
-  onChange: (change: Partial<StopForm>) => void;
+  onChange: (change: Partial<StopForm>) => void; locked: boolean; fixedPlace: boolean;
 }) {
   const inner = value.kind !== "Start" && value.kind !== "End";
   return <Card className="panel form" role="group" aria-labelledby={`${path}-title`}>
     <div className="row-between"><h2 id={`${path}-title`}><span className="stop-number">{number}</span>{stopKinds[value.kind]}</h2>{actions}</div>
-    <AddressField path={path} value={value} error={errors[`${path}.place.displayAddress`]} onChange={onChange} />
-    {children}
-    {inner && <FormField id={`${path}.serviceSeconds`} label={value.kind === "Break" ? "Сколько отдыхаете, мин" : "Сколько стоите, мин"} error={errors[`${path}.serviceSeconds`]}>
-      {props => <Input {...props} className="short" inputMode="numeric" value={value.serviceMinutes} onChange={event => onChange({ serviceMinutes: event.target.value })} />}
-    </FormField>}
-    {(inner || value.windowed) && <Checkbox label="Нужно быть здесь в определённое время" checked={value.windowed} onChange={event => onChange({ windowed: event.target.checked })} />}
-    {value.windowed && <PeriodFields path={`${path}.window`} labels={["Не раньше", "Уехать не позже"]} value={value} error={errors[`${path}.window`]} onChange={onChange} />}
+    {locked && <p className="muted text-small">{value.kind === "Start"
+      ? "Место и время выезда закреплены после начала рейса." : "Остановка выполнена или находится в защитном интервале."}</p>}
+    {fixedPlace && <p className="muted text-small">Финиш совпадает с точкой выгрузки основного груза.</p>}
+    <fieldset className="form" disabled={locked}>
+      <fieldset className="form" disabled={fixedPlace}>
+        <AddressField path={path} value={value} error={errors[`${path}.place.displayAddress`]} onChange={onChange} />
+      </fieldset>
+      {children}
+      {inner && <FormField id={`${path}.serviceSeconds`} label={value.kind === "Break" ? "Сколько отдыхаете, мин" : "Сколько стоите, мин"} error={errors[`${path}.serviceSeconds`]}>
+        {props => <Input {...props} className="short" inputMode="numeric" value={value.serviceMinutes} onChange={event => onChange({ serviceMinutes: event.target.value })} />}
+      </FormField>}
+      {(inner || value.windowed) && <Checkbox label="Нужно быть здесь в определённое время" checked={value.windowed} onChange={event => onChange({ windowed: event.target.checked })} />}
+      {value.windowed && <PeriodFields path={`${path}.window`} labels={["Не раньше", "Уехать не позже"]} value={value} error={errors[`${path}.window`]} onChange={onChange} />}
+    </fieldset>
   </Card>;
 }

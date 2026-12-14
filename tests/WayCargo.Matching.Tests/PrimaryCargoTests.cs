@@ -17,6 +17,40 @@ namespace WayCargo.Matching.Tests;
 public sealed class PrimaryCargoTests
 {
     [Theory]
+    [InlineData(0, 0, 0, 0)]
+    [InlineData(501, 0, 0, 0)]
+    [InlineData(25, 10_000_001, 0, 0)]
+    [InlineData(25, 0, 604_801, 0)]
+    [InlineData(25, 0, 0, -1)]
+    public async Task RejectsInvalidTripSettingsBeforePlanning(int radius, long meters, long seconds, long frozen)
+    {
+        var fixture = new Fixture();
+        var request = fixture.Request with { SearchSettings = new(radius, meters, seconds, frozen) };
+        var failure = await Assert.ThrowsAsync<ContractFailure>(() =>
+            fixture.Service().CalculateAsync(Fixture.Driver, request, "invalid-settings", default));
+        Assert.Equal(ErrorCodes.InvalidInput, failure.Code);
+        Assert.Equal(0, fixture.PlannerCalls);
+    }
+
+    [Fact]
+    public async Task TripSettingsSurviveReplayAndPendingRecalculation()
+    {
+        var fixture = new Fixture();
+        var service = fixture.Service();
+        var settings = new TripSearchSettings(500, 90_000, 900, 0);
+        var request = fixture.Request with { SearchSettings = settings };
+        var result = await service.CalculateAsync(Fixture.Driver, request, "settings", default);
+        Assert.Equal(settings, result.Request.SearchSettings);
+        Assert.Equal(result, await service.CalculateAsync(Fixture.Driver, request, "settings", default));
+        var recalculated = await service.RecalculateAsync(result, default);
+        Assert.Equal(settings, recalculated.Request.SearchSettings);
+        Assert.Equal(result.Terms.TermsHash, recalculated.Terms.TermsHash);
+        var changed = await Assert.ThrowsAsync<ContractFailure>(() =>
+            service.CalculateAsync(Fixture.Driver, fixture.Request, "settings", default));
+        Assert.Equal(ErrorCodes.StateConflict, changed.Code);
+    }
+
+    [Theory]
     [InlineData("Heavy", ErrorCodes.ProvenInfeasible)]
     [InlineData("Oversize", ErrorCodes.ProvenInfeasible)]
     [InlineData("Incompatible", ErrorCodes.ProvenInfeasible)]

@@ -12,8 +12,10 @@ namespace WayCargo.Trips.Domain;
 
 public sealed record StopInput(Guid? Id, StopKind Kind, Visit Visit);
 public sealed record TripInput(Guid VehicleId, DateTimeOffset Departure, DateTimeOffset LatestEnd,
-    ImmutableArray<StopInput> Stops, ImmutableArray<Window> Unavailable, long MaxExtraMeters = 50_000,
-    long MaxExtraSeconds = 7_200, long FrozenHorizonSeconds = 1_800, CostProfile? Costs = null)
+    ImmutableArray<StopInput> Stops, ImmutableArray<Window> Unavailable,
+    long MaxExtraMeters = TripSearchSettings.DefaultExtraMeters,
+    long MaxExtraSeconds = TripSearchSettings.DefaultExtraSeconds,
+    long FrozenHorizonSeconds = TripSearchSettings.DefaultFrozenSeconds, CostProfile? Costs = null)
 {
     private readonly int? searchRadiusKm;
 
@@ -25,6 +27,9 @@ public sealed record TripInput(Guid VehicleId, DateTimeOffset Departure, DateTim
 
     [JsonIgnore]
     public bool HasSearchRadius => searchRadiusKm.HasValue;
+
+    public TripSearchSettings GetSearchSettings() =>
+        new(SearchRadiusKm, MaxExtraMeters, MaxExtraSeconds, FrozenHorizonSeconds);
 }
 public sealed record OperationalBase(Point Location, DateTimeOffset At);
 public sealed record Commitment(Guid OrderId, CargoSnapshot Cargo);
@@ -65,9 +70,11 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
             plan.Route.Legs[^1] != new Leg(0, 0) || plan.Stops[^1].Departure != plan.Stops[2].Departure)
             throw new ContractFailure(ErrorCodes.StateConflict, initial.TripId);
 
+        var settings = initial.SearchSettings ?? new();
         var input = new TripInput(initial.VehicleId, initial.Departure, initial.LatestEnd,
             [new(start.Id, StopKind.Start, start.Visit), new(end.Id, StopKind.End, end.Visit)], initial.Unavailable,
-            Costs: initial.Costs);
+            settings.MaxExtraMeters, settings.MaxExtraSeconds, settings.FrozenHorizonSeconds, initial.Costs)
+        { SearchRadiusKm = settings.SearchRadiusKm };
         var anchored = plan with
         {
             Stops = [.. plan.Stops.Select(item => item.Stop.CargoId is null
@@ -87,14 +94,35 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
 
     public Trip Edit(TripInput input)
     {
-        Require(State is TripState.Draft or TripState.Planned && Commitments.IsEmpty);
-        return Next() with { Input = Normalize(input, Input) };
+        Require(State is TripState.Draft or TripState.Planned or TripState.Active);
+        var next = Normalize(input, Input);
+        if (State == TripState.Active || !Commitments.IsEmpty)
+        {
+            Require(next.VehicleId == VehicleId && next.Stops[0].Id == Input.Stops[0].Id &&
+                next.Stops[^1].Id == Input.Stops[^1].Id);
+        }
+        if (State == TripState.Active)
+        {
+            Require(next.Departure == Input.Departure && next.Stops[0] == Input.Stops[0]);
+        }
+        if (PrimaryOrderId.HasValue)
+        {
+            Require(next.Stops[^1].Visit.Place == Input.Stops[^1].Visit.Place &&
+                next.Stops[^1].Visit.ServiceSeconds == Input.Stops[^1].Visit.ServiceSeconds);
+        }
+        return HasSameItinerary(next) && next.GetSearchSettings() == Input.GetSearchSettings() &&
+            next.Costs == (Input.Costs ?? new(null, null, null, null, null))
+            ? this : Next() with { Input = next };
     }
+
+    public bool HasSameItinerary(TripInput input) =>
+        Input.VehicleId == input.VehicleId && Input.Departure == input.Departure && Input.LatestEnd == input.LatestEnd &&
+        Input.Stops.SequenceEqual(input.Stops) && Input.Unavailable.SequenceEqual(input.Unavailable);
 
     public Trip ChangeSearchRadius(int radiusKm)
     {
         Require(State is TripState.Draft or TripState.Planned or TripState.Active);
-        ValidateSearchRadius(radiusKm);
+        (Input.GetSearchSettings() with { SearchRadiusKm = radiusKm }).Validate();
         return radiusKm == Input.SearchRadiusKm
             ? this
             : Next() with { Input = Input with { SearchRadiusKm = radiusKm } };
@@ -201,13 +229,11 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
     private static TripInput Normalize(TripInput input, TripInput? previous)
     {
         var radiusKm = input.HasSearchRadius ? input.SearchRadiusKm : previous?.SearchRadiusKm ?? TripSearchRadius.DefaultKm;
-        ValidateSearchRadius(radiusKm);
+        (input.GetSearchSettings() with { SearchRadiusKm = radiusKm }).Validate();
         if (input.VehicleId == Guid.Empty || !ValidWindow(new(input.Departure, input.LatestEnd)) ||
             input.LatestEnd - input.Departure > TimeSpan.FromDays(365) ||
             input.Stops.IsDefault || input.Stops.Length is < 2 or > 50 ||
             input.Unavailable.IsDefault || input.Unavailable.Length > 100 ||
-            input.MaxExtraMeters is < 0 or > 10_000_000 ||
-            input.MaxExtraSeconds is < 0 or > 604_800 || input.FrozenHorizonSeconds is < 0 or > 604_800 ||
             input.Stops.Any(stop => stop is null || !ValidVisit(stop.Visit)) ||
             input.Stops[0].Kind != StopKind.Start || input.Stops[^1].Kind != StopKind.End ||
             input.Stops.Skip(1).SkipLast(1).Any(stop => stop.Kind is not (StopKind.Waypoint or StopKind.Break)) ||
@@ -241,14 +267,6 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
             Costs = costs,
             SearchRadiusKm = radiusKm
         };
-    }
-
-    private static void ValidateSearchRadius(int radiusKm)
-    {
-        if (radiusKm is < TripSearchRadius.MinimumKm or > TripSearchRadius.MaximumKm)
-        {
-            throw new ContractFailure(ErrorCodes.InvalidInput);
-        }
     }
 
     private static bool ValidWindow(Window window) => window.Start.Offset == TimeSpan.Zero &&

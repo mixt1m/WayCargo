@@ -40,8 +40,7 @@ export const costLabels: Record<CostName, string> = {
 };
 const costNames = Object.keys(costLabels) as CostName[];
 
-// Confirmed orders fix the route, so only a trip without them can be changed or cancelled.
-export const isChangeable = (trip: Trip) => (trip.state === "Draft" || trip.state === "Planned") && trip.commitments.length === 0;
+export const isChangeable = (trip: Trip) => trip.state === "Draft" || trip.state === "Planned" || trip.state === "Active";
 export const nextStop = (trip: Trip) => trip.plan?.stops.find(({ stop }) => stop.state !== "Completed");
 export const completedStops = (trip: Trip) => trip.plan?.stops.filter(({ stop }) => stop.state === "Completed").length ?? 0;
 
@@ -66,9 +65,8 @@ export type RestForm = { key: string; start: string; end: string };
 export type JourneyFormValue = {
   vehicleId: string; departure: string; latestEnd: string; unavailable: RestForm[]; costs: Record<CostName, string>;
 };
-export type TripFormValue = JourneyFormValue & {
-  stops: StopForm[]; searchRadiusKm: string; extraKm: string; extraMinutes: string; frozenMinutes: string;
-};
+export type SearchFormValue = { searchRadiusKm: string; extraKm: string; extraMinutes: string; frozenMinutes: string };
+export type TripFormValue = JourneyFormValue & SearchFormValue & { stops: StopForm[] };
 
 export const emptyStop = (kind: StopKind): StopForm => ({
   ...emptyPlace, key: crypto.randomUUID(), id: null, kind, windowed: false, start: "", end: "",
@@ -81,9 +79,12 @@ export const emptyJourney = (vehicleId = ""): JourneyFormValue => ({
   costs: { litersPer100Km: "", rubPerLiter: "", operatingRubPerKm: "", drivingRubPerHour: "", serviceWaitRubPerHour: "" },
 });
 
-export const emptyTrip = (vehicleId = ""): TripFormValue => ({
-  ...emptyJourney(vehicleId), stops: [emptyStop("Start"), emptyStop("End")],
+export const defaultSearchSettings: SearchFormValue = {
   searchRadiusKm: String(DEFAULT_SEARCH_RADIUS_KM), extraKm: "50", extraMinutes: "120", frozenMinutes: "30",
+};
+
+export const emptyTrip = (vehicleId = ""): TripFormValue => ({
+  ...emptyJourney(vehicleId), ...defaultSearchSettings, stops: [emptyStop("Start"), emptyStop("End")],
 });
 
 const minutes = (seconds: string) => String(Math.round(Number(seconds) / 60));
@@ -119,7 +120,8 @@ function interval(form: Interval, timeZone: string): Interval | undefined {
 const journeyTime = ({ departure, latestEnd }: JourneyFormValue, zone: string, endZone: string) =>
   ({ departure: fromLocalInput(departure, zone), latestEnd: fromLocalInput(latestEnd, endZone) });
 
-export function validateJourney(form: JourneyFormValue, zone: string, endZone: string): FormErrors {
+export function validateJourney(form: JourneyFormValue, zone: string, endZone: string,
+  previousCosts?: JourneyFormValue["costs"]): FormErrors {
   const errors: FormErrors = {};
   if (!form.vehicleId) errors.vehicleId = "Выберите автомобиль.";
   const { departure, latestEnd } = journeyTime(form, zone, endZone);
@@ -136,15 +138,23 @@ export function validateJourney(form: JourneyFormValue, zone: string, endZone: s
   });
 
   for (const name of costNames) {
-    if (form.costs[name].trim() && !decimal(form.costs[name], 2, 0, 1e9)) errors[`costs.${name}`] = "Число не меньше нуля, до двух знаков после запятой.";
+    if (form.costs[name] !== previousCosts?.[name] && form.costs[name].trim() && !decimal(form.costs[name], 2, 0, 1e9)) {
+      errors[`costs.${name}`] = "Число не меньше нуля, до двух знаков после запятой.";
+    }
   }
   return errors;
 }
 
-export function validateTrip(form: TripFormValue): FormErrors {
+export function validateTrip(form: TripFormValue, baseline?: TripFormValue): FormErrors {
   const zone = form.stops[0].timeZoneId;
   const endZone = form.stops.at(-1)!.timeZoneId;
-  const errors = validateJourney(form, zone, endZone);
+  const errors = validateJourney(form, zone, endZone, baseline?.costs);
+  if (baseline && form.stops === baseline.stops && form.unavailable === baseline.unavailable &&
+    form.departure === baseline.departure && form.latestEnd === baseline.latestEnd && form.vehicleId === baseline.vehicleId) {
+    // The edit request reuses the saved itinerary, whose precision can exceed that of the form.
+    return { ...Object.fromEntries(Object.entries(errors).filter(([key]) => key.startsWith("costs."))),
+      ...validateSearchSettings(form) };
+  }
   const { departure, latestEnd } = journeyTime(form, zone, endZone);
   const inTrip = !errors.departure && !errors.latestEnd;
 
@@ -152,7 +162,9 @@ export function validateTrip(form: TripFormValue): FormErrors {
     const path = `stops[${index}].visit`;
     const place = placeError(stop);
     if (place) errors[`${path}.place.displayAddress`] = place;
-    if (!integer(stop.serviceMinutes, stop.kind === "Break" ? 1 : 0, MAX_MINUTES)) {
+    const previous = baseline?.stops.find(item => item.key === stop.key);
+    if ((stop.serviceMinutes !== previous?.serviceMinutes || stop.kind !== previous?.kind) &&
+      !integer(stop.serviceMinutes, stop.kind === "Break" ? 1 : 0, MAX_MINUTES)) {
       errors[`${path}.serviceSeconds`] = `Целое число минут, от ${stop.kind === "Break" ? 1 : 0} до ${MAX_MINUTES}.`;
     }
     if (!stop.windowed) return;
@@ -161,6 +173,11 @@ export function validateTrip(form: TripFormValue): FormErrors {
     else if (inTrip && (window.end <= departure! || window.start >= latestEnd!)) errors[`${path}.window`] = "Это время не попадает в рейс.";
   });
 
+  return { ...errors, ...validateSearchSettings(form) };
+}
+
+export function validateSearchSettings(form: SearchFormValue): FormErrors {
+  const errors: FormErrors = {};
   const radiusError = searchRadiusError(form.searchRadiusKm);
   if (radiusError) errors.searchRadiusKm = radiusError;
   if (!decimal(form.extraKm, 3, 0, 10_000)) errors.maxExtraMeters = "От 0 до 10 000 км.";
@@ -179,6 +196,14 @@ export function journeyBody(form: JourneyFormValue, zone: string, endZone: strin
   };
 }
 
+export function searchSettingsBody(form: SearchFormValue) {
+  return {
+    searchRadiusKm: Number(form.searchRadiusKm),
+    maxExtraMeters: String(Math.round(Number(normalize(form.extraKm)) * 1000)),
+    maxExtraSeconds: seconds(form.extraMinutes), frozenHorizonSeconds: seconds(form.frozenMinutes),
+  };
+}
+
 export function toBody(form: TripFormValue): Schemas["TripInput"] {
   const journey = journeyBody(form, form.stops[0].timeZoneId, form.stops.at(-1)!.timeZoneId);
   const { departure, latestEnd } = journey;
@@ -190,8 +215,45 @@ export function toBody(form: TripFormValue): Schemas["TripInput"] {
         window: stop.windowed ? interval(stop, stop.timeZoneId)! : { start: departure, end: latestEnd },
       },
     })),
-    searchRadiusKm: Number(form.searchRadiusKm),
-    maxExtraMeters: String(Math.round(Number(normalize(form.extraKm)) * 1000)),
-    maxExtraSeconds: seconds(form.extraMinutes), frozenHorizonSeconds: seconds(form.frozenMinutes),
+    ...searchSettingsBody(form),
   };
+}
+
+// Date controls show minutes. Reuse unchanged wire values, including seconds and coordinate precision.
+export function editBody(form: TripFormValue, baseline: TripFormValue, input: Trip["input"],
+  fixedStops: Set<string>): Schemas["TripInput"] {
+  const body = toBody(form);
+  const equal = (first: unknown, second: unknown) => JSON.stringify(first) === JSON.stringify(second);
+  const sameStartZone = form.stops[0].timeZoneId === baseline.stops[0].timeZoneId;
+  const sameEndZone = form.stops.at(-1)?.timeZoneId === baseline.stops.at(-1)?.timeZoneId;
+  if (sameStartZone && form.departure === baseline.departure) body.departure = input.departure;
+  if (sameEndZone && form.latestEnd === baseline.latestEnd) body.latestEnd = input.latestEnd;
+  body.unavailable = body.unavailable.map((rest, index) => {
+    const oldIndex = baseline.unavailable.findIndex(old => old.key === form.unavailable[index].key);
+    return sameStartZone && equal(form.unavailable[index], baseline.unavailable[oldIndex]) ? input.unavailable[oldIndex] : rest;
+  });
+  body.stops = body.stops.map((stop, index) => {
+    const oldIndex = baseline.stops.findIndex(old => old.key === form.stops[index].key);
+    if (oldIndex < 0) return { ...stop, visit: { ...stop.visit, window: form.stops[index].windowed
+      ? stop.visit.window : { start: body.departure, end: body.latestEnd } } };
+    const old = input.stops[oldIndex];
+    if (stop.id && fixedStops.has(stop.id)) return old;
+    const value = form.stops[index];
+    const before = baseline.stops[oldIndex];
+    return { ...stop, visit: {
+      place: equal(toPlace(value), toPlace(before)) ? old.visit.place : stop.visit.place,
+      window: !value.windowed ? { start: body.departure, end: body.latestEnd }
+        : value.timeZoneId === before.timeZoneId && value.windowed === before.windowed &&
+          value.start === before.start && value.end === before.end ? old.visit.window : stop.visit.window,
+      serviceSeconds: value.serviceMinutes === before.serviceMinutes ? old.visit.serviceSeconds : stop.visit.serviceSeconds,
+    } };
+  });
+  if (form.extraMinutes === baseline.extraMinutes) body.maxExtraSeconds = input.maxExtraSeconds;
+  if (form.frozenMinutes === baseline.frozenMinutes) body.frozenHorizonSeconds = input.frozenHorizonSeconds;
+  if (input.costs && body.costs) {
+    for (const name of costNames) {
+      if (form.costs[name] === baseline.costs[name]) body.costs[name] = input.costs[name];
+    }
+  } else if (equal(form.costs, baseline.costs)) body.costs = input.costs;
+  return body;
 }

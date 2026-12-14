@@ -28,17 +28,18 @@ export function TripDateField({ name, label, zone, value, error, onChange }: {
   </FormField>;
 }
 
-export function RestFields({ zone, unavailable, errors, onChange }: {
+export function RestFields({ zone, unavailable, errors, onChange, fixedRests }: {
   zone: string; unavailable: JourneyFormValue["unavailable"]; errors: FormErrors;
-  onChange: (value: JourneyFormValue["unavailable"]) => void;
+  onChange: (value: JourneyFormValue["unavailable"]) => void; fixedRests?: Set<string>;
 }) {
   return <Card className="panel form" role="group" aria-labelledby="rest-title">
       <div><h2 id="rest-title">Когда вы не едете</h2><p className="muted text-small">Сон и другие перерывы по часам. Время по старту, {timeZoneLabel(zone)}</p></div>
-      {unavailable.map((rest, index) => <div className="rest-row" key={rest.key}>
+      {!!fixedRests?.size && <p className="muted text-small">Прошедшие перерывы и перерывы в защитном интервале закреплены.</p>}
+      {unavailable.map((rest, index) => <fieldset className="rest-row" key={rest.key} disabled={fixedRests?.has(rest.key)}>
         <PeriodFields path={`unavailable[${index}]`} labels={[`Перерыв ${index + 1}, начало`, "Конец"]} value={rest}
           error={errors[`unavailable[${index}]`]} onChange={value => onChange(unavailable.map(item => item.key === rest.key ? { ...item, ...value } : item))} />
         <IconButton label={`Удалить перерыв ${index + 1}`} onClick={() => onChange(unavailable.filter(item => item.key !== rest.key))}><Trash2 size={16} aria-hidden /></IconButton>
-      </div>)}
+      </fieldset>)}
       <Button variant="secondary" disabled={unavailable.length >= 100} onClick={() => onChange([...unavailable, emptyRest()])}><Plus size={16} aria-hidden />Добавить перерыв</Button>
     </Card>;
 }

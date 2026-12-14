@@ -1,7 +1,10 @@
+using System.Collections.Immutable;
+
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.Documents.Contracts.V1;
 using WayCargo.Fleet.Contracts.V1;
 using WayCargo.Identity.Contracts.V1;
+using WayCargo.Routing.Contracts.V1;
 using WayCargo.Trips.Contracts.V1;
 using WayCargo.Trips.Domain;
 
@@ -55,21 +58,13 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
                 command.SearchRadiusKm ?? throw new ContractFailure(ErrorCodes.InvalidInput)),
             _ => current!
         };
-        bool radiusOnly = command.Action == TripAction.ChangeSearchRadius ||
-            command.Action == TripAction.Edit && command.Input!.HasSearchRadius &&
-            fingerprint.Sha256(edited.Input with { SearchRadiusKm = current!.Input.SearchRadiusKm }) ==
-            fingerprint.Sha256(current.Input);
-        if (radiusOnly)
-        {
-            edited = current!.ChangeSearchRadius(edited.Input.SearchRadiusKm);
-        }
-
-        bool editPlanned = !radiusOnly && command.Action == TripAction.Edit && edited.State == TripState.Planned;
-        bool calculate = command.Action is TripAction.Plan or TripAction.Replan || editPlanned;
-        bool needsVehicle = !radiusOnly && command.Action is (TripAction.Create or TripAction.Edit or TripAction.Plan or
-            TripAction.Replan or TripAction.Activate);
+        bool editItinerary = command.Action == TripAction.Edit && !current!.HasSameItinerary(edited.Input);
+        bool editPlan = editItinerary && edited.State is TripState.Planned or TripState.Active;
+        bool calculate = command.Action is TripAction.Plan or TripAction.Replan || editPlan;
+        bool needsVehicle = calculate || editItinerary || command.Action is TripAction.Create or TripAction.Activate;
         VehicleSpecSnapshot? vehicle = null;
         RoutePlanSnapshot? plan = null;
+        int protectedPrefix = 0;
         var planningTrip = edited;
         if (calculate)
         {
@@ -81,12 +76,25 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
             }
 
             vehicle = await OwnVehicleAsync(edited.VehicleId, driver, ReadMode.Snapshot, ct);
-            edited.Require(edited.Commitments.IsEmpty || edited.VehicleVersion == vehicle.Version);
+            bool preserveVehicleVersion = !edited.Commitments.IsEmpty || editPlan && edited.State == TripState.Active;
+            edited.Require(!preserveVehicleVersion || edited.VehicleVersion == vehicle.Version);
             await RequireEligibilityAsync(driver, vehicle.Id, ReadMode.Snapshot, ct);
-            var stops = !editPlanned && planningTrip.Plan is { } existing ? existing.Stops.Select(stop => stop.Stop) :
-                planningTrip.Input.Stops.Select(stop => new Stop(stop.Id!.Value, stop.Kind, StopState.Pending,
-                    null, null, stop.Visit, null));
-            plan = await planner.BuildAsync(planningTrip, vehicle, [.. stops], ct);
+            var stops = editPlan ? TripPlanEdit.Stops(current!, edited) : planningTrip.Plan is { } existing
+                ? [.. existing.Stops.Select(stop => stop.Stop)]
+                : planningTrip.Input.Stops.Select(stop => new Stop(stop.Id!.Value, stop.Kind, StopState.Pending,
+                    null, null, stop.Visit, null)).ToImmutableArray();
+            if (editPlan && edited.State == TripState.Active)
+            {
+                var now = await scope.UtcNowAsync(ct);
+                protectedPrefix = TripPlanEdit.ProtectedPrefix(current!, edited, now);
+                plan = await planner.EditActiveAsync(edited, vehicle, stops, protectedPrefix, now, ct);
+            }
+            else
+            {
+                plan = await planner.BuildAsync(planningTrip, vehicle, stops, ct);
+            }
+            if (editPlan && plan.Route.Territory == Territory.ForeignDetected)
+                throw new ContractFailure(ErrorCodes.NoRoute, edited.Id);
             plan = plan with { Capacity = TripPlanner.Capacity(plan, vehicle, edited.Commitments) };
         }
 
@@ -123,9 +131,14 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
             }
 
             var now = await scope.UtcNowAsync(token);
+            if (editPlan && edited.State == TripState.Active)
+            {
+                var prefix = TripPlanEdit.ProtectedPrefix(locked!, edited, now);
+                edited.Require(prefix <= protectedPrefix);
+            }
             var updated = command.Action switch
             {
-                TripAction.Edit when editPlanned => edited with { Plan = plan, VehicleVersion = lockedVehicle!.Version },
+                TripAction.Edit when editPlan => edited with { Plan = plan, VehicleVersion = lockedVehicle!.Version },
                 TripAction.Create or TripAction.Edit or TripAction.ChangeSearchRadius => edited,
                 TripAction.Plan => edited.WithPlan(plan!, lockedVehicle!.Version),
                 TripAction.Replan when edited.State == TripState.Active =>
@@ -150,15 +163,20 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
 
             var eventType = command.Action switch
             {
-                _ when radiusOnly && updated.Version != locked!.Version => TripsEventTypes.SearchRadiusChanged,
+                TripAction.ChangeSearchRadius when updated.Version != locked!.Version => TripsEventTypes.SearchRadiusChanged,
                 TripAction.Plan => TripsEventTypes.Planned,
                 TripAction.Activate => TripsEventTypes.Activated,
                 TripAction.Finish => TripsEventTypes.Completed,
                 TripAction.Cancel => TripsEventTypes.Cancelled,
                 TripAction.Replan or TripAction.CompleteStop => TripsEventTypes.PlanChanged,
-                TripAction.Edit when editPlanned => TripsEventTypes.PlanChanged,
-                TripAction.Edit when updated.Input.SearchRadiusKm != locked!.Input.SearchRadiusKm =>
+                TripAction.Edit when !editItinerary && updated.Version != locked!.Version &&
+                    updated.Input.SearchRadiusKm != locked.Input.SearchRadiusKm &&
+                    updated.Input.MaxExtraMeters == locked.Input.MaxExtraMeters &&
+                    updated.Input.MaxExtraSeconds == locked.Input.MaxExtraSeconds &&
+                    updated.Input.FrozenHorizonSeconds == locked.Input.FrozenHorizonSeconds &&
+                    updated.Input.Costs == locked.Input.Costs =>
                     TripsEventTypes.SearchRadiusChanged,
+                TripAction.Edit when updated.Version != locked!.Version => TripsEventTypes.PlanChanged,
                 _ => null
             };
             if (eventType is not null)

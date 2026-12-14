@@ -11,7 +11,8 @@ import { loadVehicles } from "@/features/fleet/fleet-api";
 import { vehicleTitle, type Vehicle } from "@/features/fleet/vehicle-model";
 import { CostFields, RestFields, TripDateField, VehicleField } from "@/features/trips/journey-fields";
 import { tripFailure } from "@/features/trips/trip-api";
-import { emptyJourney, journeyBody, validateJourney } from "@/features/trips/trip-model";
+import { SearchSettingsFields } from "@/features/trips/search-settings-fields";
+import { defaultSearchSettings, emptyJourney, journeyBody, searchSettingsBody, validateJourney, validateSearchSettings } from "@/features/trips/trip-model";
 import { emptyPlace, placeError, toPlace } from "@/lib/place";
 import { useFormErrors } from "@/lib/use-form-errors";
 import { calculatePrimary, type PrimaryCargoReceipt } from "./matching-api";
@@ -42,12 +43,12 @@ function PrimaryCargoForm({ cargoId, vehicles, deliveryZone }: {
   cargoId: string; vehicles: Vehicle[]; deliveryZone: string;
 }) {
   const [form, setForm] = useState(() => ({
-    ...emptyJourney(vehicles.length === 1 ? vehicles[0].id : ""), origin: emptyPlace,
+    ...emptyJourney(vehicles.length === 1 ? vehicles[0].id : ""), ...defaultSearchSettings, origin: emptyPlace,
   }));
   const zone = form.origin.timeZoneId;
   const vehicle = vehicles.find(item => item.id === form.vehicleId);
   const { formRef, errors, check, reject } = useFormErrors(form, value => {
-    const errors = validateJourney(value, value.origin.timeZoneId, deliveryZone);
+    const errors = { ...validateJourney(value, value.origin.timeZoneId, deliveryZone), ...validateSearchSettings(value) };
     const addressError = placeError(value.origin);
     if (addressError) errors["origin.place.displayAddress"] = addressError;
     return errors;
@@ -74,7 +75,8 @@ function PrimaryCargoForm({ cargoId, vehicles, deliveryZone }: {
     setBusy(true);
     setProblem(undefined);
     try {
-      const body = { ...journeyBody(form, zone, deliveryZone), origin: toPlace(form.origin), cargoId };
+      const body = { ...journeyBody(form, zone, deliveryZone), origin: toPlace(form.origin), cargoId,
+        searchSettings: searchSettingsBody(form) };
       const result = await calculatePrimary(body, commandKey({ body, revision: revision.current }), controller.signal);
       if (!controller.signal.aborted) setReceipt(result);
     } catch (error) {
@@ -116,6 +118,7 @@ function PrimaryCargoForm({ cargoId, vehicles, deliveryZone }: {
       </Card>
       <RestFields zone={zone} unavailable={form.unavailable} errors={errors}
         onChange={unavailable => change({ unavailable })} />
+      <SearchSettingsFields value={form} errors={errors} onChange={change} />
       <CostFields costs={form.costs} errors={errors} onChange={costs => change({ costs })} />
     </fieldset>
     <div className="form-actions">

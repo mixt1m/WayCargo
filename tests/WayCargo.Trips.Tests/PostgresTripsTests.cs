@@ -252,6 +252,85 @@ public sealed partial class PostgresTripsTests
     }
 
     [TripsPostgresFact]
+    public async Task ActiveEditPreservesHistoryAndRecalculatesOnlyTheUnprotectedSuffix()
+    {
+        await using var app = await StartAsync();
+        var ports = app.Services.GetRequiredService<TestPorts>();
+        ports.Now = TripTests.Start;
+        using var client = new HttpClient { BaseAddress = new(app.Urls.Single()) };
+        var spec = TripTests.Spec(ports.Vehicle) with { SearchRadiusKm = 200, MaxExtraMeters = 72_000 };
+        var waypoint = new StopInput(null, StopKind.Waypoint,
+            TripTests.VisitAt(55.5, 37.5, spec.Departure, spec.LatestEnd, 60));
+        using var create = await SendAsync(client, HttpMethod.Post, Trips, ports.Driver,
+            spec with { Stops = spec.Stops.Insert(1, waypoint) }, "edit-active");
+        var draft = await ReadAsync(create, HttpStatusCode.Created);
+        Assert.Equal(spec.GetSearchSettings(), draft.Input.GetSearchSettings());
+        var path = create.Headers.Location!.ToString();
+        await StatusAsync(client, HttpMethod.Post, path + "/plan", ports.Driver, HttpStatusCode.OK, "plan", 1);
+        await StatusAsync(client, HttpMethod.Post, path + "/activate", ports.Driver, HttpStatusCode.OK, "activate", 2);
+        using var started = await SendAsync(client, HttpMethod.Post, path + $"/stops/{draft.Input.Stops[0].Id}/complete",
+            ports.Driver, key: "start", version: 3);
+        var active = await ReadAsync(started, HttpStatusCode.OK);
+        var input = active.Input with { SearchRadiusKm = 300, MaxExtraSeconds = 600, Costs = new(0, null, 2, null, null) };
+        using var edit = await SendAsync(client, HttpMethod.Patch, path, ports.Driver, input, version: 4);
+        var edited = await ReadAsync(edit, HttpStatusCode.OK);
+        Assert.Equal(WireJson.Sha256(active.Plan), WireJson.Sha256(edited.Plan));
+        Assert.Equal(input.Costs, edited.Input.Costs);
+        Assert.Equal(1, ports.RouteCalls);
+        using var stale = await SendAsync(client, HttpMethod.Patch, path, ports.Driver, input, version: 4);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+
+        using var blocked = await SendAsync(client, HttpMethod.Patch, path, ports.Driver,
+            input with { Stops = input.Stops.RemoveAt(1), FrozenHorizonSeconds = 0 }, version: 5);
+        Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+        Assert.Equal(1, ports.RouteCalls);
+        var rest = new WayCargo.BuildingBlocks.Domain.Window(ports.Now.AddMinutes(40), ports.Now.AddMinutes(55));
+        using var suffix = await SendAsync(client, HttpMethod.Patch, path, ports.Driver,
+            input with { Unavailable = [rest] }, version: 5);
+        var rescheduled = await ReadAsync(suffix, HttpStatusCode.OK);
+        Assert.Equal(2, ports.RouteCalls);
+        Assert.Equal(edited.Plan!.Version + 1, rescheduled.Plan!.Version);
+        Assert.Equal(edited.Plan.Stops.Take(2), rescheduled.Plan.Stops.Take(2));
+        Assert.Equal(edited.Plan.Route.Lines[0].AsEnumerable(), rescheduled.Plan.Route.Lines[0].AsEnumerable());
+        Assert.Equal(rest.End.AddMinutes(20), rescheduled.Plan.Stops[^1].Arrival);
+    }
+
+    [TripsPostgresFact]
+    public async Task ReschedulingRejectsAnOverlapAndPreservesTheExistingReservation()
+    {
+        await using var app = await StartAsync();
+        var ports = app.Services.GetRequiredService<TestPorts>();
+        using var client = new HttpClient { BaseAddress = new(app.Urls.Single()) };
+        var firstInput = TripTests.Spec(ports.Vehicle);
+        var secondInput = firstInput with
+        {
+            Departure = firstInput.LatestEnd,
+            LatestEnd = firstInput.LatestEnd.AddHours(3),
+            Stops = [.. firstInput.Stops.Select(stop => stop with
+            {
+                Visit = stop.Visit with { Window = new(firstInput.LatestEnd, firstInput.LatestEnd.AddHours(3)) }
+            })]
+        };
+        var first = await CreateAndPlanAsync(firstInput, "first");
+        await CreateAndPlanAsync(secondInput, "second");
+        string path = $"{Trips}/{first.Id}";
+        using var overlap = await SendAsync(client, HttpMethod.Patch, path, ports.Driver,
+            first.Input with { LatestEnd = first.Input.LatestEnd.AddMinutes(1) }, version: first.Version);
+        Assert.Equal(HttpStatusCode.Conflict, overlap.StatusCode);
+        using var loaded = await SendAsync(client, HttpMethod.Get, path, ports.Driver);
+        Assert.Equal(WireJson.Sha256(first), WireJson.Sha256(await ReadAsync(loaded, HttpStatusCode.OK)));
+
+        async Task<Trip> CreateAndPlanAsync(TripInput input, string key)
+        {
+            using var created = await SendAsync(client, HttpMethod.Post, Trips, ports.Driver, input, key);
+            var draft = await ReadAsync(created, HttpStatusCode.Created);
+            using var planned = await SendAsync(client, HttpMethod.Post, $"{Trips}/{draft.Id}/plan",
+                ports.Driver, key: key, version: draft.Version);
+            return await ReadAsync(planned, HttpStatusCode.OK);
+        }
+    }
+
+    [TripsPostgresFact]
     public async Task ParallelPlanWritesCannotReserveTheSameVehicle()
     {
         await using var app = await StartAsync();

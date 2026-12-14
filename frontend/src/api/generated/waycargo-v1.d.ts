@@ -2305,6 +2305,7 @@ export interface components {
             /** Format: date-time */
             latestEnd: string;
             origin: components["schemas"]["Place"];
+            searchSettings?: null | components["schemas"]["TripSearchSettings"];
             unavailable: components["schemas"]["ImmutableArrayOfWindow"];
             /** Format: uuid */
             vehicleId: string;
@@ -2677,6 +2678,19 @@ export interface components {
         TripPage: {
             items: components["schemas"]["TripListItem"][];
             nextCursor: null | string;
+        };
+        TripSearchSettings: {
+            /** @default 1800 */
+            frozenHorizonSeconds: string;
+            /** @default 50000 */
+            maxExtraMeters: string;
+            /** @default 7200 */
+            maxExtraSeconds: string;
+            /**
+             * Format: int32
+             * @default 25
+             */
+            searchRadiusKm: number;
         };
         /** @enum {unknown} */
         TripState: "Draft" | "Planned" | "Active" | "Completed" | "Cancelled";

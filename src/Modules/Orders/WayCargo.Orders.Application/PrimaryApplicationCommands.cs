@@ -126,7 +126,8 @@ public sealed partial class ApplicationCommands
             await assignments.AssignAsync(terms.CargoId, load!.Version, orderId, token);
             await initialTrips.CreateAsync(new(tripId, orderId, terms.DriverId, terms.VehicleId, vehicle!.Version,
                 calculated.Request.Origin, calculated.Request.Departure, calculated.Request.LatestEnd,
-                calculated.Request.Unavailable, calculated.Request.Costs, calculated.ProposedRoute, calculated.Packing),
+                calculated.Request.Unavailable, calculated.Request.Costs, calculated.ProposedRoute, calculated.Packing,
+                calculated.Request.SearchSettings),
                 load, token);
             return await CompleteApprovalAsync(selected, approved, order, contenders, request, now, token);
         }, ct);

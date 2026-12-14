@@ -22,7 +22,8 @@ public interface IInitialTripPlanner
 
 public sealed record InitialTripAssignment(Guid TripId, Guid OrderId, Guid DriverId, Guid VehicleId,
     long VehicleVersion, Place Origin, DateTimeOffset Departure, DateTimeOffset LatestEnd,
-    ImmutableArray<Window> Unavailable, CostProfile? Costs, RoutePlanSnapshot Route, PackingPlan Packing);
+    ImmutableArray<Window> Unavailable, CostProfile? Costs, RoutePlanSnapshot Route, PackingPlan Packing,
+    TripSearchSettings? SearchSettings = null);
 
 public interface IInitialTripPort
 {

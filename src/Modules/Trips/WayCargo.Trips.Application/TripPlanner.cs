@@ -13,6 +13,38 @@ namespace WayCargo.Trips.Application;
 
 public sealed class TripPlanner(IRoutingProvider routing) : IInitialTripPlanner
 {
+    internal async Task<RoutePlanSnapshot> EditActiveAsync(Trip trip, VehicleSpecSnapshot vehicle,
+        ImmutableArray<Stop> stops, int prefix, DateTimeOffset now, CancellationToken ct)
+    {
+        var old = trip.Plan!;
+        trip.Require(prefix < stops.Length && stops.Take(prefix).SequenceEqual(old.Stops.Take(prefix).Select(item => item.Stop)));
+        if (prefix == 0)
+        {
+            var planned = await BuildAsync(trip, vehicle, stops, ct);
+            trip.Require(planned.Stops[0].Arrival >= now);
+            return planned;
+        }
+
+        var anchor = old.Stops[prefix - 1];
+        var start = anchor.Stop.ActualAt ?? anchor.Departure;
+        var location = anchor.Stop.Visit.Place.Location;
+        if (anchor.Stop.State == StopState.Completed && trip.Base is { } operationalBase && operationalBase.At >= start)
+        {
+            start = operationalBase.At;
+            location = operationalBase.Location;
+        }
+        if (start < now) start = now;
+        trip.Require(start < trip.Input.LatestEnd);
+        var origin = new Stop(Guid.Empty, StopKind.Start, StopState.Pending, null, null,
+            new(anchor.Stop.Visit.Place with { Location = location }, new(start, trip.Input.LatestEnd), 0), null);
+        var remaining = stops.Skip(prefix).Prepend(origin).ToImmutableArray();
+        var route = await routing.RouteLogicalStopsAsync(new([.. remaining.Select(stop => stop.Visit.Place.Location)],
+            Profile(vehicle)), ct);
+        var schedule = TripSchedule.Build(NextPlanVersion(old), remaining, route, start, trip.Input.LatestEnd,
+            trip.Input.Unavailable, []);
+        return JoinPrefix(old, route, schedule, prefix);
+    }
+
     public async Task<RoutePlanSnapshot> BuildAsync(VehicleSpecSnapshot vehicle, CargoSnapshot cargo,
         ImmutableArray<Stop> stops, Window interval, ImmutableArray<Window> unavailable, CancellationToken ct)
     {
@@ -77,29 +109,34 @@ public sealed class TripPlanner(IRoutingProvider routing) : IInitialTripPlanner
         }
         else if (completed > 0)
         {
-            var prefixLegs = old!.Route.Legs.Take(completed - 1);
-            var legs = prefixLegs.Concat(route.Legs).ToImmutableArray();
-            var territory = old.Route.Territory == Territory.ForeignDetected || route.Territory == Territory.ForeignDetected
-                ? Territory.ForeignDetected : old.Route.Territory == Territory.DomesticConfirmed &&
-                  route.Territory == Territory.DomesticConfirmed ? Territory.DomesticConfirmed : Territory.Unknown;
-            schedule = schedule with
-            {
-                Stops = [.. old.Stops.Take(completed), .. schedule.Stops.Skip(1)],
-                Route = route with
-                {
-                    Legs = legs,
-                    Lines = [.. old.Route.Lines.Take(completed - 1), .. route.Lines],
-                    Total = new(legs.Sum(leg => leg.DistanceMeters), legs.Sum(leg => leg.DrivingSeconds)),
-                    Territory = territory,
-                    HasFerry = Combine(old.Route.HasFerry, route.HasFerry),
-                    HasToll = Combine(old.Route.HasToll, route.HasToll),
-                    KnownTollCost = null,
-                    Warnings = [.. old.Route.Warnings.Concat(route.Warnings).Distinct(StringComparer.Ordinal)]
-                }
-            };
+            schedule = JoinPrefix(old!, route, schedule, completed);
         }
 
         return schedule;
+    }
+
+    private static RoutePlanSnapshot JoinPrefix(RoutePlanSnapshot old, RouteResult route,
+        RoutePlanSnapshot schedule, int count)
+    {
+        var legs = old.Route.Legs.Take(count - 1).Concat(route.Legs).ToImmutableArray();
+        var territory = old.Route.Territory == Territory.ForeignDetected || route.Territory == Territory.ForeignDetected
+            ? Territory.ForeignDetected : old.Route.Territory == Territory.DomesticConfirmed &&
+              route.Territory == Territory.DomesticConfirmed ? Territory.DomesticConfirmed : Territory.Unknown;
+        return schedule with
+        {
+            Stops = [.. old.Stops.Take(count), .. schedule.Stops.Skip(1)],
+            Route = route with
+            {
+                Legs = legs,
+                Lines = [.. old.Route.Lines.Take(count - 1), .. route.Lines],
+                Total = new(legs.Sum(leg => leg.DistanceMeters), legs.Sum(leg => leg.DrivingSeconds)),
+                Territory = territory,
+                HasFerry = Combine(old.Route.HasFerry, route.HasFerry),
+                HasToll = Combine(old.Route.HasToll, route.HasToll),
+                KnownTollCost = null,
+                Warnings = [.. old.Route.Warnings.Concat(route.Warnings).Distinct(StringComparer.Ordinal)]
+            }
+        };
     }
 
     public static ImmutableArray<LegCapacity> Capacity(RoutePlanSnapshot plan, VehicleSpecSnapshot vehicle,

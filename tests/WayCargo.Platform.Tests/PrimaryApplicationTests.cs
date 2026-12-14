@@ -64,6 +64,7 @@ public sealed partial class ApiCompositionTests
         using var remaining = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
         var saved = (await ReadAsync(remaining, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
         Assert.Equal(TripState.Planned, saved.State);
+        Assert.Equal(new TripSearchSettings(), saved.Input.GetSearchSettings());
         Assert.Equal(additionalOrderId, Assert.Single(saved.Commitments).OrderId);
         var affectedStops = saved.Plan!.Stops.Where(item => item.Stop.OrderId.HasValue).ToArray();
         Assert.Equal(2, affectedStops.Length);
@@ -248,8 +249,9 @@ public sealed partial class ApiCompositionTests
         var secondVehicle = await PrimaryVehicleAsync(client, second, admin, "second");
         var departure = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).AddSeconds(25);
         PrimaryCargoRequest request = new(cargoId, firstVehicle, trip.Stops[0].Visit.Place, departure, trip.LatestEnd, [],
-            new(10, 50, 5, 60, 0));
+            new(10, 50, 5, 60, 0), new(120, 80_000, 5_400, 900));
         var plan = await CalculatePrimaryAsync(client, first, request, "primary");
+        Assert.Equal(request.SearchSettings, plan.Request.SearchSettings);
         var rival = await CalculatePrimaryAsync(client, second, request with { VehicleId = secondVehicle }, "primary");
         using var foreign = await SubmitPrimaryAsync(client, second, plan.Id, "foreign");
         await ReadAsync(foreign, HttpStatusCode.NotFound);
@@ -323,7 +325,7 @@ public sealed partial class ApiCompositionTests
         Assert.Equal(departure, saved.Input.Departure);
         Assert.Equal(trip.LatestEnd, saved.Input.LatestEnd);
         Assert.Equal(request.Costs, saved.Input.Costs);
-        Assert.Equal(TripSearchRadius.DefaultKm, saved.Input.SearchRadiusKm);
+        Assert.Equal(request.SearchSettings, saved.Input.GetSearchSettings());
         Assert.Equal(new Leg(0, 0), saved.Plan!.Route.Legs[^1]);
         Assert.Equal(calculated.ProposedRoute.Stops.Select(item => item.Stop.Id), saved.Plan.Stops.Select(item => item.Stop.Id));
         Assert.Equal(calculated.ProposedRoute.Stops.Select(item => (item.Arrival, item.Departure)),
@@ -333,6 +335,17 @@ public sealed partial class ApiCompositionTests
         Assert.Equal(orderId, Assert.Single(saved.Commitments).OrderId);
         Assert.Equal(orderId, saved.Plan.Stops[1].Stop.OrderId);
         Assert.Equal(orderId, saved.Plan.Stops[2].Stop.OrderId);
+        var waypoint = new StopInput(null, StopKind.Waypoint, saved.Input.Stops[0].Visit);
+        using var edit = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            JsonContent.Create(saved.Input with { Stops = saved.Input.Stops.Insert(1, waypoint) }, options: WireJson.Options),
+            version: persisted.Headers.ETag!.Tag);
+        var edited = (await ReadAsync(edit, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Equal(saved.Plan.Stops[^2].Stop, edited.Plan!.Stops[^2].Stop);
+        Assert.Equal(new Leg(0, 0), edited.Plan.Route.Legs[^1]);
+        Assert.Equal(WireJson.Sha256(saved.Packing), WireJson.Sha256(edited.Packing));
+        using var removeWaypoint = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            JsonContent.Create(saved.Input, options: WireJson.Options), version: edit.Headers.ETag!.Tag);
+        await ReadAsync(removeWaypoint, HttpStatusCode.OK);
         await using var worker = await StartWorkerAsync();
         await EventuallyAsync(ct => ScalarAsync<bool>(db, """
             SELECT count(DISTINCT n.recipient_id)=2 FROM notifications.notifications n

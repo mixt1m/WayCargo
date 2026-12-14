@@ -207,6 +207,7 @@ public sealed class PrimaryCargoMatching(MatchingAccess access, ICargoReadServic
 
     private static PrimaryCargoRequest Normalize(PrimaryCargoRequest request)
     {
+        request.SearchSettings?.Validate();
         var unavailable = request.Unavailable.IsDefault ? [] : request.Unavailable;
         if (request.CargoId == Guid.Empty || request.VehicleId == Guid.Empty ||
             request.Origin is not { Location: not null, DisplayAddress.Length: > 0 and <= 500, TimeZoneId.Length: > 0 and <= 100 } ||

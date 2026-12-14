@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 using WayCargo.BuildingBlocks.Domain;
 using WayCargo.Cargo.Contracts.V1;
@@ -9,7 +10,8 @@ namespace WayCargo.Matching.Contracts.V1;
 
 public sealed record PrimaryCargoRequest(Guid CargoId, Guid VehicleId, Place Origin,
     DateTimeOffset Departure, DateTimeOffset LatestEnd, ImmutableArray<Window> Unavailable,
-    CostProfile? Costs = null);
+    CostProfile? Costs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TripSearchSettings? SearchSettings = null);
 
 public sealed record PrimaryCargoInputs(long CargoVersion, long VehicleVersion, long DriverVersion,
     Guid DriverDocumentId, long DriverDocumentVersion, Guid VehicleDocumentId, long VehicleDocumentVersion,

@@ -15,7 +15,7 @@ public static class TripsOpenApi
         options.AddSchemaTransformer((schema, context, _) =>
         {
             var owner = context.JsonPropertyInfo?.DeclaringType;
-            if ((owner == typeof(TripInput) || owner == typeof(ChangeTripSearchRadius)) &&
+            if ((owner == typeof(TripInput) || owner == typeof(ChangeTripSearchRadius) || owner == typeof(TripSearchSettings)) &&
                 context.JsonPropertyInfo!.Name == "searchRadiusKm")
             {
                 schema.Minimum = "1";
