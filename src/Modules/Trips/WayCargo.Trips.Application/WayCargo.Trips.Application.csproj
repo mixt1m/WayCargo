@@ -4,5 +4,6 @@
     <ProjectReference Include="../../Identity/WayCargo.Identity.Contracts/WayCargo.Identity.Contracts.csproj" />
     <ProjectReference Include="../../Documents/WayCargo.Documents.Contracts/WayCargo.Documents.Contracts.csproj" />
     <ProjectReference Include="../../Matching/WayCargo.Matching.Contracts/WayCargo.Matching.Contracts.csproj" />
+    <ProjectReference Include="../../Orders/WayCargo.Orders.Contracts/WayCargo.Orders.Contracts.csproj" />
   </ItemGroup>
 </Project>

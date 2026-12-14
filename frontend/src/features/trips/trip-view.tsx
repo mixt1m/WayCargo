@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, LocateFixed, PackageSearch, Pencil } from "lucide-react";
 import { commandHeaders, readApiResponse } from "@/api/client";
-import { errorMessage, isStale } from "@/api/errors";
+import { errorCode, errorMessage, isStale } from "@/api/errors";
 import { useCommandKey } from "@/api/use-command-key";
 import { useResource } from "@/api/use-resource";
 import { PageHeader } from "@/components/layout/app-shell";
@@ -23,7 +23,7 @@ import { api } from "@/session/session";
 import { loadTrip, tripFailure, type LoadedTrip } from "./trip-api";
 import { completedStops, DEFAULT_SEARCH_RADIUS_KM, isChangeable, nextStop, stopKinds, tripLoad, tripStates, type Trip } from "./trip-model";
 
-type Transition = "plan" | "activate" | "replan" | "finish" | "cancel";
+type Transition = "plan" | "activate" | "replan" | "finish" | "finish-early" | "cancel";
 type Position = { location: Point; at: string };
 type Command = { action: Transition; base?: Position } | { stopId: string };
 
@@ -47,6 +47,7 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
   const commandKey = useCommandKey();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
+  const [departureBlocked, setDepartureBlocked] = useState(false);
   const [locating, setLocating] = useState(false);
   const [position, setPosition] = useState<Position>();
   const searchRadiusKm = input.searchRadiusKm ?? DEFAULT_SEARCH_RADIUS_KM;
@@ -54,10 +55,15 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
   const stops = useMemo(() => (plan?.stops.map(({ stop }) => stop) ?? input.stops).map(stop => stop.visit.place.location), [plan, input]);
   const next = nextStop(trip);
   const sharing = useSharing();
+  const pickingPosition = state === "Active" && locating;
+  useEffect(() => {
+    if (state === "Completed" || state === "Cancelled") stopSharing(id);
+  }, [id, state]);
 
   async function run(command: Command) {
     setBusy(true);
     setFailure(undefined);
+    setDepartureBlocked(false);
     const header = { ...commandHeaders(commandKey({ command, etag })), "If-Match": etag };
     try {
       const response = readApiResponse("stopId" in command
@@ -79,6 +85,7 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
           setFailure(errorMessage(reload));
         }
       } else {
+        setDepartureBlocked(errorCode(error) === "TripDepartureNotReached");
         const conflict = conflicts["stopId" in command ? "complete" : command.action];
         setFailure(tripFailure(error, { ...(conflict && { StateConflict: conflict }),
           ...("base" in command && command.base && { InvalidInput: "Место принимается только после времени выезда и до конца рейса." }) }));
@@ -119,28 +126,36 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
         title={`${stopKinds[next.stop.kind]}: готово?`} description={`${next.stop.visit.place.displayAddress}. Отметку нельзя снять.`}
         confirmLabel="Готово" onConfirm={() => void run({ stopId: next.stop.id })} />}
       {state === "Active" && !next && <Button loading={busy} onClick={() => void run({ action: "finish" })}>Завершить рейс</Button>}
+      {state === "Active" && <ConfirmDialog closeOnConfirm
+        trigger={<Button variant="secondary" disabled={busy}>Досрочно завершить рейс</Button>} title="Досрочно завершить рейс?"
+        description="Автомобиль и перевозчик освободятся для другого рейса. Передача GPS и подбор грузов остановятся, ожидающие отклики закроются. Маршрут и отметки останутся в истории."
+        confirmLabel="Досрочно завершить" onConfirm={() => void run({ action: "finish-early" })} />}
     </div></PageHeader>
-    {failure && <p className="notice tone-danger page-notice" role="alert">{failure}</p>}
+    {failure && <p className="notice tone-danger page-notice" role="alert">{failure}
+      {departureBlocked && <> <Link href={`/carrier/trips/${id}/edit`}>Изменить время выезда</Link>.</>}
+    </p>}
     {(state === "Draft" || state === "Planned") && vehicle && <Readiness loaded={vehicle} />}
     <div className="cargo-layout">
       <div className="stack">
         {state === "Active" && <TripSharing tripId={id} hasOrders={trip.commitments.length > 0} />}
         <Card className="panel">
-          {locating && <div className="locating" role="group" aria-label="Текущее место">
+          {pickingPosition && <div className="locating" role="group" aria-label="Текущее место">
             <p>{position ? "Место отмечено." : "Нажмите на карте, где вы сейчас."}</p>
             <Button variant="secondary" onClick={locate}>Определить автоматически</Button>
             <Button disabled={!position} loading={busy} onClick={() => void run({ action: "replan", base: position })}>Пересчитать отсюда</Button>
             <Button variant="ghost" onClick={() => { setLocating(false); setPosition(undefined); }}>Отмена</Button>
           </div>}
           <RouteMap label="Карта рейса" stops={stops} lines={plan?.route.lines} completed={completedStops(trip)}
-            pin={position?.location ?? (state === "Active" ? trip.base?.location : undefined)}
-            truck={sharing?.tripId === id ? sharing.location : undefined} truckStale={sharing?.status === "paused"} onPick={locating ? place : undefined} />
+            pin={state === "Active" ? position?.location ?? trip.base?.location : undefined}
+            truck={state === "Active" && sharing?.tripId === id ? sharing.location : undefined}
+            truckStale={sharing?.status === "paused"} onPick={pickingPosition ? place : undefined} />
           {!plan && <p className="muted text-small map-note">Линия маршрута и время прибытия появятся после расчёта.</p>}
         </Card>
         <Card className="panel"><h2>Остановки</h2><Stops trip={trip} /></Card>
       </div>
       <Card className="panel summary">
         <StatusBadge tone={tone}>{label}</StatusBadge>
+        {trip.finishedEarly && <p>Завершён досрочно</p>}
         {vehicle && <Load trip={trip} loaded={vehicle} />}
         <dl className="details">
           {vehicle && <div><dt>Автомобиль</dt><dd><Link href={`/carrier/fleet/${input.vehicleId}`}>{vehicleTitle(vehicle.vehicle)}</Link></dd></div>}
@@ -150,6 +165,7 @@ function TripPage({ loaded, onChange }: { loaded: LoadedTrip; onChange: (loaded:
           </>}
           <div><dt>Закончить до</dt><dd>{formatDateTime(input.latestEnd,
             (plan?.stops.at(-1)?.stop ?? input.stops.at(-1)!).visit.place.timeZoneId)}</dd></div>
+          {trip.completedAt && <div><dt>Фактическое окончание</dt><dd>{formatDateTime(trip.completedAt, start.timeZoneId)}</dd></div>}
           <div><dt>Крюк ради груза</dt><dd>до {formatKilometres(input.maxExtraMeters)}, {formatDuration(input.maxExtraSeconds)}</dd></div>
           <div><dt>Радиус поиска</dt><dd>{searchRadiusKm} км</dd></div>
           <div><dt>Режим завершения</dt><dd>{input.finishMode === "Flexible"
@@ -200,6 +216,9 @@ function Stops({ trip: { plan, input, state } }: { trip: Trip }) {
       <small>{stopKinds[stop.kind]}{stay(stop.visit.serviceSeconds)}</small><strong>{stop.visit.place.displayAddress}</strong>
       <p>{stop.actualAt ? `Отмечено ${formatDateTime(stop.actualAt, zone)}`
         : arrival === departure ? formatDateTime(arrival, zone) : formatWindow({ start: arrival, end: departure }, zone)} <span className="muted">· {timeZoneLabel(zone)}</span></p>
+      {state === "Completed" && <p className="text-small">
+        {stop.state === "Completed" ? "Выполнена" : stop.state === "Arrived" ? "Прибытие отмечено" : "Не посещена"}
+      </p>}
       {leg && <p className="muted text-small">Дальше свободно {formatDecimal(leg.remainingKg)} кг</p>}
       {stop.orderId && <p className="text-small">{index === next && "Эта остановка отмечается в заказе, когда груз погружен или выгружен. "}
         <Link href={`/carrier/orders/${stop.orderId}`}>Открыть заказ</Link></p>}

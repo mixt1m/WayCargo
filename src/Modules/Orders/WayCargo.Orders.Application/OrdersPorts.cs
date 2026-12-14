@@ -58,6 +58,7 @@ public interface IOrdersStore
 {
     Task<ApplicationRecord?> GetAsync(Guid id, ReadMode mode, CancellationToken ct);
     Task<ImmutableArray<ApplicationRecord>> LockCargoAsync(Guid cargoId, CancellationToken ct);
+    Task<ApplicationRecord?> FindPendingForTripAsync(Guid tripId, CancellationToken ct);
     // Includes expired competitors on a different cargo; no parent locks are taken afterwards.
     Task<ImmutableArray<ApplicationRecord>> LockSubmissionAsync(Guid cargoId, Guid? tripId, CancellationToken ct);
     Task SaveAsync(ApplicationRecord application, long? expectedVersion, Guid? actorId, DateTimeOffset now, CancellationToken ct);

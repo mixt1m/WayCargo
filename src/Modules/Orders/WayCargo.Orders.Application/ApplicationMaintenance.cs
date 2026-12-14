@@ -17,6 +17,19 @@ public sealed class ApplicationMaintenance(IOrdersStore store, IOrdersScope scop
                 await FinishAsync(item, ApplicationState.Invalidated, reason, null, ct);
     }
 
+    // Called in the same transaction as the consumer's Inbox entry. The completed trip
+    // no longer accepts new submissions, and the Pending index allows at most one candidate.
+    public async Task OnTripCompletedAsync(Guid tripId, CancellationToken ct)
+    {
+        if (await store.FindPendingForTripAsync(tripId, ct) is not { } hint)
+            return;
+
+        await cargo.GetAsync(hint.Terms.CargoId, ReadMode.ForUpdate, ct);
+        var item = await store.GetAsync(hint.Id, ReadMode.ForUpdate, ct);
+        if (item is { State: ApplicationState.Pending } && item.TripId == tripId)
+            await FinishAsync(item, ApplicationState.Invalidated, "TripCompleted", null, ct);
+    }
+
     public async Task<int> SweepAsync(CancellationToken ct)
     {
         var ids = await store.DueAsync(settings.BatchSize, ct);

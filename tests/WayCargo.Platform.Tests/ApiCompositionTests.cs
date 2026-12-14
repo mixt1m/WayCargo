@@ -824,7 +824,12 @@ public sealed partial class ApiCompositionTests
         Assert.Equal(afterCommitted.Plan.Stops.Where(item => item.Stop.OrderId.HasValue).Select(item => item.Stop),
             rescheduled.Plan.Stops.Where(item => item.Stop.OrderId.HasValue).Select(item => item.Stop));
         Assert.Equal(WireJson.Sha256(afterCommitted.Packing), WireJson.Sha256(rescheduled.Packing));
-        var (_, deliveryTag, _) = await ReachDeliveredAsync(client, tripId, order, driver);
+        var (_, deliveryTag, _) = await ReachDeliveredAsync(client, tripId, order, driver, async (tripTag, expected) =>
+        {
+            using var refused = await SendAsync(client, HttpMethod.Post, tripPath + "/finish-early", driver.AccessToken,
+                key: "blocked-before-delivery", version: tripTag);
+            Assert.Equal(expected, (await ReadAsync(refused, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+        });
         using var activeResponse = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
         var active = (await ReadAsync(activeResponse, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
         Assert.Equal(TripState.Active, active.State);
@@ -841,6 +846,15 @@ public sealed partial class ApiCompositionTests
             SELECT EXISTS (SELECT 1 FROM notifications.notifications n JOIN platform.outbox o ON n.event_id=o.message_id
             WHERE o.aggregate_id=$1 AND o.routing_key='order.closed.v1' AND o.published_at IS NOT NULL)
             """, order, ct));
+        int beforeEarlyFinish = Volatile.Read(ref geoapifyCalls);
+        using var earlyFinish = await SendAsync(client, HttpMethod.Post, tripPath + "/finish-early", driver.AccessToken,
+            key: "early-after-close", version: activeEdit.Headers.ETag!.Tag);
+        var completed = (await ReadAsync(earlyFinish, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.True(completed.FinishedEarly);
+        Assert.Equal(TripState.Completed, completed.State);
+        Assert.Equal(WireJson.Sha256(activeEdited.Plan), WireJson.Sha256(completed.Plan));
+        Assert.Equal(beforeEarlyFinish, Volatile.Read(ref geoapifyCalls));
+        Assert.True(await ScalarAsync<bool>(database, "SELECT state='Closed' FROM orders.orders WHERE id=$1", order, default));
 
         async Task AssertHiddenAsync((Guid Job, Guid Recommendation) stale)
         {
@@ -1337,7 +1351,8 @@ public sealed partial class ApiCompositionTests
     }
 
     private static async Task<(Guid EvidenceId, string DeliveryTag, Guid EndStop)> ReachDeliveredAsync(
-        HttpClient client, Guid tripId, Guid orderId, SessionResponse driver)
+        HttpClient client, Guid tripId, Guid orderId, SessionResponse driver,
+        Func<string, string, Task>? assertEarlyFinishBlocked = null)
     {
         var tripPath = Root + $"/trips/{tripId}";
         var orderPath = Root + $"/orders/{orderId}";
@@ -1346,6 +1361,8 @@ public sealed partial class ApiCompositionTests
         using var activation = await SendAsync(client, HttpMethod.Post, tripPath + "/activate", driver.AccessToken,
             key: "activate", version: planned.Headers.ETag!.Tag);
         var active = (await ReadAsync(activation, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        if (assertEarlyFinishBlocked is not null)
+            await assertEarlyFinishBlocked(activation.Headers.ETag!.Tag, ErrorCodes.TripOrdersOutstanding);
         var stops = active.Plan!.Stops.Select(item => item.Stop).ToArray();
         using var started = await SendAsync(client, HttpMethod.Post, tripPath + $"/stops/{stops[0].Id}/complete",
             driver.AccessToken, key: "complete-start", version: activation.Headers.ETag!.Tag);
@@ -1355,6 +1372,12 @@ public sealed partial class ApiCompositionTests
         using var loaded = await SendAsync(client, HttpMethod.Post, orderPath + "/loaded", driver.AccessToken,
             JsonContent.Create(new OrderStopRequest(pickup)), "loaded", "\"1\"");
         Assert.Equal("Loaded", (await ReadAsync(loaded, HttpStatusCode.OK)).GetProperty("state").GetString());
+        if (assertEarlyFinishBlocked is not null)
+        {
+            using var tripWithCargo = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
+            await ReadAsync(tripWithCargo, HttpStatusCode.OK);
+            await assertEarlyFinishBlocked(tripWithCargo.Headers.ETag!.Tag, ErrorCodes.TripCargoOnboard);
+        }
         using var inTransit = await SendAsync(client, HttpMethod.Post, orderPath + "/in-transit", driver.AccessToken,
             key: "in-transit", version: loaded.Headers.ETag!.Tag);
         Assert.Equal("InTransit", (await ReadAsync(inTransit, HttpStatusCode.OK)).GetProperty("state").GetString());

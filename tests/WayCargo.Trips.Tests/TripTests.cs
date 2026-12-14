@@ -94,17 +94,30 @@ public sealed class TripTests
         var stops = Stops(draft);
         var route = Route([.. stops.Select(stop => stop.Visit.Place.Location)]);
         var plan = TripSchedule.Build(1, stops, route, Start, draft.Input.LatestEnd, [], []);
-        var trip = draft.WithPlan(plan, 1).Activate(Start, 1);
+        var planned = draft.WithPlan(plan, 1);
+        Assert.Equal(ErrorCodes.TripDepartureNotReached,
+            Assert.Throws<ContractFailure>(() => planned.Activate(Start.AddTicks(-1), 1)).Code);
+        var trip = planned.Activate(Start, 1);
         Assert.Equal(TripState.Cancelled, draft.Cancel().State);
         Assert.Throws<ContractFailure>(() => draft.Snapshot());
         Assert.Throws<ContractFailure>(() => trip.Cancel());
-        Assert.Throws<ContractFailure>(() => trip.Finish());
+        Assert.Throws<ContractFailure>(() => trip.Finish(Start));
         Assert.Throws<ContractFailure>(() => trip.Complete(stops[1].Id, null, null, Start));
         trip = trip.Complete(stops[0].Id, null, null, Start);
         Assert.Equal(2, trip.Plan!.Version);
         Assert.Equal(stops[0].Id, trip.Plan.Stops[0].Stop.Id);
         Assert.Throws<ContractFailure>(() => trip.Complete(stops[0].Id, null, null, Start));
-        Assert.Equal(TripState.Completed, trip.Complete(stops[1].Id, null, null, Start.AddHours(1)).Finish().State);
+        var early = trip.FinishEarly(Start.AddMinutes(1));
+        Assert.Equal(TripState.Completed, early.State);
+        Assert.Equal(Start.AddMinutes(1), early.CompletedAt);
+        Assert.True(early.FinishedEarly);
+        Assert.Same(trip.Plan, early.Plan);
+        Assert.Same(trip.Base, early.Base);
+        var end = Start.AddHours(1);
+        var finished = trip.Complete(stops[1].Id, null, null, end).Finish(end);
+        Assert.Equal(TripState.Completed, finished.State);
+        Assert.Equal(end, finished.CompletedAt);
+        Assert.False(finished.FinishedEarly);
     }
 
     internal static TripInput Spec(Guid vehicle, DateTimeOffset? at = null)

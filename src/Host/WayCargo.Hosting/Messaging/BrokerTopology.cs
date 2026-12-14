@@ -23,7 +23,8 @@ public sealed class BrokerTopology
     public static BrokerTopology Platform(string notifications, IReadOnlyList<string> notificationBindings) =>
         new((notifications, notificationBindings), (ProjectionDelivery.Consumer, ProjectionDelivery.Bindings),
             (MatchingCommands, MatchingCommandBindings), (MatchingCargo, MatchingCargoBindings),
-            (MatchingInputs, MatchingInputBindings), (TrackingAccess, TrackingAccessBindings));
+            (MatchingInputs, MatchingInputBindings), (TrackingAccess, TrackingAccessBindings),
+            (OrdersTripCompletion, OrdersTripCompletionBindings));
 
     public async Task DeclareAsync(RabbitMqConsumer broker, CancellationToken ct)
     {
@@ -39,6 +40,7 @@ public sealed class BrokerTopology
     public const string MatchingCargo = "matching-cargo-v1";
     public const string MatchingInputs = "matching-inputs-v1";
     public const string TrackingAccess = "tracking-access-v1";
+    public const string OrdersTripCompletion = "orders-trip-completion-v1";
 
     internal static string QueueName(string subscriber) => "waycargo." + subscriber;
 
@@ -56,6 +58,9 @@ public sealed class BrokerTopology
         OrdersEventTypes.OrderClosed, OrdersEventTypes.OrderCancelled,
         TripsEventTypes.Completed, TripsEventTypes.Cancelled, IdentityEventTypes.Suspended
     });
+
+    public static IReadOnlyList<string> OrdersTripCompletionBindings { get; } =
+        Array.AsReadOnly(new[] { TripsEventTypes.Completed });
 
     public static IReadOnlyList<string> MatchingInputBindings { get; } = Array.AsReadOnly(new[]
     {

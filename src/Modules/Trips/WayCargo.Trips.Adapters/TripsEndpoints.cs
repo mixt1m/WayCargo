@@ -62,6 +62,10 @@ public static class TripsEndpoints
         AddTransition("activate", TripAction.Activate);
         AddTransition("replan", TripAction.Replan).Accepts<ReplanTrip>("application/json");
         AddTransition("finish", TripAction.Finish);
+        AddTransition("finish-early", TripAction.FinishEarly)
+            .WithSummary("Finish an active trip early")
+            .WithDescription("Completes an active trip with no onboard cargo or outstanding order operations. " +
+                "The route and stop records are preserved. Conflict codes include TripCargoOnboard and TripOrdersOutstanding.");
         AddTransition("cancel", TripAction.Cancel);
         Command(group.MapPost("/{id:guid}/stops/{stopId:guid}/complete",
             (Guid id, Guid stopId, HttpContext http, TripCommands commands, CancellationToken ct) =>

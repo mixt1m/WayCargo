@@ -51,6 +51,7 @@ public static class WorkerHost
             .AddHostedService(provider => provider.GetRequiredService<BrokerOutboxWorker>())
             .AddSingleton<IMatchingCommandConsumer, MatchingBrokerConsumer>()
             .AddHostedService<MatchingInputsConsumer>()
+            .AddHostedService<OrdersTripCompletionConsumer>()
             .AddMatchingWorker()
             .AddNotificationsConsumer()
             .AddMongoProjectionConsumer()

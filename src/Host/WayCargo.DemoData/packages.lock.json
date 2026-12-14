@@ -573,6 +573,7 @@
           "WayCargo.Documents.Contracts": "[1.0.0, )",
           "WayCargo.Identity.Contracts": "[1.0.0, )",
           "WayCargo.Matching.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Contracts": "[1.0.0, )",
           "WayCargo.Trips.Domain": "[1.0.0, )"
         }
       },

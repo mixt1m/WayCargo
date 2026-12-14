@@ -4,13 +4,14 @@ using WayCargo.BuildingBlocks.Application;
 using WayCargo.Documents.Contracts.V1;
 using WayCargo.Fleet.Contracts.V1;
 using WayCargo.Identity.Contracts.V1;
+using WayCargo.Orders.Contracts.V1;
 using WayCargo.Routing.Contracts.V1;
 using WayCargo.Trips.Contracts.V1;
 using WayCargo.Trips.Domain;
 
 namespace WayCargo.Trips.Application;
 
-public enum TripAction { Create, Edit, Plan, Activate, Replan, Finish, Cancel, CompleteStop, ChangeSearchRadius }
+public enum TripAction { Create, Edit, Plan, Activate, Replan, Finish, Cancel, CompleteStop, ChangeSearchRadius, FinishEarly }
 
 public sealed record TripCommand(TripAction Action, Guid? Id, string? Key, string? VersionHeader,
     Func<long, Error?> CheckVersion, TripInput? Input = null, OperationalBase? Base = null, Guid? StopId = null,
@@ -19,7 +20,7 @@ public sealed record TripCommand(TripAction Action, Guid? Id, string? Key, strin
 
 public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors, IVehicleReadService vehicles,
     IDocumentReader documents, ITripStore store, ITripsCommandScope scope, TripPlanner planner, TripEvents events,
-    ITripFingerprint fingerprint)
+    ITripFingerprint fingerprint, ITripOrderStatusReader orders)
     : ICommandHandler<TripCommand, Trip>
 {
     public async Task<Trip> HandleAsync(TripCommand command, CancellationToken ct)
@@ -146,11 +147,15 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
                     { Plan = plan, VehicleVersion = lockedVehicle!.Version },
                 TripAction.Replan => edited.Next() with { Plan = plan, VehicleVersion = lockedVehicle!.Version },
                 TripAction.Activate => edited.Activate(now, lockedVehicle!.Version),
-                TripAction.Finish => edited.Finish(),
+                TripAction.Finish => locked!.Finish(now),
+                TripAction.FinishEarly => locked!.FinishEarly(now),
                 TripAction.Cancel => edited.Cancel(),
                 TripAction.CompleteStop => edited.Complete(command.StopId!.Value, null, null, now),
                 _ => throw new InvalidOperationException()
             };
+            if (command.Action == TripAction.FinishEarly && await orders.HasOutstandingOrdersAsync(updated.Id, token))
+                throw new ContractFailure(ErrorCodes.TripOrdersOutstanding, updated.Id);
+
             if (calculate)
             {
                 updated = updated with { AppliedProfile = TripPlanner.Profile(lockedVehicle!) };
@@ -166,7 +171,7 @@ public sealed class TripCommands(ICurrentActor currentActor, IActorReader actors
                 TripAction.ChangeSearchRadius when updated.Version != locked!.Version => TripsEventTypes.SearchRadiusChanged,
                 TripAction.Plan => TripsEventTypes.Planned,
                 TripAction.Activate => TripsEventTypes.Activated,
-                TripAction.Finish => TripsEventTypes.Completed,
+                TripAction.Finish or TripAction.FinishEarly => TripsEventTypes.Completed,
                 TripAction.Cancel => TripsEventTypes.Cancelled,
                 TripAction.Replan or TripAction.CompleteStop => TripsEventTypes.PlanChanged,
                 TripAction.Edit when !editItinerary && updated.Version != locked!.Version &&

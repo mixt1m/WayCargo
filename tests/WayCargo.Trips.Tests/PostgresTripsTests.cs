@@ -22,6 +22,7 @@ using WayCargo.Documents.Contracts.V1;
 using WayCargo.Fleet.Contracts.V1;
 using WayCargo.Identity.Contracts.V1;
 using WayCargo.Matching.Contracts.V1;
+using WayCargo.Orders.Contracts.V1;
 using WayCargo.Packing.Contracts.V1;
 using WayCargo.Routing.Contracts.V1;
 using WayCargo.Trips.Application;
@@ -457,6 +458,7 @@ public sealed partial class PostgresTripsTests
         builder.Services.AddSingleton<IActorReader>(s => s.GetRequiredService<TestPorts>());
         builder.Services.AddSingleton<IVehicleReadService>(s => s.GetRequiredService<TestPorts>());
         builder.Services.AddSingleton<IDocumentReader>(s => s.GetRequiredService<TestPorts>());
+        builder.Services.AddSingleton<ITripOrderStatusReader>(s => s.GetRequiredService<TestPorts>());
         builder.Services.AddSingleton<IRoutingProvider>(s => s.GetRequiredService<TestPorts>());
         builder.Services.AddSingleton<ILoadFeasibilityStrategy, EmptyPacking>();
         builder.Services.AddSingleton<ILoadPlanVerifier, EmptyPacking>();

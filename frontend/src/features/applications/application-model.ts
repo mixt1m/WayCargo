@@ -21,6 +21,7 @@ const reasons: Record<string, string> = {
   CargoCancelled: "Отправитель отменил груз.",
   CargoExpired: "Закончился срок публикации груза.",
   TermsChanged: "Изменились условия перевозки: маршрут, время или расходы.",
+  TripCompleted: "Перевозчик завершил рейс.",
   ProvenInfeasible: "Груз больше не помещается в рейс.",
   NeedsManualReview: "Автоматически проверить размещение груза не удалось.",
   StateConflict: "Груз, рейс или машина стали недоступны.",

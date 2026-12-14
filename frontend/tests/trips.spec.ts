@@ -126,6 +126,47 @@ test("the full edit form changes radius and finish settings independently", asyn
 });
 
 for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 800]]) {
+  test(`early finish preserves the timeline at ${width}×${height}`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height });
+    let trip: Trip = { ...planned(1), state: "Active" };
+    const refusal = ["TripCargoOnboard", "TripOrdersOutstanding"];
+    await backend(context, { handle: (route, call) => {
+      if (call === `GET /trips/${id}`) return route.fulfill(answer(trip));
+      if (call === `GET /vehicles/${vehicle.id}`) return route.fulfill({ json: { vehicle, eligible: true }, headers: { ETag: '"2"' } });
+      if (call !== `POST /trips/${id}/finish-early`) return undefined;
+      expect(route.request().headers()["if-match"]).toBe('"3"');
+      expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+      const code = refusal.shift();
+      if (code) return problem(route, 409, code);
+      trip = { ...trip, version: "4", state: "Completed", finishedEarly: true, completedAt: departure };
+      return route.fulfill(answer(trip));
+    } });
+    await page.goto(`/carrier/trips/${id}`);
+    const button = page.getByRole("button", { name: "Досрочно завершить рейс", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Досрочно завершить рейс?" });
+    const confirm = async () => {
+      await button.click();
+      await expect(dialog.getByText("ожидающие отклики закроются", { exact: false })).toBeVisible();
+      await dialog.getByRole("button", { name: "Досрочно завершить", exact: true }).click();
+    };
+    await button.click();
+    await dialog.getByRole("button", { name: "Отмена" }).click();
+    await expect(button).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await confirm();
+    await expect(page.getByRole("alert").filter({ hasText: "в кузове есть груз" })).toBeVisible();
+    await confirm();
+    await expect(page.getByRole("alert").filter({ hasText: "есть невыполненные заказы" })).toBeVisible();
+    await confirm();
+    await expect(page.getByText("Завершён досрочно")).toBeVisible();
+    await expect(page.getByText("Фактическое окончание")).toBeVisible();
+    await expect(page.getByText("Выполнена", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("Не посещена", { exact: true })).toHaveCount(2);
+    await expect(page.getByRole("link", { name: "Подобрать грузы" })).toHaveCount(0);
+    await expect(button).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  });
+
   test(`an active trip edits settings in the common form at ${width}×${height}`, async ({ page, context }) => {
     await page.setViewportSize({ width, height });
     let trip: Trip = { ...planned(1), state: "Active", input: {
@@ -164,6 +205,26 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 80
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });
 }
+
+test("the server can refuse activation and link to the departure edit form", async ({ page, context }) => {
+  const baseline = planned();
+  const trip = { ...baseline, input: { ...baseline.input, departure: new Date(Date.now() - 60_000).toISOString() } };
+  await backend(context, { handle: (route, call) => {
+    if (call === `GET /trips/${id}`) return route.fulfill(answer(trip));
+    if (call === "GET /vehicles/mine") return route.fulfill({ json: { items: [vehicle], nextCursor: null } });
+    if (call === `GET /vehicles/${vehicle.id}`) return route.fulfill({ json: { vehicle, eligible: true }, headers: { ETag: '"2"' } });
+    if (call === `POST /trips/${id}/activate`) return problem(route, 409, "TripDepartureNotReached");
+    return undefined;
+  } });
+  await page.goto(`/carrier/trips/${id}`);
+  await page.getByRole("button", { name: "Начать рейс" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Начать", exact: true }).click();
+  const alert = page.getByRole("alert").filter({ hasText: "время выезда ещё не наступило" });
+  await expect(alert).toContainText("время выезда ещё не наступило");
+  await alert.getByRole("link", { name: "Изменить время выезда" }).click();
+  await expect(page).toHaveURL(`/carrier/trips/${id}/edit`);
+  await expect(page.getByLabel("Выезд", { exact: true })).toBeEnabled();
+});
 
 test("a trip goes from a draft to the finish", async ({ page, context }) => {
   let trip = draft;
@@ -224,7 +285,7 @@ test("a trip goes from a draft to the finish", async ({ page, context }) => {
   expect(base).toEqual({ location: { latitude: 55.9, longitude: 39 }, at: "2099-01-01T00:00:00.124Z" });
   await complete("Отдых");
   await complete("Финиш");
-  await page.getByRole("button", { name: "Завершить рейс" }).click();
+  await page.getByRole("button", { name: "Завершить рейс", exact: true }).click();
   await expect(page.getByText("Завершён")).toBeVisible();
   await expect(page.getByRole("link", { name: "Изменить", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Отменить рейс" })).toHaveCount(0);

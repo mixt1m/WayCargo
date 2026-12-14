@@ -283,6 +283,9 @@ public sealed record OrderAccessSnapshot(Guid Id, long Version, Guid CargoId, Gu
 public interface IOrderReadService {
     Task<OrderAccessSnapshot?> GetAsync(Guid orderId, ReadMode mode, CancellationToken ct);
 }
+public interface ITripOrderStatusReader {
+    Task<bool> HasOutstandingOrdersAsync(Guid tripId, CancellationToken ct);
+}
 public interface ITrackingAccessPolicy {
     Task<Window?> GetVisibleWindowAsync(Guid orderId, Guid viewerId, CancellationToken ct);
 }
@@ -327,6 +330,7 @@ public interface IShipperReputationReader {
 | Порт | Потребитель, доступ и транзакция | Пример и обязательный тест |
 |---|---|---|
 | IOrderReadService (Orders) | Tracking, Reviews, Documents, Administration в авторизованном сценарии; Snapshot для чтения, ForUpdate для связанных команд | Сторона получает только свой заказ, для системной политики доверенный caller сверяет ID сторон. Отзыв для Delivered → StateConflict; доказательство другого заказа скрыто |
+| ITripOrderStatusReader (Orders) | Trips при досрочном завершении, в общей транзакции под блокировкой строки рейса | Возвращает наличие заказов Confirmed, Loaded или InTransit. Терминальные статусы проверяются вместе с фактическими грузовыми операциями в Trips |
 | IShipperReputationReader (Reviews) | Cargo передаёт ID отправителя после проверки активного перевозчика и актуальности опубликованного груза через PostgreSQL. `limit` от 1 до 100, позиция в UTC. Страница и сводка читаются одним SQL-запросом | Для пользователя с двумя ролями среднее по оценкам отправителя 5 и 3 равно 4, независимо от его рейтинга перевозчика. Скрытие исключает отзыв из среднего, количества и страницы. Пустая сводка содержит 0 и null |
 | ITrackingAccessPolicy (Orders, A) | Tracking REST и SignalR; актуальное чтение перед подпиской/отправкой, без сетевого провайдера | Возвращает [ConfirmedAt, min(текущее время, предел доступа)] для допущенного участника активного рейса через Trips и Identity. Пустое пересечение, Closed/Cancelled, чужой заказ, отозванные права → null; после повторного подключения закрытый заказ недоступен |
 | IApplicationInvalidationPort (Orders) | Cargo при правке, отмене, истечении публикации, в транзакции изменения груза под его блокировкой | Цена v7→v8 — затронутые Pending со старой версией закрываются в порядке UUID, причины/история/Outbox записаны; повтор или запоздалый вызов не закрывает отклик на v8 |
@@ -363,13 +367,16 @@ Reviews определяет автора, получателя и роль по
 | Orders → Notifications | application.{submitted,rejected,withdrawn,expired,invalidated}.v2: applicationId, cargoId, driverId, shipperId, state, expiresAt, reasonCode? | Состояние основного отклика без рейса. При подтверждении обоих типов публикуется application.approved.v1 с настоящим tripId |
 | Orders → Notifications, Tracking, история Mongo, Reviews | order.{confirmed,loaded,in-transit,delivered,closed,cancelled}.v1: orderId, applicationId, cargoId, tripId, driverId, shipperId, state (OrderState), reasonCode? | Обновить карточку/историю, отозвать подписки и повторно проверить доступ |
 | Trips → Matching, Tracking | trip.{planned,plan-changed,activated,completed,cancelled}.v1: tripId, vehicleId, driverId, state (TripState), planVersion | Устаревший результат перепроверить, завершение отзывает доступ |
+| Trips → Orders | trip.completed.v1: тот же `TripChanged` | Завершить Pending с причиной `TripCompleted`, записать историю и Outbox вместе с отметкой Inbox |
 | Trips → Matching | trip.search-radius-changed.v1: тот же `TripChanged` | Новая версия агрегата при прежней версии утверждённого плана |
 | Fleet → Matching | vehicle.revised.v1: vehicleId, driverId | Устаревший снимок машины исключить по версии |
 | Documents → Notifications, карточки допуска | document.reviewed.v1: documentId, ownerId, subjectId, purpose (DocumentPurpose), state (DocumentState) | Уведомить владельца, показывать актуальное решение |
 | Identity → Tracking и доступ | user.suspended.v1: userId | Завершить подписки; каждый защищённый вызов проверяет действующее состояние |
 | Administration / Reviews → Notifications, история Mongo для споров | dispute.{opened,resolved}.v1: disputeId, orderId; review.moderated.v1: reviewId, orderId | Участников получить через Orders. Для истории Mongo дочитать версии заказа из Orders |
 
-Matching сравнивает `aggregateVersion` из Fleet и Trips с `Inputs.VehicleVersion` и `Inputs.TripVersion` соответственно. `planVersion` в событии Trips остаётся версией маршрута. Строго более новая версия скрывает устаревшие рекомендации из HTTP-выдачи и завершает устаревшее активное задание с `Failed/StaleVersion`. Равные и более старые версии сохраняют актуальную выдачу. Pending сохраняется до проверки условий в Orders и штатных терминальных переходов.
+Matching сравнивает `aggregateVersion` из Fleet и Trips с `Inputs.VehicleVersion` и `Inputs.TripVersion` соответственно. `planVersion` в событии Trips остаётся версией маршрута. Строго более новая версия скрывает устаревшие рекомендации из HTTP-выдачи и завершает устаревшее активное задание с `Failed/StaleVersion`. Равные и более старые версии сохраняют актуальную выдачу. Pending сохраняется до проверки условий в Orders, завершения рейса или других штатных терминальных переходов.
+
+Досрочное завершение проверяет `ITripOrderStatusReader.HasOutstandingOrdersAsync` в общей транзакции под блокировкой корня Trips. Orders читает свои `Confirmed`, `Loaded` и `InTransit` по индексу `ix_orders_outstanding_trip`. Trips проверяет пустой кузов и завершение операций в своём снимке. Подтверждение и GPS под той же блокировкой читают авторитетное состояние в PostgreSQL. `trip.completed.v1` публикуется для обычного и досрочного завершения без изменения схемы события.
 
 Единственная обязательная команда тяжёлого поиска — matching.compute.v1 с jobId, записывается вместе с заданием в Outbox. Повторное получение продолжает работу по lease и курсору. Периодическое истечение откликов и автозакрытие читают ограниченные пачки ID; обработчик заново берёт нужные блокировки. Повторная доставка одного факта сохраняет eventId; новое бизнес-событие получает новый eventId. Контрактные тесты сериализуют одно событие каждого семейства, проверяют повторную доставку, неизвестное дополнительное поле, отсутствие приватных данных и точность чисел.
 

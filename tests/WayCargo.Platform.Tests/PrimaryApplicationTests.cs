@@ -64,7 +64,8 @@ public sealed partial class ApiCompositionTests
         using var remaining = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
         var saved = (await ReadAsync(remaining, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
         Assert.Equal(TripState.Planned, saved.State);
-        Assert.Equal(new TripSearchSettings(), saved.Input.GetSearchSettings());
+        Assert.Equal(new TripSearchSettings(FinishMode: TripFinishMode.Flexible,
+            MaxFinishDistanceKm: TripSearchSettings.DefaultFinishDistanceKm), saved.Input.GetSearchSettings());
         Assert.Equal(additionalOrderId, Assert.Single(saved.Commitments).OrderId);
         var affectedStops = saved.Plan!.Stops.Where(item => item.Stop.OrderId.HasValue).ToArray();
         Assert.Equal(2, affectedStops.Length);
@@ -249,7 +250,8 @@ public sealed partial class ApiCompositionTests
         var secondVehicle = await PrimaryVehicleAsync(client, second, admin, "second");
         var departure = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).AddSeconds(25);
         PrimaryCargoRequest request = new(cargoId, firstVehicle, trip.Stops[0].Visit.Place, departure, trip.LatestEnd, [],
-            new(10, 50, 5, 60, 0), new(120, 80_000, 5_400, 900));
+            new(10, 50, 5, 60, 0), new(120, 80_000, 5_400, 900, TripFinishMode.Fixed,
+                TripSearchSettings.DefaultFinishDistanceKm));
         var plan = await CalculatePrimaryAsync(client, first, request, "primary");
         Assert.Equal(request.SearchSettings, plan.Request.SearchSettings);
         var rival = await CalculatePrimaryAsync(client, second, request with { VehicleId = secondVehicle }, "primary");

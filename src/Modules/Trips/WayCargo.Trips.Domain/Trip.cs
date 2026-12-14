@@ -40,7 +40,8 @@ public sealed record Commitment(Guid OrderId, CargoSnapshot Cargo);
 public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State, TripInput Input,
     long? VehicleVersion, RoutePlanSnapshot? Plan, PackingPlan? Packing,
     ImmutableArray<Commitment> Commitments, ImmutableArray<Placement> Onboard, OperationalBase? Base,
-    TruckProfile? AppliedProfile = null, Guid? PrimaryOrderId = null)
+    TruckProfile? AppliedProfile = null, Guid? PrimaryOrderId = null,
+    DateTimeOffset? CompletedAt = null, bool FinishedEarly = false)
 {
     public Guid VehicleId => Input.VehicleId;
 
@@ -141,6 +142,8 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
     public Trip Activate(DateTimeOffset now, long vehicleVersion)
     {
         Require(State == TripState.Planned && VehicleVersion == vehicleVersion && now < Input.LatestEnd);
+        if (now < Input.Departure)
+            throw new ContractFailure(ErrorCodes.TripDepartureNotReached, Id);
         return Next() with { State = TripState.Active };
     }
 
@@ -157,12 +160,31 @@ public sealed record Trip(Guid Id, Guid DriverId, long Version, TripState State,
         return Next() with { Base = operationalBase };
     }
 
-    public Trip Finish()
+    public Trip Finish(DateTimeOffset now)
     {
         Require(State == TripState.Active && Plan!.Stops.All(stop => stop.Stop.State == StopState.Completed)
             && Onboard.IsEmpty);
-        return Next() with { State = TripState.Completed };
+        return CompleteTrip(now, early: false);
     }
+
+    public Trip FinishEarly(DateTimeOffset now)
+    {
+        Require(State == TripState.Active && Plan is not null);
+        if (!Onboard.IsEmpty)
+            throw new ContractFailure(ErrorCodes.TripCargoOnboard, Id);
+
+        var stops = Plan!.Stops.Select(item => item.Stop).ToArray();
+        if (stops.Any(stop => stop.OrderId.HasValue &&
+                stop.Kind is StopKind.Pickup or StopKind.Delivery && stop.State != StopState.Completed) ||
+            Commitments.Any(commitment => !stops.Any(stop => stop.OrderId == commitment.OrderId &&
+                stop.Kind == StopKind.Delivery && stop.State == StopState.Completed)))
+            throw new ContractFailure(ErrorCodes.TripOrdersOutstanding, Id);
+
+        return CompleteTrip(now, early: true);
+    }
+
+    private Trip CompleteTrip(DateTimeOffset now, bool early) =>
+        Next() with { State = TripState.Completed, CompletedAt = now, FinishedEarly = early };
 
     public Trip Cancel()
     {

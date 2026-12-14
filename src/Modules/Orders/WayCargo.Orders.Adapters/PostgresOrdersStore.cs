@@ -31,6 +31,10 @@ public sealed partial class PostgresOrdersStore(PostgresUnitOfWork scope) : IOrd
         return ReadAsync($"SELECT {Columns} FROM orders.transport_applications WHERE cargo_id=$1 AND state='Pending' ORDER BY id FOR UPDATE", ct, cargoId);
     }
 
+    public async Task<ApplicationRecord?> FindPendingForTripAsync(Guid tripId, CancellationToken ct) =>
+        (await ReadAsync($"SELECT {Columns} FROM orders.transport_applications WHERE trip_id=$1 AND state='Pending'",
+            ct, tripId)).SingleOrDefault();
+
     public Task<ImmutableArray<ApplicationRecord>> LockSubmissionAsync(Guid cargoId, Guid? tripId, CancellationToken ct)
     {
         scope.RequireTransaction();

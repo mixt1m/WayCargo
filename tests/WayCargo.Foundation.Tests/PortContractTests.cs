@@ -46,6 +46,7 @@ public sealed class PortContractTests
             IPrimaryCargoRevalidator: Task<PrimaryCargoCalculation> RecalculateAsync(PrimaryCargoCalculation submitted, CancellationToken ct);
             ITripReplanner: Task<RemainingPlan> WithoutOrderAsync(TripSnapshot trip, VehicleSpecSnapshot vehicle, Guid orderId, CancellationToken ct);
             IOrderReadService: Task<OrderAccessSnapshot?> GetAsync(Guid orderId, ReadMode mode, CancellationToken ct);
+            ITripOrderStatusReader: Task<bool> HasOutstandingOrdersAsync(Guid tripId, CancellationToken ct);
             IShipperReputationReader: Task<ReputationSummary> GetSummaryAsync(Guid shipperId, CancellationToken ct); Task<ReputationPage> GetPageAsync(Guid shipperId, int limit, ReviewPosition? after, CancellationToken ct);
             IOrderHistoryProjectionSource: Task<Int64?> GetCurrentVersionAsync(Guid orderId, CancellationToken ct); Task<IReadOnlyList<OrderHistoryRevision>> ReadAsync(Guid orderId, long after, long through, int limit, CancellationToken ct); Task<IReadOnlyList<OrderHistoryRevision>> ScanAsync(OrderHistoryPosition? after, int limit, CancellationToken ct);
             ITrackingAccessPolicy: Task<Window?> GetVisibleWindowAsync(Guid orderId, Guid viewerId, CancellationToken ct);
