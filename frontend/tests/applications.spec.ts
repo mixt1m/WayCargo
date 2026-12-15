@@ -22,8 +22,8 @@ test("reasons are explained without codes", () => {
   expect(newestFirst([item("a1"), item("a3"), item("a2")]).map(entry => entry.id)).toEqual([uuid("a3"), uuid("a2"), uuid("a1")]);
 });
 
-test("a carrier reads every page and withdraws an application", async ({ page, context }) => {
-  let pending = item("a3");
+test("a carrier reads every page and withdraws a primary application without a trip", async ({ page, context }) => {
+  let pending = item("a3", { tripId: null });
   const sent: string[] = [];
   await backend(context, {
     handle: (route, call) => {
@@ -44,6 +44,12 @@ test("a carrier reads every page and withdraws an application", async ({ page, c
   await page.goto("/carrier/applications");
   const rows = page.getByRole("row");
   await expect(rows.nth(1)).toContainText("Оборудование в ящиках");
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    await expect(rows.nth(1).getByText("Основной груз")).toBeVisible();
+    await expect(rows.nth(1).getByRole("link", { name: "Открыть рейс" })).toHaveCount(0);
+  }
+  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"]')).toHaveCount(0);
   await expect(rows.nth(2)).toContainText("Груз больше не опубликован");
   await expect(rows.nth(2)).toContainText("Нужен рефрижератор");
   await page.getByRole("button", { name: "Отозвать" }).click();
@@ -59,7 +65,7 @@ test("a carrier reads every page and withdraws an application", async ({ page, c
 });
 
 test("a shipper rejects one application and approves another", async ({ page, context }) => {
-  let items = [item("a1"), item("a2", { driverId: uuid("d2") })];
+  let items = [item("a1", { tripId: null }), item("a2", { driverId: uuid("d2") })];
   let published = true;
   let approvals = 0;
   const reasons: unknown[] = [];
@@ -90,6 +96,7 @@ test("a shipper rejects one application and approves another", async ({ page, co
   const known = page.getByRole("row").filter({ hasText: "отзывов: 12" });
   const unknown = page.getByRole("row").filter({ hasText: "Новый перевозчик" });
   await expect(known).toContainText("4,5");
+  await expect(page.locator('a[href^="tel:"], a[href^="mailto:"]')).toHaveCount(0);
   await unknown.getByRole("button", { name: "Отклонить" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Отклонить" }).click();

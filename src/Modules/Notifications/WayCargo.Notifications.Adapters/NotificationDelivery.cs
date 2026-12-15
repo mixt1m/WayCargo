@@ -8,6 +8,7 @@ using WayCargo.BuildingBlocks.Persistence.Postgres;
 using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Documents.Contracts.V1;
 using WayCargo.Orders.Contracts.V1;
+using WayCargo.Orders.Contracts.V2;
 using WayCargo.Reviews.Contracts.V1;
 
 namespace WayCargo.Notifications.Infrastructure;
@@ -23,6 +24,8 @@ public sealed class NotificationDelivery(PostgresUnitOfWork unitOfWork, Postgres
         CargoEventTypes.Completed, CargoEventTypes.Cancelled, CargoEventTypes.Expired,
         OrdersEventTypes.ApplicationSubmitted, OrdersEventTypes.ApplicationApproved, OrdersEventTypes.ApplicationRejected,
         OrdersEventTypes.ApplicationWithdrawn, OrdersEventTypes.ApplicationExpired, OrdersEventTypes.ApplicationInvalidated,
+        PrimaryApplicationEventTypes.Submitted, PrimaryApplicationEventTypes.Rejected, PrimaryApplicationEventTypes.Withdrawn,
+        PrimaryApplicationEventTypes.Expired, PrimaryApplicationEventTypes.Invalidated,
         OrdersEventTypes.OrderConfirmed, OrdersEventTypes.OrderLoaded, OrdersEventTypes.OrderInTransit,
         OrdersEventTypes.OrderDelivered, OrdersEventTypes.OrderClosed, OrdersEventTypes.OrderCancelled,
         DocumentsEventTypes.Reviewed, AdministrationEventTypes.DisputeOpened, AdministrationEventTypes.DisputeResolved,
@@ -43,6 +46,8 @@ public sealed class NotificationDelivery(PostgresUnitOfWork unitOfWork, Postgres
                 "cargo" => Parse<CargoChanged>(payload => [payload.ShipperId]),
                 "application" when type == OrdersEventTypes.ApplicationApproved =>
                     Parse<ApplicationApproved>(payload => [payload.ShipperId, payload.DriverId]),
+                "application" when type.EndsWith(".v2", StringComparison.Ordinal) =>
+                    Parse<PrimaryApplicationChanged>(payload => [payload.ShipperId, payload.DriverId]),
                 "application" => Parse<ApplicationChanged>(payload => [payload.ShipperId, payload.DriverId]),
                 "order" => Parse<OrderChanged>(payload => [payload.ShipperId, payload.DriverId]),
                 "document" => Parse<DocumentReviewed>(payload => [payload.OwnerId], outcome: payload => payload.State switch

@@ -9,9 +9,12 @@ import { id as tripId, planned, uuid } from "./trip-data";
 const id = uuid("f0");
 const price = cargo.price;
 type State = Order["order"]["state"];
+const email = "other@waycargo.test";
 const order = (state: State, version = 1, change: Partial<Order> = {}): Order => ({
   applicationId: uuid("a1"), price, updatedAt: "2027-03-01T07:00:00Z", evidenceId: null, hasOpenDispute: false, reason: null,
-  cargoTitle: cargo.title, contact: { displayName: "Борис Второй", phone: state === "Closed" || state === "Cancelled" ? null : "+7 (900) 000-00-00" },
+  cargoTitle: cargo.title, contact: { displayName: "Борис Второй",
+    phone: state === "Closed" || state === "Cancelled" ? null : "+7 (900) 000-00-00",
+    email: state === "Closed" || state === "Cancelled" ? null : email },
   deliveredAt: state === "Delivered" ? "2027-03-02T07:00:00Z" : null,
   order: { id, version: String(version), cargoId, tripId, vehicleId: uuid("d1"), driverId: profile.id, shipperId: uuid("02"), state,
     confirmedAt: "2027-02-28T07:00:00Z", endedAt: null }, ...change,
@@ -84,6 +87,7 @@ test("a carrier loads, drives and hands over the cargo", async ({ page, context 
   await expect(page.getByRole("heading", { name: cargo.title })).toBeVisible();
   await expect(page.getByText("Борис Второй")).toBeVisible();
   await expect(page.getByRole("link", { name: "+7 (900) 000-00-00" })).toHaveAttribute("href", "tel:+79000000000");
+  await expect(page.getByRole("link", { name: email })).toHaveAttribute("href", `mailto:${email}`);
   await expect(page.getByText("когда пройдены все остановки рейса перед ней")).toBeVisible();
   completed = 1;
   await page.reload();
@@ -139,6 +143,7 @@ test("a shipper accepts the cargo after a concurrent change", async ({ page, con
   });
   await page.goto(`/shipper/orders/${id}`);
   await expect(page.getByRole("heading", { name: cargo.title })).toBeVisible();
+  await expect(page.getByRole("link", { name: email })).toBeVisible();
   const accept = async () => {
     await page.getByRole("button", { name: "Принять груз" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Принять", exact: true }).click();
@@ -149,6 +154,7 @@ test("a shipper accepts the cargo after a concurrent change", async ({ page, con
   await expect(page.getByText("Завершён")).toBeVisible();
   await expect(page.getByText("Борис Второй")).toBeVisible();
   await expect(page.getByText("Телефон")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: email })).toHaveCount(0);
   await expect(page.getByText("Что дальше")).toHaveCount(0);
   expect(matches).toEqual(['"4"', '"5"']);
 });
@@ -184,7 +190,29 @@ test("cancelling needs a reason and keeps it after a failure", async ({ page, co
   await submit.click();
   await expect(page.getByText("Сломалась машина")).toBeVisible();
   await expect(page.getByRole("heading", { name: cargo.title })).toBeVisible();
+  await expect(page.getByRole("link", { name: email })).toHaveCount(0);
   expect(bodies).toEqual([{ reason: "Сломалась машина" }, { reason: "Сломалась машина" }]);
+});
+
+test("the open order drops contacts when the server withdraws access", async ({ page, context }) => {
+  let allowed = true;
+  await backend(context, {
+    handle: (route, call) => {
+      if (call === `GET /orders/${id}`) return allowed
+        ? route.fulfill({ json: order("Confirmed", 1, { contact: { displayName: "Борис Второй", phone: null, email } }),
+          headers: { ETag: '"1"' } })
+        : problem(route, 403, "AccountSuspended");
+      if (call.endsWith("/history")) return route.fulfill({ json: { items: history("Confirmed"), nextCursor: null } });
+      return route.fulfill({ json: trip(0, "Planned") });
+    },
+  });
+  await page.goto(`/carrier/orders/${id}`);
+  await expect(page.getByText("не указан", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: email })).toBeVisible();
+  allowed = false;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText("Заказ не загрузился", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: email })).toHaveCount(0);
 });
 
 async function checkPage(page: Page) {
@@ -214,5 +242,10 @@ for (const side of ["carrier", "shipper"] as const) {
     await expect(page.getByRole("heading", { name: cargo.title })).toBeVisible();
     await expect(page.getByRole("button", { name: side === "carrier" ? "Груз доставлен" : "Принять груз" })).toBeVisible();
     await checkPage(page);
+    for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768]]) {
+      await page.setViewportSize({ width, height });
+      await expect(page.getByRole("link", { name: email })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
   });
 }

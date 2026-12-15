@@ -82,6 +82,7 @@ export function startSharing(tripId: string) {
       }));
       update({ status: "sending", sentAt: new Date().toISOString() });
     } catch (error) {
+      if (signal.aborted) return;
       const refusal = error instanceof HttpError ? refusals[error.status] : undefined;
       if (refusal) return refuse(refusal);
       queue.unshift(...batch);
@@ -95,7 +96,7 @@ export function startSharing(tripId: string) {
   // A new reading each time, not a watch: a watch stays silent while the truck stands, and its position would look outdated.
   let reading = false;
   const read = () => {
-    if (reading) return;
+    if (reading || signal.aborted) return;
     reading = true;
     navigator.geolocation.getCurrentPosition(({ coords, timestamp }) => {
       reading = false;
@@ -120,7 +121,6 @@ export function startSharing(tripId: string) {
     }, { enableHighAccuracy: true, maximumAge: 0, timeout: INTERVAL_MS });
   };
 
-  read();
   const timer = setInterval(read, INTERVAL_MS);
   // Nobody else may go on sharing after a sign-out, and another account cannot write to this trip.
   const unsubscribe = sessionStore.subscribe(() => {
@@ -128,7 +128,10 @@ export function startSharing(tripId: string) {
     if (status === "anonymous" || profile && profile.id !== owner) stopSharing();
   });
   signal.addEventListener("abort", () => {
+    queue.length = 0;
+    if (session === controller) session = undefined;
     clearInterval(timer);
     unsubscribe();
   });
+  read();
 }

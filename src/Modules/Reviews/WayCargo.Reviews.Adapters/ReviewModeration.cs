@@ -41,9 +41,14 @@ public static class ReviewModeration
         var (limit, after) = TimestampCursor.Read(http.Request.Query);
         var page = await reviews.ListForAdministrationAsync(limit, after, ct);
         Dictionary<Guid, string?> names = [];
-        foreach (Guid driver in page.Items.Select(item => item.DriverId).Distinct())
-            names[driver] = (await contacts.GetAsync(driver, ct))?.DisplayName;
-        return TypedResults.Ok(page with { Items = [.. page.Items.Select(item => item with { DriverName = names[item.DriverId] })] });
+        foreach (Guid user in page.Items.Select(item => item.AuthorId).Union(page.Items.Select(item => item.RecipientId)))
+            names[user] = (await contacts.GetAsync(user, ct))?.DisplayName;
+        return TypedResults.Ok(page with { Items = [.. page.Items.Select(item => item with
+        {
+            DriverName = names[item.DriverId],
+            AuthorName = names[item.AuthorId],
+            RecipientName = names[item.RecipientId]
+        })] });
     });
 
     private static Task<IResult> Get(Guid id, HttpContext http, ICurrentActor current, IActorReader actors,

@@ -12,8 +12,18 @@ using WayCargo.Orders.Domain;
 
 namespace WayCargo.Orders.Infrastructure;
 
-public sealed partial class PostgresOrdersStore : IOrderStore
+public sealed partial class PostgresOrdersStore : IOrderStore, ITripOrderStatusReader
 {
+    public async Task<bool> HasOutstandingOrdersAsync(Guid tripId, CancellationToken ct)
+    {
+        scope.RequireTransaction();
+        await using var command = Command("""
+            SELECT EXISTS (SELECT 1 FROM orders.orders
+                WHERE trip_id=$1 AND state IN ('Confirmed','Loaded','InTransit'))
+            """, tripId);
+        return (bool)(await command.ExecuteScalarAsync(ct))!;
+    }
+
     public async Task<OrderRecord?> ReadOrderAsync(Guid id, ReadMode mode, CancellationToken ct)
     {
         if (mode == ReadMode.ForUpdate) scope.RequireTransaction();

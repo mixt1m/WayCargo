@@ -15,7 +15,7 @@ public static class AdministrationOpenApi
     private static readonly HashSet<string> ProtectedReads =
     [
         "NotificationsList", "DisputeGet", "OrderDisputes", "AdminDispute", "AdminDisputes", "AdministrativeAudit", "AdminOrders", "AdminUsers",
-        "AdminReview", "AdminReviews", "AdminOrder", "DocumentsListForReview"
+        "AdminReview", "AdminReviews", "AdminOrder", "DocumentsListForReview", "ReviewOwn", "CargoShipperReviews"
     ];
 
     public static void DescribeA06(this OpenApiOptions options, string bearerScheme = "Bearer")
@@ -56,7 +56,7 @@ public static class AdministrationOpenApi
                 if (name != "ReviewCreate") Parameter(operation, "If-Match", ParameterLocation.Header, true);
             }
             else if (name is "NotificationsList" or "AdminDisputes" or "AdministrativeAudit" or "AdminOrders" or
-                "AdminUsers" or "AdminReviews" or "DocumentsListForReview")
+                "AdminUsers" or "AdminReviews" or "DocumentsListForReview" or "CargoShipperReviews")
             {
                 Pagination(operation);
             }

@@ -43,6 +43,10 @@ public interface ICargoReadService
     Task<CargoSnapshot?> GetAsync(Guid cargoId, ReadMode mode, CancellationToken ct);
     Task<ImmutableArray<CargoSnapshot>> GetPublishedAsync(ImmutableArray<Guid> cargoIds,
         CancellationToken ct);
+
+    async Task<ImmutableDictionary<Guid, long>> GetPublishedVersionsAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct) =>
+        (await GetPublishedAsync(cargoIds, ct)).Where(cargo => cargo.State == CargoState.Published)
+            .ToImmutableDictionary(cargo => cargo.Id, cargo => cargo.Version);
 }
 
 public interface ICargoTitleReader

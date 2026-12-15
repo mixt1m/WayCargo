@@ -37,6 +37,7 @@ public interface ICargoStore
     Task<CargoListingState?> GetAsync(Guid id, ReadMode mode, CancellationToken ct);
 
     Task<ImmutableArray<CargoListingState>> GetManyAsync(ImmutableArray<Guid> ids, CancellationToken ct);
+    Task<ImmutableDictionary<Guid, long>> GetPublishedVersionsAsync(ImmutableArray<Guid> ids, CancellationToken ct);
 
     Task InsertAsync(CargoListingState listing, CancellationToken ct);
 
@@ -89,6 +90,9 @@ public sealed record CargoGroupDetails(Guid Id, int Quantity, string Shape, Size
 public sealed record CargoCard(Guid Id, long Version, string Title, string? Description, CargoArea Pickup,
     CargoArea Delivery, ImmutableArray<CargoCardGroup> Groups, Money Price, decimal TotalMassKg, decimal TotalVolumeM3,
     int PieceCount, DateTimeOffset ExpiresAt);
+
+public sealed record PublishedCargoPublication(CargoCard Cargo, Place Pickup, Place Delivery, Guid ShipperId,
+    string? ShipperDisplayName);
 
 public sealed record CargoArea(string Locality, Point ApproximateLocation, string TimeZoneId,
     Window Window, long ServiceSeconds);

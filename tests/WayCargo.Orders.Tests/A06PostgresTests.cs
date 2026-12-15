@@ -20,6 +20,7 @@ using WayCargo.Orders.Application;
 using WayCargo.Orders.Contracts.V1;
 using WayCargo.Orders.Presentation;
 using WayCargo.Reviews.Application;
+using WayCargo.Reviews.Contracts.V1;
 using WayCargo.Reviews.Infrastructure;
 using WayCargo.TestKit;
 
@@ -78,7 +79,7 @@ public sealed class A06PostgresTests(A06Database fixture) : IClassFixture<A06Dat
     }
 
     [PostgresFact]
-    public async Task ReviewRequiresClosedOrderAndShipperAndWritesOnceUnderConcurrency()
+    public async Task BothOrderParticipantsReviewOnceUnderConcurrencyAndModerationPreservesOwnReview()
     {
         await using var scenario = await Scenario.CreateAsync(fixture.Orders);
         var delivered = await DeliverOrder(scenario);
@@ -91,10 +92,10 @@ public sealed class A06PostgresTests(A06Database fixture) : IClassFixture<A06Dat
         var body = new { rating = 5, comment = (string?)null };
         using var early = await host.SendAsync(HttpMethod.Post, path, shipper, body, "early");
         Assert.Equal(HttpStatusCode.Conflict, early.StatusCode);
+        using var earlyDriver = await host.SendAsync(HttpMethod.Post, path, driver, body, "early");
+        Assert.Equal(HttpStatusCode.Conflict, earlyDriver.StatusCode);
         await PostgresOrderLifecycleTests.Move(scenario, delivered, delivered.ShipperId, OrderState.Closed);
-        using var deniedDriver = await host.SendAsync(HttpMethod.Post, path, driver, body, "driver");
         using var deniedOutsider = await host.SendAsync(HttpMethod.Post, path, outsider, body, "outsider");
-        Assert.Equal(HttpStatusCode.NotFound, deniedDriver.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, deniedOutsider.StatusCode);
 
         using var none = await host.SendAsync(HttpMethod.Get, path, shipper);
@@ -102,25 +103,35 @@ public sealed class A06PostgresTests(A06Database fixture) : IClassFixture<A06Dat
 
         using var invalid = await host.SendAsync(HttpMethod.Post, path, shipper, new { rating = 6 }, "invalid");
         Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+        var tampered = new { rating = 3, comment = "Synthetic", authorId = delivered.ShipperId,
+            recipientId = delivered.DriverId, recipientRole = "Driver" };
         var attempts = await Task.WhenAll(host.SendAsync(HttpMethod.Post, path, shipper, body, "first"),
-            host.SendAsync(HttpMethod.Post, path, shipper, body, "second"));
+            host.SendAsync(HttpMethod.Post, path, shipper, body, "second"),
+            host.SendAsync(HttpMethod.Post, path, driver, tampered, "first"),
+            host.SendAsync(HttpMethod.Post, path, driver, tampered, "second"));
         using var first = attempts[0];
         using var second = attempts[1];
-        var winner = Assert.Single(attempts, attempt => attempt.StatusCode == HttpStatusCode.Created);
-        Assert.Single(attempts, attempt => attempt.StatusCode == HttpStatusCode.Conflict);
+        using var driverFirst = attempts[2];
+        using var driverSecond = attempts[3];
+        var winner = Assert.Single(attempts[..2], attempt => attempt.StatusCode == HttpStatusCode.Created);
+        Assert.Single(attempts[..2], attempt => attempt.StatusCode == HttpStatusCode.Conflict);
+        var driverWinner = Assert.Single(attempts[2..], attempt => attempt.StatusCode == HttpStatusCode.Created);
+        Assert.Single(attempts[2..], attempt => attempt.StatusCode == HttpStatusCode.Conflict);
         var review = await Read<ReviewReceipt>(winner);
+        var reverse = await Read<ReviewReceipt>(driverWinner);
+        Assert.Equal((delivered.DriverId, ReviewRecipientRole.Driver), (review.RecipientId, review.RecipientRole));
+        Assert.Equal((delivered.ShipperId, ReviewRecipientRole.Shipper), (reverse.RecipientId, reverse.RecipientRole));
         using var replay = await host.SendAsync(HttpMethod.Post, path, shipper, body, winner == first ? "first" : "second");
         Assert.Equal(review, await Read<ReviewReceipt>(replay));
-        Assert.Equal(1L, await fixture.Database.ScalarAsync<long>("SELECT count(*) FROM reviews.reviews WHERE order_id=$1", delivered.Id));
+        Assert.Equal(2L, await fixture.Database.ScalarAsync<long>("SELECT count(*) FROM reviews.reviews WHERE order_id=$1", delivered.Id));
 
         using var own = await host.SendAsync(HttpMethod.Get, path, shipper);
         var written = await Read<OwnReview>(own);
         Assert.Equal((5, false), (written.Rating, written.Hidden));
-        foreach (string stranger in new[] { driver, outsider })
-        {
-            using var denied = await host.SendAsync(HttpMethod.Get, path, stranger);
-            Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
-        }
+        using var reverseOwn = await host.SendAsync(HttpMethod.Get, path, driver);
+        Assert.Equal(3, (await Read<OwnReview>(reverseOwn)).Rating);
+        using var denied = await host.SendAsync(HttpMethod.Get, path, outsider);
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
 
         string publicPath = $"/api/v1/drivers/{delivered.DriverId}/reviews";
         using var listed = await host.SendAsync(HttpMethod.Get, publicPath);
@@ -138,10 +149,21 @@ public sealed class A06PostgresTests(A06Database fixture) : IClassFixture<A06Dat
         Assert.Null((await Read<ReviewPage>(after)).Average);
         using var ownHidden = await host.SendAsync(HttpMethod.Get, path, shipper);
         Assert.True((await Read<OwnReview>(ownHidden)).Hidden);
-        using var adminList = await host.SendAsync(HttpMethod.Get, "/api/v1/admin/reviews?limit=1", admin.Token);
-        var moderated = Assert.Single((await Read<AdminReviewPage>(adminList)).Items);
+        using var adminList = await host.SendAsync(HttpMethod.Get, "/api/v1/admin/reviews", admin.Token);
+        var entries = (await Read<AdminReviewPage>(adminList)).Items;
+        var moderated = Assert.Single(entries, item => item.Id == review.Id);
         Assert.Equal((review.Id, delivered.Id, true, 2L), (moderated.Id, moderated.OrderId, moderated.Hidden, moderated.Version));
         Assert.False(string.IsNullOrEmpty(moderated.DriverName));
+        var reverseEntry = Assert.Single(entries, item => item.Id == reverse.Id);
+        Assert.Equal((delivered.DriverId, delivered.ShipperId, ReviewRecipientRole.Shipper),
+            (reverseEntry.AuthorId, reverseEntry.RecipientId, reverseEntry.RecipientRole));
+        Assert.NotNull(reverseEntry.AuthorName);
+        Assert.NotNull(reverseEntry.RecipientName);
+        using var suspended = await host.SendAsync(HttpMethod.Post, $"/api/v1/admin/users/{delivered.DriverId}/suspend",
+            admin.Token, new { reason = "Synthetic suspension" }, "suspend", 1);
+        Assert.Equal(HttpStatusCode.OK, suspended.StatusCode);
+        using var blocked = await host.SendAsync(HttpMethod.Post, path, driver, body, "blocked");
+        Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
         using var deniedList = await host.SendAsync(HttpMethod.Get, "/api/v1/admin/reviews", shipper);
         Assert.Equal(HttpStatusCode.Forbidden, deniedList.StatusCode);
         Assert.Equal(1L, await fixture.Database.ScalarAsync<long>("""
@@ -154,6 +176,30 @@ public sealed class A06PostgresTests(A06Database fixture) : IClassFixture<A06Dat
         Assert.Contains("/api/v1/orders/{id}/review", openApi);
         Assert.Contains("Idempotency-Key", openApi);
         Assert.Contains("bearer", openApi);
+    }
+
+    [PostgresFact]
+    public async Task CancelledOrderCannotBeReviewed()
+    {
+        await using var scenario = await Scenario.CreateAsync(fixture.Orders);
+        var (order, _, _) = await PostgresOrderLifecycleTests.Prepare(scenario);
+        await PostgresOrderLifecycleTests.Move(scenario, order, order.ShipperId, OrderState.Cancelled,
+            reason: "Synthetic cancellation");
+        await using var host = await A06Host.StartAsync(scenario);
+        string driver = await host.AddUserAsync(order.DriverId, BusinessRole.Driver);
+        using var denied = await host.SendAsync(HttpMethod.Post, $"/api/v1/orders/{order.Id}/review", driver,
+            new { rating = 4 }, "cancelled");
+        Assert.Equal(HttpStatusCode.Conflict, denied.StatusCode);
+    }
+
+    [Fact]
+    public void SameAccountOnBothSidesCannotReviewItself()
+    {
+        Guid user = Guid.NewGuid();
+        var actor = new ActorSnapshot(user, 1, true, true, [BusinessRole.Driver, BusinessRole.Shipper]);
+        var order = new OrderAccessSnapshot(Guid.NewGuid(), 5, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            user, user, OrderState.Closed, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(1));
+        Assert.Equal(ErrorCodes.StateConflict, Assert.Throws<ContractFailure>(() => ReviewRules.Resolve(order, actor)).Code);
     }
 
     [PostgresFact]

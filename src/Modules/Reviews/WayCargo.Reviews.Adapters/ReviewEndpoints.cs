@@ -8,6 +8,7 @@ using WayCargo.BuildingBlocks.Presentation;
 using WayCargo.Identity.Contracts.V1;
 using WayCargo.Orders.Contracts.V1;
 using WayCargo.Reviews.Application;
+using WayCargo.Reviews.Contracts.V1;
 using WayCargo.Reviews.Infrastructure;
 
 namespace WayCargo.Reviews.Presentation;
@@ -45,7 +46,10 @@ public static class ReviewEndpoints
                 WireJson.Sha256(new { id, request }));
             var result = await commands.CreateAsync(id, request.Rating, request.Comment, key, ct);
             http.Response.Headers.ETag = VersionETag.Format(result.Version);
-            return TypedResults.Created($"/api/v1/drivers/{result.DriverId:D}/reviews/{result.Id:D}", result);
+            string location = result.RecipientRole == ReviewRecipientRole.Driver
+                ? $"/api/v1/drivers/{result.RecipientId:D}/reviews/{result.Id:D}"
+                : $"/api/v1/orders/{id:D}/review";
+            return TypedResults.Created(location, result);
         });
 
     private static Task<IResult> Own(Guid id, HttpContext http, ICurrentActor current, IActorReader actors,
@@ -53,11 +57,11 @@ public static class ReviewEndpoints
         VersionedRequest.HandleAsync(http, async () =>
         {
             var actor = current.UserId ?? throw new ContractFailure(ErrorCodes.Unauthorized);
-            if (await actors.GetAsync(actor, ReadMode.Snapshot, ct) is not { Enabled: true, EmailConfirmed: true })
+            http.Response.Headers.CacheControl = "private, no-store";
+            if (await actors.GetAsync(actor, ReadMode.Snapshot, ct) is not { Enabled: true, EmailConfirmed: true } user)
                 throw new ContractFailure(ErrorCodes.Forbidden);
-            if (await orders.GetAsync(id, ReadMode.Snapshot, ct) is not { } order || order.ShipperId != actor)
-                throw new ContractFailure(ErrorCodes.NotFound);
-            return await reviews.GetOwnAsync(id, actor, ct) is { } review
+            var parties = ReviewRules.Resolve(await orders.GetAsync(id, ReadMode.Snapshot, ct), user);
+            return await reviews.GetOwnAsync(id, parties, ct) is { } review
                 ? (IResult)TypedResults.Ok(review)
                 : TypedResults.NoContent();
         });
@@ -66,7 +70,11 @@ public static class ReviewEndpoints
         VersionedRequest.HandleAsync(http, async () =>
         {
             var (limit, after) = TimestampCursor.Read(http.Request.Query);
-            return TypedResults.Ok(await reviews.ListAsync(id, limit, after, ct));
+            var page = await reviews.ListAsync(id, ReviewRecipientRole.Driver, limit,
+                after is null ? null : new(after.At, after.Id), ct);
+            return TypedResults.Ok(new ReviewPage(page.Items,
+                page.Next is { } next ? new TimestampCursor(next.CreatedAt, next.Id).Encode() : null,
+                page.Summary.Count, page.Summary.Average));
         });
 
     private static Task<IResult> Get(Guid id, Guid reviewId, HttpContext http, ReviewStore reviews,

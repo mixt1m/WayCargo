@@ -14,10 +14,10 @@ public sealed record OrderView(OrderAccessSnapshot Order, Guid ApplicationId, Mo
     DateTimeOffset? DeliveredAt, Guid? EvidenceId, bool HasOpenDispute, string? Reason,
     string? CargoTitle, OrderContact? Contact);
 
-public sealed record AdminOrderView(OrderView Order, UserContact? Shipper, UserContact? Driver);
+public sealed record AdminOrderView(OrderView Order, AdministrativeContact? Shipper, AdministrativeContact? Driver);
 
 // The other participant, as the viewer sees them. Lists and administrators get none.
-public sealed record OrderContact(string DisplayName, string? Phone);
+public sealed record OrderContact(string DisplayName, string? Phone, string? Email = null);
 
 public sealed class OrderAccess(IOrderStore store, ICurrentActor current, IActorReader actors,
     ITripSnapshotReader trips, IOrdersScope scope, ICargoTitleReader cargo, IContactReader contacts) : IOrderReadService, ITrackingAccessPolicy
@@ -29,14 +29,14 @@ public sealed class OrderAccess(IOrderStore store, ICurrentActor current, IActor
 
     public async Task<OrderView> DetailAsync(Guid id, bool administrator, CancellationToken ct)
     {
-        var order = await RequireVisibleAsync(id, administrator, ct);
+        var (order, actor) = await RequireVisibleAsync(id, administrator, ct);
         var view = (await ViewsAsync([order], ct))[0];
-        Guid? other = current.UserId == order.DriverId ? order.ShipperId
-            : current.UserId == order.ShipperId ? order.DriverId : null;
+        Guid? other = IsDriver(order, actor) ? order.ShipperId : IsShipper(order, actor) ? order.DriverId : null;
         if (other is not { } userId || await contacts.GetAsync(userId, ct) is not { } contact) return view;
-        // The phone is for arranging the delivery, so it is hidden again once the order ends.
-        bool ended = order.State is OrderState.Closed or OrderState.Cancelled;
-        return view with { Contact = new(contact.DisplayName, ended ? null : contact.Phone) };
+        bool shareContact = order.State is OrderState.Confirmed or OrderState.Loaded or OrderState.InTransit
+            or OrderState.Delivered;
+        return view with { Contact = new(contact.DisplayName, shareContact ? contact.Phone : null,
+            shareContact ? contact.Email : null) };
     }
 
     // An administrator sees both contacts, also after the order has ended.
@@ -44,8 +44,9 @@ public sealed class OrderAccess(IOrderStore store, ICurrentActor current, IActor
     {
         await RequireAdministratorAsync(ct);
         var order = await store.ReadOrderAsync(id, ReadMode.Snapshot, ct) ?? throw new ContractFailure(ErrorCodes.NotFound, id);
-        return new((await ViewsAsync([order], ct))[0], await contacts.GetAsync(order.ShipperId, ct),
-            await contacts.GetAsync(order.DriverId, ct));
+        return new((await ViewsAsync([order], ct))[0],
+            AdministrativeContact.From(await contacts.GetAsync(order.ShipperId, ct)),
+            AdministrativeContact.From(await contacts.GetAsync(order.DriverId, ct)));
     }
 
     public async Task<ImmutableArray<OrderView>> ListAsync(Guid? after, int limit, CancellationToken ct)
@@ -77,14 +78,15 @@ public sealed class OrderAccess(IOrderStore store, ICurrentActor current, IActor
             ? entry with { ActorId = null } : entry)];
     }
 
-    private async Task<OrderRecord> RequireVisibleAsync(Guid id, bool administrator, CancellationToken ct)
+    private async Task<(OrderRecord Order, ActorSnapshot Actor)> RequireVisibleAsync(Guid id, bool administrator,
+        CancellationToken ct)
     {
         var actor = await CurrentAsync(ReadMode.Snapshot, ct);
         var order = await store.ReadOrderAsync(id, ReadMode.Snapshot, ct);
         if (order is null || !(IsDriver(order, actor) || IsShipper(order, actor) ||
             administrator && actor.Roles.Contains(BusinessRole.Administrator)))
             throw new ContractFailure(ErrorCodes.NotFound, id);
-        return order;
+        return (order, actor);
     }
 
     internal async Task<ActorSnapshot> CurrentAsync(ReadMode mode, CancellationToken ct)

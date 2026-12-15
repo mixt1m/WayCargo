@@ -46,3 +46,13 @@ export function formatDuration(seconds: string): string {
   const hours = Math.floor(minutes / 60);
   return [hours > 0 && `${hours} ч`, (minutes % 60 > 0 || !hours) && `${minutes % 60} мин`].filter(Boolean).join(" ");
 }
+
+export function exactDuration(seconds: string): string {
+  const value = Number(seconds);
+  const duration = Math.abs(value);
+  const hours = Math.floor(duration / 3600);
+  const minutes = Math.floor(duration / 60) % 60;
+  const remainder = duration % 60;
+  const parts = [hours && `${hours} ч`, minutes && `${minutes} мин`, remainder && `${remainder} с`].filter(Boolean);
+  return `${value < 0 ? "−" : ""}${parts.join(" ") || "0 с"}`;
+}

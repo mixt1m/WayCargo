@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text.Json;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -10,6 +11,7 @@ using WayCargo.BuildingBlocks.Persistence.Messaging;
 using WayCargo.BuildingBlocks.Persistence.Postgres;
 using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Hosting.Messaging;
+using WayCargo.Matching.Application;
 using WayCargo.Matching.Contracts.V1;
 using WayCargo.Matching.Infrastructure;
 
@@ -27,6 +29,15 @@ internal sealed class MatchingBrokerConsumer(RabbitMqConsumer broker, IServiceSc
                     JsonSerializer.Deserialize<ComputeMatching>(message.Body, WireJson.Options) is not { } command ||
                     command.JobId == Guid.Empty)
                     throw new InvalidDataException("Invalid Matching command.");
+                if (message.Delivery == 1 && Guid.TryParse(message.MessageId, out var outboxId) && outboxId.Version == 7)
+                {
+                    Span<byte> bytes = stackalloc byte[16];
+                    outboxId.TryWriteBytes(bytes, bigEndian: true, out _);
+                    // The Outbox generates UUIDv7 at enqueue time, before publishing.
+                    long unixMillis = (long)(BinaryPrimitives.ReadUInt64BigEndian(bytes) >> 16);
+                    long age = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - unixMillis;
+                    if (age >= 0) MatchingMetrics.RecordStage("queue", TimeSpan.FromMilliseconds(age));
+                }
                 return handle(command, token);
             }), ct);
 

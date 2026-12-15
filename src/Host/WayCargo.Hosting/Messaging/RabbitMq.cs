@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
+using RabbitMQ.Client.Exceptions;
 
 using WayCargo.BuildingBlocks.Application;
 
@@ -204,11 +205,16 @@ public sealed partial class RabbitMqConsumer(RabbitMqConnection connection, ILog
             {
                 LogSubscriptionFailed(logger, subscription.Name, exception.GetType().Name);
             }
-            catch (RabbitMQ.Client.Exceptions.OperationInterruptedException) when (ct.IsCancellationRequested)
+            catch (OperationInterruptedException) when (ct.IsCancellationRequested)
             {
                 return;
             }
-            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            try { await Task.Delay(TimeSpan.FromSeconds(5), ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
         }
     }
 
@@ -244,10 +250,12 @@ public sealed partial class RabbitMqConsumer(RabbitMqConnection connection, ILog
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            if (channel.IsOpen)
+            try
             {
-                await channel.BasicCancelAsync(tag, noWait: false, CancellationToken.None);
+                if (channel.IsOpen)
+                    await channel.BasicCancelAsync(tag, noWait: false, CancellationToken.None);
             }
+            catch (AlreadyClosedException) { }
         }
     }
 
@@ -300,7 +308,12 @@ public sealed partial class RabbitMqConsumer(RabbitMqConnection connection, ILog
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true, CancellationToken.None);
+            await RequeueAsync(channel, delivery.DeliveryTag);
+            return;
+        }
+        catch (AlreadyClosedException) when (!channel.IsOpen)
+        {
+            // Closing the channel returns outstanding, unacknowledged deliveries to the broker.
             return;
         }
         catch (Exception exception)
@@ -327,8 +340,14 @@ public sealed partial class RabbitMqConsumer(RabbitMqConnection connection, ILog
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             LogParkFailed(logger, subscription.Name, message.MessageId, exception.GetType().Name);
-            await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true, CancellationToken.None);
+            await RequeueAsync(channel, delivery.DeliveryTag);
         }
+    }
+
+    private static async Task RequeueAsync(IChannel channel, ulong tag)
+    {
+        try { await channel.BasicNackAsync(tag, multiple: false, requeue: true, CancellationToken.None); }
+        catch (AlreadyClosedException) { }
     }
 
     private static int ReadDelivery(IDictionary<string, object?>? headers)

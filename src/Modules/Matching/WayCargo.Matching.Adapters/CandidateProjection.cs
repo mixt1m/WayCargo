@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 
@@ -6,6 +7,7 @@ using Npgsql;
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Fleet.Contracts.V1;
+using WayCargo.Matching.Application;
 using WayCargo.Routing.Contracts.V1;
 using WayCargo.Trips.Contracts.V1;
 
@@ -56,7 +58,7 @@ public sealed class CandidateProjection(NpgsqlDataSource db, ICargoReadService c
     }
 
     public async Task<List<CandidateKey>> PageAsync(TripSnapshot trip, VehicleSpecSnapshot vehicle,
-        CandidateKey? cursor, int count, double radius, CancellationToken ct)
+        CandidateKey? cursor, int count, CancellationToken ct)
     {
         var completed = trip.CurrentRoute.Stops.TakeWhile(s => s.Stop.State == StopState.Completed).Count();
         var lines = trip.CurrentRoute.Route.Lines.Skip(Math.Max(0, completed - 1)).ToArray();
@@ -71,24 +73,51 @@ public sealed class CandidateProjection(NpgsqlDataSource db, ICargoReadService c
             if (activeCorridor is not { } cached || cached.Trip != trip.Id ||
                 cached.TripVersion != trip.Version || cached.VehicleVersion != vehicle.Version)
             {
-                var route = await routing.RouteAsync(new([trip.OriginForCalculation, .. remaining],
-                    new(vehicle.Exterior, vehicle.MaxGrossKg, vehicle.Version.ToString(CultureInfo.InvariantCulture))), ct);
+                RouteRequest request = new([trip.OriginForCalculation, .. remaining],
+                    new(vehicle.Exterior, vehicle.MaxGrossKg, vehicle.Version.ToString(CultureInfo.InvariantCulture)));
+                var route = trip.PrimaryOrderId.HasValue || trip.CurrentRoute.Route.Legs[^1] == new Leg(0, 0)
+                    ? await routing.RouteLogicalStopsAsync(request, ct)
+                    : await routing.RouteAsync(request, ct);
                 activeCorridor = (trip.Id, trip.Version, vehicle.Version, route);
             }
             lines = activeCorridor.Value.Route.Lines.ToArray();
         }
         var coordinates = lines.Select(line => line.Select(p => new[] { p.Longitude, p.Latitude }).ToArray()).ToArray();
         var geojson = JsonSerializer.Serialize(new { type = "MultiLineString", coordinates });
-        await using var cmd = db.CreateCommand("""
-            SELECT cargo_id,pickup_end,version FROM matching.cargo_candidates
-            WHERE published AND expires_at > statement_timestamp() AND mass_kg <= @kg AND volume_m3 <= @volume
-              AND pickup_end >= @start AND delivery_start <= @end
-              AND (short_side IS NULL OR short_side <= @short) AND (middle_side IS NULL OR middle_side <= @middle)
-              AND (long_side IS NULL OR long_side <= @long) AND (min_temp IS NULL OR @max::numeric IS NULL OR min_temp <= @max)
-              AND (max_temp IS NULL OR @min::numeric IS NULL OR max_temp >= @min)
-              AND ST_DWithin(pickup,ST_GeomFromGeoJSON(@line)::geography,@radius)
-              AND ST_DWithin(dropoff,ST_GeomFromGeoJSON(@line)::geography,@radius)
-              AND (@window::timestamptz IS NULL OR (pickup_end,cargo_id) > (@window,@id::uuid))
+        // A dense corridor can fill the page from the ordered index. For a sparse corridor,
+        // bound the ordered probe and let GiST find the remaining rows in the same snapshot.
+        var after = cursor is null ? "" : "AND (pickup_end,cargo_id) > (@window,@id)";
+        await using var cmd = db.CreateCommand($"""
+            WITH remaining AS NOT MATERIALIZED (
+                SELECT cargo_id,pickup_end,version,pickup,dropoff,
+                       (expires_at > statement_timestamp() AND mass_kg <= @kg AND volume_m3 <= @volume
+                         AND delivery_start <= @end
+                         AND (short_side IS NULL OR short_side <= @short)
+                         AND (middle_side IS NULL OR middle_side <= @middle)
+                         AND (long_side IS NULL OR long_side <= @long)
+                         AND (min_temp IS NULL OR @max::numeric IS NULL OR min_temp <= @max)
+                         AND (max_temp IS NULL OR @min::numeric IS NULL OR max_temp >= @min)) AS eligible
+                FROM matching.cargo_candidates
+                WHERE published AND pickup_end >= @start
+                  {after}
+            ), head AS MATERIALIZED (
+                SELECT * FROM remaining ORDER BY pickup_end,cargo_id LIMIT @probe
+            ), head_matches AS MATERIALIZED (
+                SELECT cargo_id,pickup_end,version FROM head
+                WHERE eligible AND ST_DWithin(pickup,ST_GeomFromGeoJSON(@line)::geography,@radius)
+                  AND ST_DWithin(dropoff,ST_GeomFromGeoJSON(@line)::geography,@radius)
+                ORDER BY pickup_end,cargo_id LIMIT @count
+            )
+            SELECT * FROM head_matches
+            UNION ALL
+            (SELECT cargo_id,pickup_end,version FROM remaining
+             WHERE eligible AND (SELECT count(*) FROM head_matches) < @count
+               AND (SELECT count(*) FROM head) = @probe
+               AND (pickup_end,cargo_id) >
+                   (SELECT pickup_end,cargo_id FROM head ORDER BY pickup_end DESC,cargo_id DESC LIMIT 1)
+               AND ST_DWithin(pickup,ST_GeomFromGeoJSON(@line)::geography,@radius)
+               AND ST_DWithin(dropoff,ST_GeomFromGeoJSON(@line)::geography,@radius)
+             ORDER BY pickup_end,cargo_id LIMIT @count)
             ORDER BY pickup_end,cargo_id LIMIT @count
             """);
         var size = vehicle.Interior;
@@ -98,12 +127,18 @@ public sealed class CandidateProjection(NpgsqlDataSource db, ICargoReadService c
             ("min", vehicle.OperatingRange?.MinCelsius), ("max", vehicle.OperatingRange?.MaxCelsius));
         Sql.Bind(cmd, ("kg", vehicle.MaxPayloadKg), ("volume", size is null ? decimal.MaxValue :
             (decimal)size.LengthMm * size.WidthMm * size.HeightMm / 1_000_000_000m),
-            ("start", trip.StartForCalculation), ("end", trip.LatestEnd), ("line", geojson), ("radius", radius),
-            ("window", cursor?.WindowEnd), ("id", cursor?.Id), ("count", count));
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        var result = new List<CandidateKey>(count);
-        while (await reader.ReadAsync(ct)) result.Add(new(reader.GetGuid(0), reader.GetFieldValue<DateTimeOffset>(1), reader.GetInt64(2)));
-        return result;
+            ("start", trip.StartForCalculation), ("end", trip.LatestEnd), ("line", geojson),
+            ("radius", (double)trip.SearchRadiusMeters), ("count", count), ("probe", count * 4));
+        if (cursor is not null) Sql.Bind(cmd, ("window", cursor.WindowEnd), ("id", cursor.Id));
+        var sqlStarted = Stopwatch.GetTimestamp();
+        try
+        {
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            var result = new List<CandidateKey>(count);
+            while (await reader.ReadAsync(ct)) result.Add(new(reader.GetGuid(0), reader.GetFieldValue<DateTimeOffset>(1), reader.GetInt64(2)));
+            return result;
+        }
+        finally { MatchingMetrics.RecordStage("candidate_sql", sqlStarted); }
     }
 }
 

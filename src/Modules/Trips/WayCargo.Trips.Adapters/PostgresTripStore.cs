@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
 using WayCargo.BuildingBlocks.Application;
+using WayCargo.BuildingBlocks.Domain;
 using WayCargo.BuildingBlocks.Infrastructure;
 using WayCargo.BuildingBlocks.Presentation;
 using WayCargo.Trips.Application;
@@ -21,7 +22,8 @@ public interface ITripsPostgresScope
     DbTransaction? CurrentTransaction { get; }
 }
 
-internal sealed class PostgresTripStore(IDbContextFactory<TripsDbContext> contexts, ITripsPostgresScope scope) : ITripStore
+internal sealed class PostgresTripStore(IDbContextFactory<TripsDbContext> contexts, ITripsPostgresScope scope)
+    : ITripStore, ITripAvailabilityReader
 {
     public async Task<Trip?> GetAsync(Guid id, ReadMode mode, CancellationToken ct)
     {
@@ -45,7 +47,8 @@ internal sealed class PostgresTripStore(IDbContextFactory<TripsDbContext> contex
             SELECT id AS "Id", vehicle_id AS "VehicleId", version AS "Version", state AS "State",
               departure AS "Departure", latest_end AS "LatestEnd",
               snapshot->'input'->'stops'->0->'visit'->'place'->>'displayAddress' AS "Origin",
-              snapshot->'input'->'stops'->(-1)->'visit'->'place'->>'displayAddress' AS "Destination"
+              COALESCE(snapshot->'plan'->'stops'->(-1)->'stop'->'visit'->'place'->>'displayAddress',
+                snapshot->'input'->'stops'->(-1)->'visit'->'place'->>'displayAddress') AS "Destination"
             FROM trips.trips WHERE driver_id = {{driverId}} AND id > {{cursor}}
             ORDER BY id LIMIT {{limit}}
             """).ToListAsync(ct);
@@ -61,6 +64,20 @@ internal sealed class PostgresTripStore(IDbContextFactory<TripsDbContext> contex
         await using var db = await OpenAsync(false, ct);
         return await db.Trips.AnyAsync(trip => trip.VehicleId == vehicleId && trip.HasCommitments &&
             (trip.State == "Planned" || trip.State == "Active"), ct);
+    }
+
+    public async Task<TripAvailability> GetAsync(Guid driverId, Guid vehicleId, Window interval, CancellationToken ct)
+    {
+        await using var db = await OpenAsync(false, ct);
+        return await db.Database.SqlQuery<TripAvailability>($"""
+            SELECT EXISTS (
+              SELECT 1 FROM trips.trips WHERE vehicle_id = {vehicleId} AND state IN ('Planned','Active')
+                AND planned_range && tstzrange({interval.Start}, {interval.End}, '[)')
+            ) AS "VehicleBusy", EXISTS (
+              SELECT 1 FROM trips.trips WHERE driver_id = {driverId} AND state IN ('Planned','Active')
+                AND planned_range && tstzrange({interval.Start}, {interval.End}, '[)')
+            ) AS "DriverBusy"
+            """).SingleAsync(ct);
     }
 
     public async Task SaveAsync(Trip trip, long? expectedVersion, CancellationToken ct)
@@ -103,15 +120,21 @@ internal sealed class PostgresTripStore(IDbContextFactory<TripsDbContext> contex
         {
             throw new ContractFailure(ErrorCodes.StaleVersion, trip.Id);
         }
-        catch (Exception exception) when (IsConflict(exception))
+        catch (Exception exception) when (ConflictCode(exception, expectedVersion is null && trip.PrimaryOrderId.HasValue) is { } code)
         {
-            throw new ContractFailure(ErrorCodes.StateConflict, trip.Id);
+            throw new ContractFailure(code, trip.Id);
         }
     }
 
-    private static bool IsConflict(Exception exception) =>
-        (exception as PostgresException ?? exception.InnerException as PostgresException)?.ConstraintName
-            is "ex_trips_vehicle_range" or "ux_trips_active_vehicle" or "stop_operations_pkey";
+    private static string? ConflictCode(Exception exception, bool initialAssignment) =>
+        (exception as PostgresException ?? exception.InnerException as PostgresException)?.ConstraintName switch
+        {
+            "ex_trips_driver_range" => ErrorCodes.DriverBusy,
+            "ex_trips_vehicle_range" or "ux_trips_active_vehicle" =>
+                initialAssignment ? ErrorCodes.VehicleBusy : ErrorCodes.StateConflict,
+            "stop_operations_pkey" => ErrorCodes.StateConflict,
+            _ => null
+        };
 
     private static async Task ArchiveAsync(TripsDbContext db, Trip trip, RoutePlanSnapshot plan, CancellationToken ct)
     {

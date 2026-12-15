@@ -28,18 +28,22 @@ export class OtherSideError extends Error {
 
 export type LoadedOrder = { view: Order; etag: string; history: HistoryEntry[]; load?: OrderLoad; trip?: Trip };
 
-export async function loadOrder(id: string, side: Side, signal?: AbortSignal): Promise<LoadedOrder> {
-  const path = { id };
-  const { data, etag } = readApiResponse(await api.GET("/api/v1/orders/{id}", { params: { path }, signal }));
+export async function loadOrderView(id: string, side: Side, signal?: AbortSignal) {
+  const { data, etag } = readApiResponse(await api.GET("/api/v1/orders/{id}", { params: { path: { id } }, signal }));
   const other = side === "carrier" ? "shipper" : "carrier";
   if (!isMine(data!, side) && isMine(data!, other)) throw new OtherSideError(other);
   if (!isMine(data!, side)) throw new HttpError(404, { code: "NotFound" } as HttpError["problem"]);
+  return { view: data!, etag: etag! };
+}
+
+export async function loadOrder(id: string, side: Side, signal?: AbortSignal): Promise<LoadedOrder> {
+  const { view, etag } = await loadOrderView(id, side, signal);
   const [history, load] = await Promise.all([
     readAllPages(async cursor =>
-      readApiResponse(await api.GET("/api/v1/orders/{id}/history", { params: { path, query: { cursor, limit: 100 } }, signal })).data!),
-    loadLoad(data!, side, signal),
+      readApiResponse(await api.GET("/api/v1/orders/{id}/history", { params: { path: { id }, query: { cursor, limit: 100 } }, signal })).data!),
+    loadLoad(view, side, signal),
   ]);
-  return { view: data!, etag: etag!, history, ...load };
+  return { view, etag, history, ...load };
 }
 
 export type OrderCommand = { action: "loaded"; stopId: string } | { action: "in-transit" | "close" }

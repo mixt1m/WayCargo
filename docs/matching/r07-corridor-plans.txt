@@ -1,0 +1,174 @@
+﻿BEGIN
+CREATE TABLE
+INSERT 0 100000
+ANALYZE
+SET
+CREATE FUNCTION
+PREPARE
+PREPARE
+Timing is on.
+Radius 25 km
+ Limit  (cost=18631.66..18631.66 rows=1 width=24) (actual time=12.572..12.614 rows=201 loops=1)
+   Buffers: local hit=177 read=507
+   ->  Sort  (cost=18631.66..18631.66 rows=1 width=24) (actual time=12.569..12.589 rows=201 loops=1)
+         Sort Key: candidate_benchmark.pickup_end, candidate_benchmark.cargo_id
+         Sort Method: top-N heapsort  Memory: 39kB
+         Buffers: local hit=177 read=507
+         ->  Bitmap Heap Scan on candidate_benchmark  (cost=29.54..18631.65 rows=1 width=24) (actual time=0.892..12.245 rows=579 loops=1)
+               Recheck Cond: published
+               Filter: ((mass_kg <= '1000'::numeric) AND (volume_m3 <= '12'::numeric) AND (pickup_end >= '2031-01-01 08:00:00+00'::timestamp with time zone) AND (delivery_start <= '2031-01-01 16:00:00+00'::timestamp with time zone) AND ((short_side IS NULL) OR (short_side <= 1000)) AND ((middle_side IS NULL) OR (middle_side <= 3000)) AND ((long_side IS NULL) OR (long_side <= 4000)) AND (expires_at > statement_timestamp()) AND st_dwithin(pickup, '0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '25000'::double precision, true) AND st_dwithin(dropoff, '0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '25000'::double precision, true))
+               Rows Removed by Filter: 177
+               Heap Blocks: exact=666
+               Buffers: local hit=177 read=507
+               ->  Bitmap Index Scan on candidate_benchmark_dropoff_idx  (cost=0.00..29.54 rows=685 width=0) (actual time=0.671..0.672 rows=756 loops=1)
+                     Index Cond: (dropoff && _st_expand('0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '25000'::double precision))
+                     Buffers: local read=18
+ Planning:
+   Buffers: shared hit=104, local read=2
+ Planning Time: 2.612 ms
+ Execution Time: 12.816 ms
+(19 rows)
+
+Time: 16.880 ms
+ Limit  (cost=18631.66..18631.66 rows=1 width=24) (actual time=5.080..5.114 rows=201 loops=1)
+   Buffers: local hit=684
+   ->  Sort  (cost=18631.66..18631.66 rows=1 width=24) (actual time=5.078..5.090 rows=201 loops=1)
+         Sort Key: candidate_benchmark.pickup_end, candidate_benchmark.cargo_id
+         Sort Method: top-N heapsort  Memory: 39kB
+         Buffers: local hit=684
+         ->  Bitmap Heap Scan on candidate_benchmark  (cost=29.54..18631.65 rows=1 width=24) (actual time=0.495..4.937 rows=579 loops=1)
+               Recheck Cond: published
+               Filter: ((mass_kg <= '1000'::numeric) AND (volume_m3 <= '12'::numeric) AND (pickup_end >= '2031-01-01 08:00:00+00'::timestamp with time zone) AND (delivery_start <= '2031-01-01 16:00:00+00'::timestamp with time zone) AND ((short_side IS NULL) OR (short_side <= 1000)) AND ((middle_side IS NULL) OR (middle_side <= 3000)) AND ((long_side IS NULL) OR (long_side <= 4000)) AND (expires_at > statement_timestamp()) AND st_dwithin(pickup, '0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '25000'::double precision, true) AND st_dwithin(dropoff, '0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '25000'::double precision, true))
+               Rows Removed by Filter: 177
+               Heap Blocks: exact=666
+               Buffers: local hit=684
+               ->  Bitmap Index Scan on candidate_benchmark_dropoff_idx  (cost=0.00..29.54 rows=685 width=0) (actual time=0.348..0.348 rows=756 loops=1)
+                     Index Cond: (dropoff && _st_expand('0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '25000'::double precision))
+                     Buffers: local hit=18
+ Planning Time: 1.400 ms
+ Execution Time: 5.169 ms
+(17 rows)
+
+Time: 6.988 ms
+ count
+-------
+   579
+(1 row)
+
+Time: 6.857 ms
+Radius 100 km
+ Limit  (cost=76026.79..76026.80 rows=1 width=24) (actual time=33.792..33.827 rows=201 loops=1)
+   Buffers: local hit=359 read=1865
+   ->  Sort  (cost=76026.79..76026.80 rows=1 width=24) (actual time=33.790..33.803 rows=201 loops=1)
+         Sort Key: candidate_benchmark.pickup_end, candidate_benchmark.cargo_id
+         Sort Method: top-N heapsort  Memory: 39kB
+         Buffers: local hit=359 read=1865
+         ->  Bitmap Heap Scan on candidate_benchmark  (cost=114.44..76026.78 rows=1 width=24) (actual time=1.347..33.193 rows=2347 loops=1)
+               Recheck Cond: published
+               Filter: ((mass_kg <= '1000'::numeric) AND (volume_m3 <= '12'::numeric) AND (pickup_end >= '2031-01-01 08:00:00+00'::timestamp with time zone) AND (delivery_start <= '2031-01-01 16:00:00+00'::timestamp with time zone) AND ((short_side IS NULL) OR (short_side <= 1000)) AND ((middle_side IS NULL) OR (middle_side <= 3000)) AND ((long_side IS NULL) OR (long_side <= 4000)) AND (expires_at > statement_timestamp()) AND st_dwithin(pickup, '0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '100000'::double precision, true) AND st_dwithin(dropoff, '0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '100000'::double precision, true))
+               Rows Removed by Filter: 621
+               Heap Blocks: exact=2179
+               Buffers: local hit=359 read=1865
+               ->  Bitmap Index Scan on candidate_benchmark_dropoff_idx  (cost=0.00..114.44 rows=2939 width=0) (actual time=0.850..0.851 rows=2968 loops=1)
+                     Index Cond: (dropoff && _st_expand('0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '100000'::double precision))
+                     Buffers: local hit=18 read=27
+ Planning Time: 1.316 ms
+ Execution Time: 33.884 ms
+(17 rows)
+
+Time: 35.707 ms
+ Limit  (cost=76026.79..76026.80 rows=1 width=24) (actual time=32.966..33.000 rows=201 loops=1)
+   Buffers: local read=2224
+   ->  Sort  (cost=76026.79..76026.80 rows=1 width=24) (actual time=32.965..32.976 rows=201 loops=1)
+         Sort Key: candidate_benchmark.pickup_end, candidate_benchmark.cargo_id
+         Sort Method: top-N heapsort  Memory: 39kB
+         Buffers: local read=2224
+         ->  Bitmap Heap Scan on candidate_benchmark  (cost=114.44..76026.78 rows=1 width=24) (actual time=1.277..32.359 rows=2347 loops=1)
+               Recheck Cond: published
+               Filter: ((mass_kg <= '1000'::numeric) AND (volume_m3 <= '12'::numeric) AND (pickup_end >= '2031-01-01 08:00:00+00'::timestamp with time zone) AND (delivery_start <= '2031-01-01 16:00:00+00'::timestamp with time zone) AND ((short_side IS NULL) OR (short_side <= 1000)) AND ((middle_side IS NULL) OR (middle_side <= 3000)) AND ((long_side IS NULL) OR (long_side <= 4000)) AND (expires_at > statement_timestamp()) AND st_dwithin(pickup, '0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '100000'::double precision, true) AND st_dwithin(dropoff, '0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '100000'::double precision, true))
+               Rows Removed by Filter: 621
+               Heap Blocks: exact=2179
+               Buffers: local read=2224
+               ->  Bitmap Index Scan on candidate_benchmark_dropoff_idx  (cost=0.00..114.44 rows=2939 width=0) (actual time=0.895..0.896 rows=2968 loops=1)
+                     Index Cond: (dropoff && _st_expand('0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '100000'::double precision))
+                     Buffers: local read=45
+ Planning Time: 1.275 ms
+ Execution Time: 33.054 ms
+(17 rows)
+
+Time: 34.775 ms
+ count
+-------
+  2347
+(1 row)
+
+Time: 33.715 ms
+Radius 500 km
+ Limit  (cost=370407.81..370407.82 rows=1 width=24) (actual time=120.443..120.484 rows=201 loops=1)
+   Buffers: local read=2356
+   ->  Sort  (cost=370407.81..370407.82 rows=1 width=24) (actual time=107.876..107.893 rows=201 loops=1)
+         Sort Key: candidate_benchmark.pickup_end, candidate_benchmark.cargo_id
+         Sort Method: top-N heapsort  Memory: 39kB
+         Buffers: local read=2356
+         ->  Bitmap Heap Scan on candidate_benchmark  (cost=582.54..370407.80 rows=1 width=24) (actual time=2.760..105.481 rows=11760 loops=1)
+               Recheck Cond: published
+               Filter: ((mass_kg <= '1000'::numeric) AND (volume_m3 <= '12'::numeric) AND (pickup_end >= '2031-01-01 08:00:00+00'::timestamp with time zone) AND (delivery_start <= '2031-01-01 16:00:00+00'::timestamp with time zone) AND ((short_side IS NULL) OR (short_side <= 1000)) AND ((middle_side IS NULL) OR (middle_side <= 3000)) AND ((long_side IS NULL) OR (long_side <= 4000)) AND (expires_at > statement_timestamp()) AND st_dwithin(pickup, '0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '500000'::double precision, true) AND st_dwithin(dropoff, '0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '500000'::double precision, true))
+               Rows Removed by Filter: 2998
+               Heap Blocks: exact=2223
+               Buffers: local read=2356
+               ->  Bitmap Index Scan on candidate_benchmark_pickup_idx  (cost=0.00..582.54 rows=14685 width=0) (actual time=2.381..2.381 rows=14758 loops=1)
+                     Index Cond: (pickup && _st_expand('0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '500000'::double precision))
+                     Buffers: local read=133
+ Planning Time: 8.060 ms
+ JIT:
+   Functions: 8
+   Options: Inlining false, Optimization false, Expressions true, Deforming true
+   Timing: Generation 1.315 ms (Deform 0.521 ms), Inlining 0.000 ms, Optimization 0.640 ms, Emission 11.943 ms, Total 13.898 ms
+ Execution Time: 122.034 ms
+(21 rows)
+
+Time: 131.177 ms
+ Limit  (cost=370407.81..370407.82 rows=1 width=24) (actual time=147.243..147.283 rows=201 loops=1)
+   Buffers: local read=2356
+   ->  Sort  (cost=370407.81..370407.82 rows=1 width=24) (actual time=132.774..132.791 rows=201 loops=1)
+         Sort Key: candidate_benchmark.pickup_end, candidate_benchmark.cargo_id
+         Sort Method: top-N heapsort  Memory: 39kB
+         Buffers: local read=2356
+         ->  Bitmap Heap Scan on candidate_benchmark  (cost=582.54..370407.80 rows=1 width=24) (actual time=3.544..129.678 rows=11760 loops=1)
+               Recheck Cond: published
+               Filter: ((mass_kg <= '1000'::numeric) AND (volume_m3 <= '12'::numeric) AND (pickup_end >= '2031-01-01 08:00:00+00'::timestamp with time zone) AND (delivery_start <= '2031-01-01 16:00:00+00'::timestamp with time zone) AND ((short_side IS NULL) OR (short_side <= 1000)) AND ((middle_side IS NULL) OR (middle_side <= 3000)) AND ((long_side IS NULL) OR (long_side <= 4000)) AND (expires_at > statement_timestamp()) AND st_dwithin(pickup, '0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '500000'::double precision, true) AND st_dwithin(dropoff, '0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '500000'::double precision, true))
+               Rows Removed by Filter: 2998
+               Heap Blocks: exact=2223
+               Buffers: local read=2356
+               ->  Bitmap Index Scan on candidate_benchmark_pickup_idx  (cost=0.00..582.54 rows=14685 width=0) (actual time=2.993..2.994 rows=14758 loops=1)
+                     Index Cond: (pickup && _st_expand('0105000020E61000000100000001020000000200000000000000008042400000000000804B4085EB51B81E8542400000000000804B40'::geography, '500000'::double precision))
+                     Buffers: local read=133
+ Planning Time: 8.056 ms
+ JIT:
+   Functions: 8
+   Options: Inlining false, Optimization false, Expressions true, Deforming true
+   Timing: Generation 1.323 ms (Deform 0.432 ms), Inlining 0.000 ms, Optimization 0.710 ms, Emission 13.788 ms, Total 15.822 ms
+ Execution Time: 148.805 ms
+(21 rows)
+
+Time: 157.334 ms
+ count
+-------
+ 11760
+(1 row)
+
+Time: 150.920 ms
+CREATE TABLE
+Time: 1.568 ms
+DO
+Time: 7038.617 ms (00:07.039)
+ radius | samples |                 p50_p95_p99_ms
+--------+---------+------------------------------------------------
+  25000 |      30 | {8.178999999999998,9.925999999999998,10.41032}
+ 100000 |      30 | {38.6525,50.302449999999986,55.93552000000001}
+ 500000 |      30 | {172.8065,282.91094999999996,312.76655}
+(3 rows)
+
+Time: 3.747 ms
+ROLLBACK
+Time: 29.324 ms

@@ -31,7 +31,8 @@ const titles: Record<string, string> = {
 
 export function notificationTitle({ type, outcome }: Notification): string {
   if (type.startsWith("document.")) return outcome === "Approved" ? "Документ одобрен" : outcome === "Rejected" ? "Документ отклонён" : "Документ проверен";
-  return titles[type] ?? "Новое событие";
+  const knownType = type.startsWith("application.") && type.endsWith(".v2") ? `${type.slice(0, -1)}1` : type;
+  return titles[knownType] ?? "Новое событие";
 }
 
 // A review names only itself, not its order, so it has no page to open.

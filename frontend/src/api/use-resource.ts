@@ -21,17 +21,40 @@ export function useCursorPages<P extends CursorPage<unknown>>(load: (cursor: str
 }
 
 // Loads data for the current `load`, which callers keep stable with useCallback. A late answer is dropped.
-export function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
+export function useResource<T>(load: (signal: AbortSignal) => Promise<T>, revalidateMs?: number) {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<State<T>>();
 
   useEffect(() => {
     const controller = new AbortController();
-    load(controller.signal).then(
-      data => { if (!controller.signal.aborted) setState({ load, attempt, data }); },
-      (error: unknown) => { if (!controller.signal.aborted) setState({ load, attempt, failure: errorMessage(error) }); });
-    return () => controller.abort();
-  }, [load, attempt]);
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>;
+    let pending = false;
+    const read = async () => {
+      if (pending) return;
+      pending = true;
+      clearTimeout(timer);
+      try {
+        const data = await load(revalidateMs ? AbortSignal.any([signal, AbortSignal.timeout(revalidateMs)]) : signal);
+        if (!signal.aborted) setState({ load, attempt, data });
+      } catch (error) {
+        if (!signal.aborted) setState({ load, attempt, failure: errorMessage(error) });
+      } finally {
+        pending = false;
+        if (!signal.aborted && revalidateMs) timer = setTimeout(() => {
+          if (!document.hidden) void read();
+        }, revalidateMs);
+      }
+    };
+    void read();
+    if (revalidateMs) document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) void read();
+    }, { signal });
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [load, attempt, revalidateMs]);
 
   const current = state?.load === load && state.attempt === attempt ? state : undefined;
   return {

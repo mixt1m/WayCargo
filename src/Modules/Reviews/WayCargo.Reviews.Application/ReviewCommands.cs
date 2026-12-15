@@ -1,14 +1,21 @@
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.Identity.Contracts.V1;
 using WayCargo.Orders.Contracts.V1;
+using WayCargo.Reviews.Contracts.V1;
 
 namespace WayCargo.Reviews.Application;
 
-public sealed record ReviewReceipt(Guid Id, Guid DriverId, long Version, DateTimeOffset CreatedAt);
+public sealed record ReviewReceipt(Guid Id, Guid DriverId, long Version, DateTimeOffset CreatedAt)
+{
+    // Legacy idempotency receipts were always for reviews of the driver.
+    public Guid RecipientId { get; init; } = DriverId;
+    public ReviewRecipientRole RecipientRole { get; init; } = ReviewRecipientRole.Driver;
+}
 
 public interface IReviewWriter
 {
-    Task<ReviewReceipt> CreateAsync(OrderAccessSnapshot order, int rating, string? comment, CancellationToken ct);
+    Task<ReviewReceipt> CreateAsync(Guid orderId, ReviewParties parties, int rating, string? comment,
+        CancellationToken ct);
 }
 
 public sealed class ReviewCommands(IIdempotentExecution commands, IActorReader actors,
@@ -18,15 +25,15 @@ public sealed class ReviewCommands(IIdempotentExecution commands, IActorReader a
         CancellationToken ct)
     {
         ReviewRules.Validate(rating, comment);
+        ReviewParties parties = null!;
         return commands.RunAsync(request, async token =>
         {
-            if (await actors.GetAsync(request.ActorId, ReadMode.ForUpdate, token) is not { Enabled: true, EmailConfirmed: true } user ||
-                !user.Roles.Contains(BusinessRole.Shipper))
+            if (await actors.GetAsync(request.ActorId, ReadMode.ForUpdate, token) is not { Enabled: true, EmailConfirmed: true } user)
                 throw new ContractFailure(ErrorCodes.Forbidden);
-        }, async token =>
-        {
-            var order = ReviewRules.RequireEligible(await orders.GetAsync(orderId, ReadMode.ForUpdate, token), request.ActorId);
-            return await reviews.CreateAsync(order, rating, comment, token);
-        }, ct);
+            // Closed is terminal. A snapshot avoids locking the shared order for writes in opposite directions.
+            var order = await orders.GetAsync(orderId, ReadMode.Snapshot, token);
+            parties = ReviewRules.Resolve(order, user);
+            if (order!.State != OrderState.Closed) throw new ContractFailure(ErrorCodes.StateConflict);
+        }, token => reviews.CreateAsync(orderId, parties, rating, comment, token), ct);
     }
 }

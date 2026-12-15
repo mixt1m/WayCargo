@@ -1,0 +1,9 @@
+services:
+  api:
+    environment:
+      Identity__DataProtectionCertificatePath: /run/secrets/data_protection_certificate
+    secrets: [data_protection_certificate]
+
+secrets:
+  data_protection_certificate:
+    file: "${WAYCARGO_DATA_PROTECTION_PFX:?set the path to the API Data Protection certificate}"

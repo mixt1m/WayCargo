@@ -118,6 +118,12 @@
         "dependencies": {
           "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
         }
+      },
+      "waycargo.reviews.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "WayCargo.BuildingBlocks.Application": "[1.0.0, )"
+        }
       }
     }
   }

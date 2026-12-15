@@ -15,6 +15,7 @@ import { defaultTimeZone } from "@/lib/time-zones";
 import { api } from "@/session/session";
 import { approve, loadForCargo, reject } from "./application-api";
 import { applicationStates, decisionMessages, reasonText } from "./application-model";
+import { PrimaryOffer } from "./primary-offer";
 
 const loadPublishedMine = async (cursor: string | undefined, signal: AbortSignal) =>
   readApiResponse(await api.GET("/api/v1/cargo/mine", { params: { query: { state: "Published", cursor, limit: 10 } }, signal })).data!;
@@ -50,18 +51,20 @@ export function CargoApplications({ cargoId, cargoTitle, pendingOnly, onApproved
       : !items ? <Spinner />
       : !items.length ? <p className="muted">Откликов пока нет.</p>
       : <Table label={`Отклики на груз «${cargoTitle}»`}>
-        <thead><tr><th scope="col">Перевозчик</th><th scope="col">Статус</th><th scope="col">Действия</th></tr></thead>
+        <thead><tr><th scope="col">Перевозчик</th><th scope="col">Условия</th><th scope="col">Статус</th><th scope="col">Действия</th></tr></thead>
         <tbody>{items.map(item => {
           const { label, tone } = applicationStates[item.state];
           const reason = reasonText(item);
           return <tr key={item.id}>
             <th scope="row"><DriverRating driverId={item.driverId} /></th>
+            <td><strong>{formatRubles(item.price)}</strong>
+              {item.primary ? <PrimaryOffer offer={item.primary} /> : <small>Попутный груз</small>}</td>
             <td><StatusBadge tone={tone}>{label}</StatusBadge>
               {item.state === "Pending" && <small>до {formatDateTime(item.expiresAt, defaultTimeZone)} МСК</small>}
               {reason && <small className="reason">{reason}</small>}</td>
             <td>{item.state === "Pending" && <div className="row-actions">
               <ConfirmDialog trigger={<Button>Принять</Button>} title="Выбрать этого перевозчика?"
-                description={`Будет создан заказ за ${formatRubles(item.price)}. Остальные отклики на груз закроются. Перед этим сервер ещё раз проверит маршрут и место в машине.`}
+                description={`Будет создан заказ за ${formatRubles(item.price)}.${item.primary ? " Для основного груза также создастся рейс." : ""} Остальные отклики на груз закроются. Перед этим сервер ещё раз проверит маршрут и место в машине.`}
                 confirmLabel="Выбрать" busy={busy} error={failureOf(item)}
                 onConfirm={() => void decide(item, "approve", key => approve(item, key)).then(orderId => { if (orderId) onApproved(orderId); })} />
               <Dialog trigger={<Button variant="secondary">Отклонить</Button>} title="Отклонить отклик" description="Перевозчик увидит причину.">

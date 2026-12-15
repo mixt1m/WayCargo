@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -9,6 +10,7 @@ using Microsoft.Extensions.Options;
 
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.BuildingBlocks.Infrastructure;
+using WayCargo.Routing.Contracts.V1;
 
 namespace WayCargo.Routing.Infrastructure;
 
@@ -18,12 +20,18 @@ internal interface IGeoapifyState
     Task WriteAsync(string key, byte[] value, CancellationToken ct);
     Task<TimeSpan> ReserveAsync(int credits, CancellationToken ct);
     Task ChargeAsync(int credits, CancellationToken ct);
+    Task DeferAsync(TimeSpan delay, bool rateLimited, CancellationToken ct);
 }
 
 internal sealed class GeoapifyTransport(
     IHttpClientFactory clients, IOptions<GeoapifyOptions> configuration, IGeoapifyState state, TimeProvider clock)
 {
     internal const string ClientName = "WayCargo.Routing.Geoapify";
+    private static readonly Meter Meter = new("WayCargo.Routing");
+    private static readonly Counter<long> Cache = Meter.CreateCounter<long>("cache");
+    private static readonly Counter<long> Requests = Meter.CreateCounter<long>("requests");
+    private static readonly Counter<long> Reservations = Meter.CreateCounter<long>("reserved_credits");
+    private static readonly Counter<long> Surcharges = Meter.CreateCounter<long>("estimated_distance_credits");
     private readonly GeoapifyOptions options = configuration.Value;
     private readonly SemaphoreSlim concurrency = new(configuration.Value.MaxConcurrency);
 
@@ -39,13 +47,14 @@ internal sealed class GeoapifyTransport(
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new ContractFailure(ErrorCodes.ProviderUnavailable);
+            throw new ContractFailure(ErrorCodes.ProviderUnavailable, reason: RoutingFailureReasons.ProviderTimeout);
         }
     }
 
     private async Task<T> QueryCoreAsync<T>(string path, string? body, int credits, string revision,
         Func<JsonElement, T> parse, Func<T, int> surcharge, CancellationToken ct)
     {
+        string operation = path.Split('?')[0];
         string key = Convert.ToHexString(SHA256.HashData(
             Encoding.UTF8.GetBytes($"geoapify:v1\n{options.ProviderRevision}\n{revision}\n{path}\n{body}")));
         if (options.CacheTtl > TimeSpan.Zero && await state.ReadAsync(key, ct) is { } cached &&
@@ -53,18 +62,22 @@ internal sealed class GeoapifyTransport(
         {
             try
             {
-                return JsonSerializer.Deserialize<T>(cached, WireJson.Options)!;
+                var result = JsonSerializer.Deserialize<T>(cached, WireJson.Options)!;
+                Cache.Add(1, new("operation", operation), new("result", "hit"));
+                return result;
             }
             catch (JsonException)
             {
                 // Incompatible or damaged entry. A fresh response will replace it.
             }
         }
+        Cache.Add(1, new("operation", operation), new("result", options.CacheTtl > TimeSpan.Zero ? "miss" : "disabled"));
 
         for (int attempt = 0; ; attempt++)
         {
             TimeSpan retryDelay;
             string failure;
+            string? reason = null;
             await concurrency.WaitAsync(ct);
             try
             {
@@ -75,12 +88,13 @@ internal sealed class GeoapifyTransport(
                     // Redis can still report a short wait after the timer wakes or another caller takes the slot.
                     if (wait > options.MaxRetryDelay - clock.GetElapsedTime(waitStarted))
                     {
-                        throw new ContractFailure(ErrorCodes.QuotaExceeded);
+                        throw new ContractFailure(ErrorCodes.QuotaExceeded, reason: RoutingFailureReasons.RequestRateLimit);
                     }
 
                     await Task.Delay(wait, clock, ct);
                     wait = await state.ReserveAsync(credits, ct);
                 }
+                Reservations.Add(credits, new KeyValuePair<string, object?>("operation", operation));
 
                 using var client = clients.CreateClient(ClientName);
                 using var request = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post,
@@ -90,6 +104,7 @@ internal sealed class GeoapifyTransport(
                     request.Content = new StringContent(body, Encoding.UTF8, "application/json");
                 }
 
+                Requests.Add(1, new KeyValuePair<string, object?>("operation", operation));
                 using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
                 if (response.IsSuccessStatusCode)
                 {
@@ -98,7 +113,9 @@ internal sealed class GeoapifyTransport(
                     int extra = surcharge(result);
                     if (extra > 0)
                     {
-                        await state.ChargeAsync(extra, ct);
+                        // The provider already answered, so account for observed distance even if the caller cancelled.
+                        await state.ChargeAsync(extra, CancellationToken.None);
+                        Surcharges.Add(extra, new KeyValuePair<string, object?>("operation", operation));
                     }
 
                     if (options.CacheTtl > TimeSpan.Zero)
@@ -121,6 +138,8 @@ internal sealed class GeoapifyTransport(
 
                 failure = response.StatusCode == HttpStatusCode.TooManyRequests
                     ? ErrorCodes.QuotaExceeded : ErrorCodes.ProviderUnavailable;
+                if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                    reason = RoutingFailureReasons.ProviderRateLimit;
                 if (response.StatusCode != HttpStatusCode.TooManyRequests &&
                     response.StatusCode != HttpStatusCode.RequestTimeout && (int)response.StatusCode < 500)
                 {
@@ -130,6 +149,11 @@ internal sealed class GeoapifyTransport(
                 var retryAfter = response.Headers.RetryAfter;
                 retryDelay = retryAfter?.Delta ??
                     (retryAfter?.Date is { } date ? date - clock.GetUtcNow() : Backoff(attempt));
+                if (retryDelay > TimeSpan.Zero && (reason == RoutingFailureReasons.ProviderRateLimit ||
+                    response.StatusCode == HttpStatusCode.ServiceUnavailable && retryAfter is not null))
+                {
+                    await state.DeferAsync(retryDelay, reason == RoutingFailureReasons.ProviderRateLimit, CancellationToken.None);
+                }
             }
             catch (HttpRequestException)
             {
@@ -148,7 +172,7 @@ internal sealed class GeoapifyTransport(
 
             if (attempt >= options.MaxRetries || retryDelay > options.MaxRetryDelay)
             {
-                throw new ContractFailure(failure);
+                throw new ContractFailure(failure, reason: reason);
             }
 
             await Task.Delay(retryDelay < TimeSpan.Zero ? TimeSpan.Zero : retryDelay, clock, ct);

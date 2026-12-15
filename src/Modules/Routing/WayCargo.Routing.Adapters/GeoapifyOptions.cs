@@ -7,6 +7,7 @@ public sealed class GeoapifyOptions
     public string ProviderRevision { get; set; } = "1";
     public int RequestsPerSecond { get; set; }
     public int DailyCreditBudget { get; set; }
+    public int DailyCreditHeadroom { get; set; }
     public int MaxConcurrency { get; set; } = 4;
     public int MaxStops { get; set; } = 20;
     public int MaxMatrixCells { get; set; } = 100;
@@ -23,6 +24,7 @@ public sealed class GeoapifyOptions
         BudgetScope.Length is >= 1 and <= 64 && BudgetScope.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') &&
         !string.IsNullOrWhiteSpace(ProviderRevision) && ProviderRevision.Length <= 64 &&
         RequestsPerSecond is >= 1 and <= 1000 && DailyCreditBudget is >= 1 and <= 10_000_000 &&
+        DailyCreditHeadroom >= 0 && DailyCreditHeadroom < DailyCreditBudget &&
         MaxConcurrency is >= 1 and <= 64 && MaxStops is >= 2 and <= 50 &&
         MaxMatrixCells is >= 1 and <= 1000 && MaxGeometryPoints is >= 2 and <= 250_000 &&
         MaxResponseBytes is >= 1024 and <= 32 * 1024 * 1024 && MaxRetries is >= 0 and <= 2 &&

@@ -15,6 +15,11 @@ public static class ErrorCodes
     public const string NotFound = nameof(NotFound);
     public const string StaleVersion = nameof(StaleVersion);
     public const string StateConflict = nameof(StateConflict);
+    public const string VehicleBusy = nameof(VehicleBusy);
+    public const string DriverBusy = nameof(DriverBusy);
+    public const string TripDepartureNotReached = nameof(TripDepartureNotReached);
+    public const string TripCargoOnboard = nameof(TripCargoOnboard);
+    public const string TripOrdersOutstanding = nameof(TripOrdersOutstanding);
     public const string TermsChanged = nameof(TermsChanged);
     public const string Expired = nameof(Expired);
     public const string InvalidInput = nameof(InvalidInput);

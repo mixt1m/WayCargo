@@ -32,6 +32,12 @@ public interface IOrderReadService
     Task<OrderAccessSnapshot?> GetAsync(Guid orderId, ReadMode mode, CancellationToken ct);
 }
 
+public interface ITripOrderStatusReader
+{
+    // The caller holds the Trips root lock in the shared transaction.
+    Task<bool> HasOutstandingOrdersAsync(Guid tripId, CancellationToken ct);
+}
+
 public interface ITrackingAccessPolicy
 {
     Task<Window?> GetVisibleWindowAsync(Guid orderId, Guid viewerId, CancellationToken ct);

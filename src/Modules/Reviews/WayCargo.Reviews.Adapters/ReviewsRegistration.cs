@@ -6,6 +6,7 @@ using Npgsql;
 
 using WayCargo.BuildingBlocks.Persistence;
 using WayCargo.Reviews.Application;
+using WayCargo.Reviews.Contracts.V1;
 
 namespace WayCargo.Reviews.Infrastructure;
 
@@ -18,6 +19,7 @@ public static class ReviewsRegistration
             ReviewsDbContext.Configure(options, provider.GetRequiredService<NpgsqlDataSource>()));
         services.TryAddScoped<ReviewStore>();
         services.TryAddScoped<IReviewWriter>(provider => provider.GetRequiredService<ReviewStore>());
+        services.TryAddScoped<IShipperReputationReader>(provider => provider.GetRequiredService<ReviewStore>());
         services.TryAddScoped<ReviewCommands>();
         return services;
     }

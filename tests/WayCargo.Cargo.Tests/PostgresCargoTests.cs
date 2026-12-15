@@ -190,8 +190,11 @@ public sealed class PostgresCargoTests(CargoDatabase fixture) : IClassFixture<Ca
         Assert.Equal(HttpStatusCode.NotFound, notForShippers.StatusCode);
 
         using var list = await host.SendAsync(HttpMethod.Get, "/api/v1/cargo/published?limit=100", driver);
-        Assert.Contains((await Json.ReadAsync(list, HttpStatusCode.OK)).GetProperty("items").EnumerateArray(),
+        var listItem = Assert.Single((await Json.ReadAsync(list, HttpStatusCode.OK)).GetProperty("items").EnumerateArray(),
             item => item.GetProperty("id").GetGuid() == Json.Id(cargo));
+        Assert.False(listItem.TryGetProperty("shipperDisplayName", out _));
+        Assert.False(listItem.GetProperty("pickup").TryGetProperty("displayAddress", out _));
+        Assert.False(listItem.TryGetProperty("contact", out _));
         using var shipperList = await host.SendAsync(HttpMethod.Get, "/api/v1/cargo/published", shipper);
         Assert.Equal(HttpStatusCode.Forbidden, shipperList.StatusCode);
 
@@ -202,6 +205,74 @@ public sealed class PostgresCargoTests(CargoDatabase fixture) : IClassFixture<Ca
         Assert.All(snapshot.Pieces, piece => Assert.Equal(0.864m, piece.VolumeM3));
         Assert.Equal(3.456m, snapshot.TotalVolumeM3);
         Assert.Equal("Москва, Красная площадь, 1", snapshot.Pickup.Place.DisplayAddress);
+    }
+
+    [PostgresFact]
+    public async Task PublishedDetailsExposeSavedPlacesAndOnlyThePublicNameToActiveDrivers()
+    {
+        await using var host = await CargoHost.StartAsync(Database);
+        var shipper = host.Actors.Add(BusinessRole.Shipper);
+        var driver = host.Actors.Add(BusinessRole.Driver);
+        var unrelatedShipper = host.Actors.Add(BusinessRole.Shipper);
+        var draft = await host.CreateAsync(shipper);
+        string cargoPath = $"/api/v1/cargo/{Json.Id(draft)}";
+        string detailsPath = cargoPath + "/published-details";
+        string reviewsPath = detailsPath + "/reviews";
+        using var hiddenDraft = await host.SendAsync(HttpMethod.Get, detailsPath, driver);
+        Assert.Equal(HttpStatusCode.NotFound, hiddenDraft.StatusCode);
+        using var draftReviews = await host.SendAsync(HttpMethod.Get, reviewsPath, driver);
+        Assert.Equal(HttpStatusCode.NotFound, draftReviews.StatusCode);
+
+        var published = await host.PublishAsync(shipper, draft);
+        using var details = await host.SendAsync(HttpMethod.Get, detailsPath, driver);
+        var view = await Json.ReadAsync(details, HttpStatusCode.OK);
+        Assert.True(details.Headers.CacheControl is { Private: true, NoStore: true });
+        Assert.Equal(Json.ETag(published), details.Headers.ETag?.Tag);
+        Assert.Equal(CargoHost.ShipperName, Json.Text(view, "shipperDisplayName"));
+        var savedGroup = Assert.Single(published.GetProperty("groups").EnumerateArray());
+        var publicGroup = Assert.Single(view.GetProperty("cargo").GetProperty("groups").EnumerateArray());
+        foreach (var field in new[] { "quantity", "size", "massKg", "allowedOrientations", "stackable", "maxTopMassKg", "requiredTemperature" })
+            Assert.Equal(savedGroup.GetProperty(field).GetRawText(), publicGroup.GetProperty(field).GetRawText());
+        foreach (string stop in new[] { "pickup", "delivery" })
+        {
+            var saved = published.GetProperty(stop);
+            Assert.Equal(saved.GetProperty("place").GetRawText(), view.GetProperty(stop).GetRawText());
+            Assert.Equal(saved.GetProperty("window").GetRawText(),
+                view.GetProperty("cargo").GetProperty(stop).GetProperty("window").GetRawText());
+        }
+        Assert.DoesNotContain("phone", view.GetRawText(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("email", view.GetRawText(), StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(host.Invalidations.Calls);
+
+        using var anonymous = await host.SendAsync(HttpMethod.Get, detailsPath, null);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using var wrongRole = await host.SendAsync(HttpMethod.Get, detailsPath, unrelatedShipper);
+        await Json.ProblemAsync(wrongRole, HttpStatusCode.NotFound, ErrorCodes.NotFound);
+        var blockedDriver = host.Actors.Add(BusinessRole.Driver);
+        host.Actors.Suspend(blockedDriver);
+        using var blocked = await host.SendAsync(HttpMethod.Get, detailsPath, blockedDriver);
+        await Json.ProblemAsync(blocked, HttpStatusCode.Forbidden, ErrorCodes.AccountSuspended);
+
+        foreach (var (viewer, status) in new (Guid?, HttpStatusCode)[]
+        {
+            (null, HttpStatusCode.Unauthorized), (unrelatedShipper, HttpStatusCode.NotFound),
+            (blockedDriver, HttpStatusCode.Forbidden), (driver, HttpStatusCode.OK)
+        })
+        {
+            using var reviews = await host.SendAsync(HttpMethod.Get, reviewsPath, viewer);
+            Assert.Equal(status, reviews.StatusCode);
+        }
+
+        using var cancelled = await host.SendAsync(HttpMethod.Post, cargoPath + "/cancel", shipper, key: "cancel",
+            ifMatch: Json.ETag(published));
+        Assert.Equal(HttpStatusCode.OK, cancelled.StatusCode);
+        using var hidden = await host.SendAsync(HttpMethod.Get, detailsPath, driver);
+        await Json.ProblemAsync(hidden, HttpStatusCode.NotFound, ErrorCodes.NotFound);
+        using var hiddenReviews = await host.SendAsync(HttpMethod.Get, reviewsPath, driver);
+        await Json.ProblemAsync(hiddenReviews, HttpStatusCode.NotFound, ErrorCodes.NotFound);
+        using var owner = await host.SendAsync(HttpMethod.Get, cargoPath, shipper);
+        Assert.Equal(published.GetProperty("pickup").GetRawText(),
+            (await Json.ReadAsync(owner, HttpStatusCode.OK)).GetProperty("pickup").GetRawText());
     }
 
     [PostgresFact]
@@ -314,10 +385,22 @@ public sealed class PostgresCargoTests(CargoDatabase fixture) : IClassFixture<Ca
         }
 
         // Before the sweep, the authoritative read already excludes it by the database clock.
+        var driver = host.Actors.Add(BusinessRole.Driver);
+        using var staleReviews = await host.SendAsync(HttpMethod.Get,
+            $"/api/v1/cargo/{Json.Id(due)}/published-details/reviews", driver);
+        Assert.Equal(HttpStatusCode.NotFound, staleReviews.StatusCode);
+        using var hidden = await host.SendAsync(HttpMethod.Get, $"/api/v1/cargo/{Json.Id(due)}/published-details",
+            host.Actors.Add(BusinessRole.Driver));
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
         var ids = ImmutableArray.Create(Json.Id(due), Guid.CreateVersion7(), Json.Id(fresh));
         var published = await host.InTransactionAsync((services, ct) =>
             services.GetRequiredService<ICargoReadService>().GetPublishedAsync(ids, ct));
         Assert.Equal([Json.Id(fresh)], published.Select(snapshot => snapshot.Id));
+        var versions = await host.InTransactionAsync((services, ct) =>
+            services.GetRequiredService<ICargoReadService>().GetPublishedVersionsAsync(ids, ct));
+        var live = Assert.Single(versions);
+        Assert.Equal(Json.Id(fresh), live.Key);
+        Assert.Equal(Assert.Single(published).Version, live.Value);
 
         await using (var scope = host.App.Services.CreateAsyncScope())
         {

@@ -25,6 +25,56 @@ public sealed class RabbitMqFactAttribute : FactAttribute
 
 public sealed class RabbitMqTests
 {
+    [Fact]
+    public async Task CancellingSubscriptionRetryCompletesNormally()
+    {
+        await using var connection = new RabbitMqConnection(new());
+        var consumer = new RabbitMqConsumer(connection, NullLogger<RabbitMqConsumer>.Instance);
+        using var stop = new CancellationTokenSource();
+        var run = consumer.RunResilientAsync(new("test", [], 1, (_, _) => Task.CompletedTask), stop.Token);
+        Assert.False(run.IsCompleted);
+        await stop.CancelAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [RabbitMqFact]
+    public async Task StoppingConsumerRequeuesAnUnfinishedDelivery()
+    {
+        await using var connection = Connect();
+        var consumer = new RabbitMqConsumer(connection, NullLogger<RabbitMqConsumer>.Instance);
+        string name = "shutdown-" + Guid.NewGuid().ToString("N");
+        var message = Message("sample.shutdown.v1");
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await consumer.DeclareAsync(name, [message.RoutingKey], CancellationToken.None);
+        await using var publisher = new RabbitMqPublisher(connection, new((name, [message.RoutingKey])));
+        using var stop = new CancellationTokenSource();
+        var subscription = new ConsumerSubscription(name, [message.RoutingKey], 1, async (_, ct) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        });
+        var run = consumer.RunResilientAsync(subscription, stop.Token);
+        try
+        {
+            await publisher.PublishAsync(message, CancellationToken.None);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(15));
+        }
+        var rabbit = await connection.GetAsync(CancellationToken.None);
+        await using var channel = await rabbit.CreateChannelAsync();
+        string queue = subscription.Queue;
+        var delivery = await channel.BasicGetAsync(queue, autoAck: true);
+        Assert.NotNull(delivery);
+        Assert.True(delivery.Redelivered);
+        Assert.Equal(message.MessageId.ToString("D"), delivery.BasicProperties.MessageId);
+        Assert.Equal(0u, await channel.MessageCountAsync(queue + ".retry"));
+        Assert.Equal(0u, await channel.MessageCountAsync(queue + ".dlq"));
+    }
+
     [RabbitMqFact]
     public async Task UnroutableMessageFailsSoTheOutboxKeepsIt()
     {

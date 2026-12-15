@@ -18,6 +18,64 @@ namespace WayCargo.Orders.Tests;
 
 public sealed class PostgresApplicationsTests(OrdersDatabase fixture) : IClassFixture<OrdersDatabase>
 {
+    [PostgresTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BothSourcesShareThePendingDriverCargoConstraint(bool primaryFirst)
+    {
+        await using var scenario = await Scenario.CreateAsync(fixture);
+        var primary = await scenario.PrimaryAsync();
+        var first = primaryFirst ? await scenario.SubmitPrimary(primary) : await scenario.Submit(scenario.First);
+        Assert.Equal(ApplicationState.Pending, first.Application!.State);
+        var duplicate = await Attempt(() => primaryFirst ? scenario.Submit(scenario.First) : scenario.SubmitPrimary(primary));
+        Assert.Equal(ErrorCodes.StateConflict, duplicate.Error!.Code);
+        Assert.Equal(1L, await scenario.Database.ScalarAsync<long>(
+            "SELECT count(*) FROM orders.transport_applications WHERE cargo_id=$1", scenario.Cargo.Id));
+    }
+
+    [PostgresFact]
+    public async Task PrimarySubmissionChecksExpiryAndAuthoritativeVersions()
+    {
+        await using var scenario = await Scenario.CreateAsync(fixture);
+        var primary = await scenario.PrimaryAsync();
+        scenario.PrimaryCalculations[primary.Id] = primary with { ValidUntil = DateTimeOffset.UtcNow.AddSeconds(-1) };
+        Assert.Equal(ErrorCodes.Expired, (await Attempt(() => scenario.SubmitPrimary(primary))).Error!.Code);
+        scenario.PrimaryCalculations[primary.Id] = primary;
+        await scenario.Seed(scenario.Cargo.Id, scenario.Cargo with { Version = 2 });
+        Assert.Equal(ErrorCodes.StaleVersion, (await Attempt(() => scenario.SubmitPrimary(primary))).Error!.Code);
+    }
+
+    [PostgresFact]
+    public async Task PrimaryApprovalSeparatesRetryableFailuresChangedTermsAndPendingExpiry()
+    {
+        await using var scenario = await Scenario.CreateAsync(fixture);
+        var primary = await scenario.PrimaryAsync();
+        var pending = (await scenario.SubmitPrimary(primary)).Application!;
+        foreach (var error in new[] { ErrorCodes.ProviderUnavailable, ErrorCodes.NotFoundWithinBudget })
+        {
+            scenario.ProviderFailure = error;
+            Assert.Equal(error, (await Attempt(() => scenario.Approve(pending.Id, "approve"))).Error!.Code);
+            Assert.Equal("Pending", await scenario.Database.ScalarAsync<string>(
+                "SELECT state FROM orders.transport_applications WHERE id=$1", pending.Id));
+        }
+        scenario.ProviderFailure = null;
+        scenario.ChangeTerms = true;
+        var changed = await scenario.Approve(pending.Id, "approve");
+        Assert.Equal(ErrorCodes.TermsChanged, changed.Error!.Code);
+        Assert.Equal(ApplicationState.Invalidated, changed.Application!.State);
+
+        var next = (await scenario.SubmitPrimary(primary)).Application!;
+        await scenario.Database.ScalarAsync<object>("""
+            UPDATE orders.transport_applications
+            SET created_at=clock_timestamp()-interval '2 hours', expires_at=clock_timestamp()-interval '1 second'
+            WHERE id=$1
+            """, next.Id);
+        Assert.Equal(ErrorCodes.Expired, (await scenario.Approve(next.Id)).Error!.Code);
+        Assert.Equal("Expired", await scenario.Database.ScalarAsync<string>(
+            "SELECT state FROM orders.transport_applications WHERE id=$1", next.Id));
+        Assert.Equal(0L, await scenario.Database.ScalarAsync<long>("SELECT count(*) FROM orders.orders WHERE cargo_id=$1", scenario.Cargo.Id));
+    }
+
     [PostgresFact]
     public async Task TwoCarriersSubmitWithoutReservationAndConcurrentApprovalCreatesOneOrder()
     {

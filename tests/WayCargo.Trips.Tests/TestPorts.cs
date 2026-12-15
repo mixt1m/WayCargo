@@ -9,6 +9,7 @@ using WayCargo.BuildingBlocks.Infrastructure;
 using WayCargo.Documents.Contracts.V1;
 using WayCargo.Fleet.Contracts.V1;
 using WayCargo.Identity.Contracts.V1;
+using WayCargo.Orders.Contracts.V1;
 using WayCargo.Packing.Contracts.V1;
 using WayCargo.Routing.Contracts.V1;
 using WayCargo.Trips.Application;
@@ -88,15 +89,17 @@ internal sealed class TestScope(NpgsqlDataSource data, TestPorts ports) : ITrips
     }
 }
 
-internal sealed class TestPorts : IActorReader, IVehicleReadService, IDocumentReader, IRoutingProvider
+internal sealed class TestPorts : IActorReader, IVehicleReadService, IDocumentReader, IRoutingProvider, ITripOrderStatusReader
 {
     public Guid Driver { get; } = Guid.NewGuid();
     public Guid Other { get; } = Guid.NewGuid();
     public Guid Shipper { get; } = Guid.NewGuid();
     public Guid Vehicle { get; } = Guid.NewGuid();
     public bool Eligible { get; set; } = true;
+    public int RouteCalls { get; private set; }
     public DateTimeOffset Now { get; set; } = TripTests.Start.AddHours(1);
     public long VehicleVersion { get; set; } = 1;
+    public bool OutstandingOrders { get; set; }
     public VehicleSpecSnapshot Spec => new(Vehicle, VehicleVersion, Driver, true, "Box",
         new(4000, 2000, 2000), new(0,0,2000,2000), 1000, 3500, new(6000,2400,3200), 1000,
         [new(0,500,2000),new(4000,500,2000)], null, []);
@@ -113,12 +116,18 @@ internal sealed class TestPorts : IActorReader, IVehicleReadService, IDocumentRe
     Task<DocumentSnapshot?> IDocumentReader.GetAsync(Guid id, ReadMode mode, CancellationToken ct) =>
         throw new NotSupportedException();
 
-    public Task<RouteResult> RouteAsync(RouteRequest request, CancellationToken ct) =>
-        Task.FromResult(TripTests.Route(request.Stops));
+    public Task<RouteResult> RouteAsync(RouteRequest request, CancellationToken ct)
+    {
+        RouteCalls++;
+        return Task.FromResult(TripTests.Route(request.Stops));
+    }
 
     public Task<ImmutableArray<Cell>> MatrixAsync(MatrixRequest request, CancellationToken ct) =>
         Task.FromResult(request.Sources.SelectMany((_,i) => request.Targets.Select((_,j) =>
             new Cell(i,j,new(1000,1200)))).ToImmutableArray());
+
+    public Task<bool> HasOutstandingOrdersAsync(Guid tripId, CancellationToken ct) =>
+        Task.FromResult(OutstandingOrders);
 }
 
 internal sealed class EmptyPacking : ILoadFeasibilityStrategy, ILoadPlanVerifier

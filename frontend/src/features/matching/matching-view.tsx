@@ -2,21 +2,32 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { useCursorPages, useResource } from "@/api/use-resource";
 import { FormField, Select } from "@/components/ui/fields";
-import { Tabs } from "@/components/ui/interactive";
+import { Dialog, Tabs } from "@/components/ui/interactive";
 import { Button, Card, CursorPagination, EmptyState, ErrorState, Spinner, Table } from "@/components/ui/primitives";
 import { loadOpenTrips } from "@/features/trips/trip-api";
 import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib/format";
 import { defaultTimeZone } from "@/lib/time-zones";
 import { loadPublished } from "./matching-api";
+import { ManualTripSearch } from "./manual-trip-search";
+import { PrimaryCargoSearch } from "./primary-cargo-search";
+import { PublishedCargoDetails } from "./published-cargo-details";
 import { TripSearch } from "./trip-search";
 
 export function MatchingView() {
-  return <Tabs label="Какие грузы показать" defaultValue="trip" items={[
-    { value: "trip", label: "Подобрать к рейсу", content: <TripMatching /> },
+  const params = useSearchParams();
+  const tab = params.get("tab") ?? (params.has("trip") || params.has("job") ? "trip" : "all");
+  return <Tabs label="Какие грузы показать" value={tab === "trip" ? "trip" : "all"}
+    onValueChange={value => {
+      const next = new URLSearchParams(params);
+      next.set("tab", value);
+      window.history.pushState(null, "", `?${next}`);
+    }} items={[
     { value: "all", label: "Все грузы", content: <PublishedCargo /> },
+    { value: "trip", label: "Подобрать к рейсу", content: <TripMatching /> },
   ]} />;
 }
 
@@ -51,9 +62,8 @@ function PublishedCargo() {
   if (!data) return <Card className="panel"><Spinner /></Card>;
   if (!data.items.length && isFirst) return <Card><EmptyState title="Опубликованных грузов пока нет" /></Card>;
   return <Card className="panel">
-    <p className="muted text-small table-note">Чтобы откликнуться, подберите груз к рейсу: сервер проверит, что он помещается и вы успеваете.</p>
     <Table label="Опубликованные грузы">
-      <thead><tr><th scope="col">Груз</th><th scope="col">Погрузка</th><th scope="col">Выгрузка</th><th scope="col">Места</th><th scope="col">Цена</th></tr></thead>
+      <thead><tr><th scope="col">Груз</th><th scope="col">Погрузка</th><th scope="col">Выгрузка</th><th scope="col">Места</th><th scope="col">Цена</th><th scope="col">Действия</th></tr></thead>
       <tbody>{data.items.map(cargo => <tr key={cargo.id}>
         <th scope="row"><strong>{cargo.title}</strong>
           <small>{cargo.pickup.locality} <ArrowRight size={12} aria-label="—" /> {cargo.delivery.locality}</small></th>
@@ -61,8 +71,22 @@ function PublishedCargo() {
         <td>{formatWindow(cargo.delivery.window, cargo.delivery.timeZoneId)}</td>
         <td>{cargo.pieceCount} шт.<small>{formatDecimal(cargo.totalMassKg)} кг · {formatDecimal(cargo.totalVolumeM3)} м³</small></td>
         <td className="no-wrap"><strong>{formatRubles(cargo.price)}</strong></td>
+        <td><Dialog wide title="Подробности груза" description="Адреса, время и условия перевозки"
+          trigger={<Button variant="secondary" aria-label={`Подробнее о грузе «${cargo.title}»`}>Подробнее</Button>}>
+          <CatalogDetails id={cargo.id} />
+        </Dialog></td>
       </tr>)}</tbody>
     </Table>
     {(onPrevious || onNext) && <CursorPagination onPrevious={onPrevious} onNext={onNext} />}
   </Card>;
+}
+
+function CatalogDetails({ id }: { id: string }) {
+  const [selection, setSelection] = useState<
+    { kind: "manual" } | { kind: "primary"; deliveryZone: string }>();
+  const back = () => setSelection(undefined);
+  if (selection?.kind === "manual") return <ManualTripSearch cargoId={id} onBack={back} />;
+  if (selection?.kind === "primary") return <PrimaryCargoSearch cargoId={id} deliveryZone={selection.deliveryZone} onBack={back} />;
+  return <PublishedCargoDetails id={id} onManual={() => setSelection({ kind: "manual" })}
+    onPrimary={deliveryZone => setSelection({ kind: "primary", deliveryZone })} />;
 }

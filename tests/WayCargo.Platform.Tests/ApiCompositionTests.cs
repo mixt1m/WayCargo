@@ -27,6 +27,7 @@ using WayCargo.BuildingBlocks.Domain;
 using WayCargo.BuildingBlocks.Infrastructure;
 using WayCargo.BuildingBlocks.Persistence.Messaging;
 using WayCargo.Cargo.Contracts.V1;
+using WayCargo.Cargo.Infrastructure;
 using WayCargo.Cargo.Presentation;
 using WayCargo.Documents.Contracts.V1;
 using WayCargo.Documents.Application;
@@ -37,9 +38,12 @@ using WayCargo.Identity.Contracts.V1;
 using WayCargo.Identity.Presentation;
 using WayCargo.Hosting.Messaging;
 using WayCargo.Hosting.Projections;
+using WayCargo.Matching.Application;
 using WayCargo.Matching.Contracts.V1;
 using WayCargo.Orders.Contracts.V1;
+using WayCargo.Orders.Domain;
 using WayCargo.Orders.Presentation;
+using WayCargo.Routing.Contracts.V1;
 using WayCargo.BuildingBlocks.Presentation;
 using WayCargo.TestKit;
 using WayCargo.Trips.Contracts.V1;
@@ -60,7 +64,7 @@ public sealed class ApiCompositionFactAttribute : FactAttribute
 }
 
 [Collection("API composition")]
-public sealed class ApiCompositionTests
+public sealed partial class ApiCompositionTests
 {
     private const string Password = "synthetic-password-42";
     private const string Root = "/api/v1";
@@ -77,6 +81,31 @@ public sealed class ApiCompositionTests
     internal static string? Setting(string key) => Environment.GetEnvironmentVariable("WAYCARGO_API_TEST_" + key.ToUpperInvariant());
 
     [ApiCompositionFact]
+    public async Task MatchingStartAndContinueShareAPerDriverLimitWithoutBlockingCancellation()
+    {
+        var mail = new Mailbox();
+        using var certificate = CreateCertificate();
+        await using var app = await StartAsync(mail, certificate,
+            configure: config => config["Matching:JobPermitsPerMinute"] = "1");
+        using var client = CreateClient(app, certificate);
+        var first = await RegisterAsync(client, mail, BusinessRole.Driver);
+        var second = await RegisterAsync(client, mail, BusinessRole.Driver);
+        string start = Root + $"/trips/{Guid.NewGuid()}/matching-jobs";
+        string job = Root + $"/matching-jobs/{Guid.NewGuid()}";
+        using var initial = await SendAsync(client, HttpMethod.Post, start, first.AccessToken, key: "first");
+        Assert.Equal(HttpStatusCode.NotFound, initial.StatusCode);
+        using var limited = await SendAsync(client, HttpMethod.Post, job + "/continue", first.AccessToken,
+            key: "resume", version: "\"1\"");
+        Assert.Equal("QuotaExceeded", (await ReadAsync(limited, HttpStatusCode.TooManyRequests)).GetProperty("code").GetString());
+        Assert.NotNull(limited.Headers.RetryAfter);
+        using var cancel = await SendAsync(client, HttpMethod.Post, job + "/cancel", first.AccessToken,
+            key: "cancel", version: "\"1\"");
+        Assert.Equal(HttpStatusCode.NotFound, cancel.StatusCode);
+        using var other = await SendAsync(client, HttpMethod.Post, start, second.AccessToken, key: "second");
+        Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
+    }
+
+    [ApiCompositionFact]
     public async Task ProductionHostServesOpenApiAndUsesAuthoritativeIdentityAndModuleAdapters()
     {
         var mail = new Mailbox();
@@ -88,8 +117,11 @@ public sealed class ApiCompositionTests
         using var description = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json"));
         var paths = description.RootElement.GetProperty("paths");
         foreach (var route in new[] { "/auth/login", "/cargo", "/vehicles", "/trips", "/geo/search",
-                     "/matching-jobs/{id}", "/transport-applications", "/orders/{id}/history", "/documents",
-                     "/cargo/published/summary", "/orders/{id}/timeline", "/orders/{orderId}/tracking/latest", "/notifications", "/drivers/{id}/reviews", "/disputes/{id}" })
+                     "/matching-jobs/{id}", "/trips/{id}/manual-recommendations/{cargoId}", "/manual-recommendations/{id}",
+                     "/primary-cargo-calculations", "/primary-cargo-calculations/{id}",
+                     "/transport-applications", "/orders/{id}/history", "/documents",
+                     "/cargo/published/summary", "/cargo/{id}/published-details", "/cargo/{id}/published-details/reviews", "/orders/{id}/timeline",
+                     "/orders/{orderId}/tracking/latest", "/notifications", "/drivers/{id}/reviews", "/disputes/{id}" })
             Assert.True(paths.TryGetProperty(Root + route, out _), route);
         Assert.True(paths.GetProperty(Root + "/geo/search").GetProperty("get").TryGetProperty("security", out _));
         var schemas = description.RootElement.GetProperty("components").GetProperty("schemas");
@@ -182,11 +214,670 @@ public sealed class ApiCompositionTests
     }
 
     [ApiCompositionFact]
-    public async Task WorkerInvalidatesOldInputsAndShipperClosesDeliveredOrderManually()
+    public async Task ManualRecommendationEntersTheExistingSubmissionAndApprovalFlow()
+    {
+        int calls = 0;
+        var mail = new Mailbox();
+        using var certificate = CreateCertificate();
+        string cacheScope = "r071-approval-" + Guid.NewGuid().ToString("N");
+        await using var app = await StartAsync(mail, certificate, onGeoapifyCall: () => Interlocked.Increment(ref calls),
+            configure: config =>
+            {
+                config["Geoapify:BudgetScope"] = cacheScope;
+                config["Geoapify:CacheTtl"] = "1.00:00:00";
+            });
+        using var client = CreateClient(app, certificate);
+        var shipper = await RegisterAsync(client, mail, BusinessRole.Shipper);
+        var driver = await RegisterAsync(client, mail, BusinessRole.Driver);
+        var outsider = await RegisterAsync(client, mail, BusinessRole.Driver);
+        using var scope = app.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<NpgsqlDataSource>();
+        var admin = await SignInAdministratorAsync(client, services);
+        using var vehicle = await SendAsync(client, HttpMethod.Post, Vehicles, driver.AccessToken, Json(Spec), "manual-vehicle");
+        var vehicleId = (await ReadAsync(vehicle, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        await ApproveDocumentAsync(client, driver, admin, "DriverLicense", driver.Profile.Id);
+        await ApproveDocumentAsync(client, driver, admin, "VehicleDocument", vehicleId);
+        var (cargo, trip) = SyntheticInput(vehicleId);
+        var cargoId = await PublishCargoAsync(client, shipper, cargo);
+        using var created = await SendAsync(client, HttpMethod.Post, Root + "/trips", driver.AccessToken,
+            JsonContent.Create(trip, options: WireJson.Options), "manual-trip");
+        var tripId = (await ReadAsync(created, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        string tripPath = Root + "/trips/" + tripId;
+        using var plannedResponse = await SendAsync(client, HttpMethod.Post, tripPath + "/plan",
+            driver.AccessToken, key: "manual-plan", version: "\"1\"");
+        var planned = await ReadAsync(plannedResponse, HttpStatusCode.OK);
+        string calculate = tripPath + "/manual-recommendations/" + cargoId;
+        using var denied = await SendAsync(client, HttpMethod.Post, calculate, outsider.AccessToken, key: "manual");
+        await ReadAsync(denied, HttpStatusCode.NotFound);
+
+        using var response = await SendAsync(client, HttpMethod.Post, calculate, driver.AccessToken, key: "manual");
+        var recommendation = (await ReadAsync(response, HttpStatusCode.OK)).GetProperty("id").GetGuid();
+        int calculated = Volatile.Read(ref calls);
+        Assert.True(calculated > 0);
+        var redis = services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+        string creditsKey = $"waycargo:routing:geoapify:{cacheScope}:budget";
+        long reserved = (long)await redis.HashGetAsync(creditsKey, "credits");
+        var detailPath = Root + "/manual-recommendations/" + recommendation;
+        using var detail = await SendAsync(client, HttpMethod.Get, detailPath, driver.AccessToken);
+        Assert.True(detail.Headers.CacheControl is { Private: true, NoStore: true });
+        var estimate = await ReadAsync(detail, HttpStatusCode.OK);
+        Assert.Equal("Manual", estimate.GetProperty("source").GetString());
+        var time = estimate.GetProperty("time").GetProperty("change").Deserialize<TripTime>(WireJson.Options)!;
+        Assert.Equal(estimate.GetProperty("totalSeconds").Deserialize<long>(WireJson.Options), time.TotalSeconds);
+        Assert.Equal(240, time.ServiceSeconds);
+        var timedPickup = estimate.GetProperty("stops").EnumerateArray().Single(stop => stop.GetProperty("kind").GetString() == "Pickup");
+        Assert.Equal("120", timedPickup.GetProperty("timing").GetProperty("serviceSeconds").GetString());
+        Assert.Equal(calculated, Volatile.Read(ref calls));
+        using var hidden = await SendAsync(client, HttpMethod.Get, detailPath, outsider.AccessToken);
+        await ReadAsync(hidden, HttpStatusCode.NotFound);
+
+        var application = await SubmitRecommendationAsync(client, driver, recommendation, "manual");
+        Assert.Equal(0L, await CountOrdersAsync(db, cargoId));
+        using var before = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
+        Assert.Equal(planned.GetRawText(), (await ReadAsync(before, HttpStatusCode.OK)).GetRawText());
+        var applicationPath = Root + "/transport-applications/" + application;
+        using var approval = await SendAsync(client, HttpMethod.Post, applicationPath + "/approve",
+            shipper.AccessToken, key: "manual-approve", version: "\"1\"");
+        var order = await ReadAsync(approval, HttpStatusCode.Created);
+        Assert.Equal(calculated, Volatile.Read(ref calls));
+        Assert.Equal(reserved, (long)await redis.HashGetAsync(creditsKey, "credits"));
+        Assert.Equal(tripId, order.GetProperty("tripId").GetGuid());
+        Assert.Equal(1L, await CountOrdersAsync(db, cargoId));
+        using var after = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
+        var updated = await ReadAsync(after, HttpStatusCode.OK);
+        Assert.Equal("3", updated.GetProperty("version").GetString());
+        var assignedStops = updated.GetProperty("plan").GetProperty("stops").EnumerateArray()
+            .Select(x => x.GetProperty("stop"))
+            .Where(x => x.GetProperty("cargoId").ValueKind == JsonValueKind.String &&
+                x.GetProperty("cargoId").GetGuid() == cargoId);
+        Assert.Equal(["Pickup", "Delivery"], assignedStops.Select(x => x.GetProperty("kind").GetString()));
+        using var assigned = await SendAsync(client, HttpMethod.Get, Root + "/cargo/" + cargoId, shipper.AccessToken);
+        Assert.Equal("Assigned", (await ReadAsync(assigned, HttpStatusCode.OK)).GetProperty("state").GetString());
+        using var stale = await SendAsync(client, HttpMethod.Get, detailPath, driver.AccessToken);
+        Assert.Equal("StaleVersion", (await ReadAsync(stale, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+    }
+
+    [ApiCompositionFact]
+    public async Task PrimaryCargoPersistsVerifiedGeometryWithoutCreatingTripsOrOrders()
+    {
+        int calls = 0;
+        var mail = new Mailbox();
+        using var certificate = CreateCertificate();
+        await using var app = await StartAsync(mail, certificate, onGeoapifyCall: () => Interlocked.Increment(ref calls));
+        using var client = CreateClient(app, certificate);
+        var shipper = await RegisterAsync(client, mail, BusinessRole.Shipper);
+        var driver = await RegisterAsync(client, mail, BusinessRole.Driver);
+        var outsider = await RegisterAsync(client, mail, BusinessRole.Driver);
+        await using var scope = app.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<NpgsqlDataSource>();
+        var admin = await SignInAdministratorAsync(client, services);
+        using var vehicle = await SendAsync(client, HttpMethod.Post, Vehicles, driver.AccessToken, Json(Spec), "primary-vehicle");
+        var vehicleId = (await ReadAsync(vehicle, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        var (cargo, trip) = SyntheticInput(vehicleId);
+        var cargoId = await PublishCargoAsync(client, shipper, cargo);
+        var departure = trip.Departure.AddMinutes(10);
+        PrimaryCargoRequest request = new(cargoId, vehicleId, trip.Stops[0].Visit.Place, departure, trip.LatestEnd, [],
+            new(10, 50, 5, 60, 0));
+        var path = Root + "/primary-cargo-calculations";
+        await Fails(request, driver, "primary", HttpStatusCode.Forbidden, "Forbidden");
+        await ApproveDocumentAsync(client, driver, admin, "DriverLicense", driver.Profile.Id);
+        await Fails(request, driver, "primary", HttpStatusCode.Forbidden, "Forbidden");
+        await ApproveDocumentAsync(client, driver, admin, "VehicleDocument", vehicleId);
+        await Fails(request, outsider, "primary", HttpStatusCode.NotFound, "NotFound");
+        await Fails(request, shipper, "primary", HttpStatusCode.Forbidden, "Forbidden");
+
+        using var created = await Calculate(request, driver, "primary");
+        var receipt = await ReadAsync(created, HttpStatusCode.OK);
+        var id = receipt.GetProperty("id").GetGuid();
+        var detailPath = path + "/" + id;
+        int calculated = Volatile.Read(ref calls);
+        using var replayed = await Calculate(request, driver, "primary");
+        Assert.Equal(id, (await ReadAsync(replayed, HttpStatusCode.OK)).GetProperty("id").GetGuid());
+        await Fails(request with { Costs = null }, driver, "primary", HttpStatusCode.Conflict, "StateConflict");
+        using var detail = await SendAsync(client, HttpMethod.Get, detailPath, driver.AccessToken);
+        var json = await ReadAsync(detail, HttpStatusCode.OK);
+        Assert.False(json.TryGetProperty("jobId", out _));
+        Assert.False(json.GetProperty("inputs").TryGetProperty("tripVersion", out _));
+        Assert.False(json.GetProperty("terms").TryGetProperty("tripId", out _));
+        var result = json.Deserialize<PrimaryCargoCalculation>(WireJson.Options)!;
+        Assert.Equal([StopKind.Start, StopKind.Pickup, StopKind.Delivery, StopKind.End],
+            result.ProposedRoute.Stops.Select(stop => stop.Stop.Kind));
+        Assert.Equal(new Leg(5000, 600), result.ProposedRoute.Route.Legs[0]);
+        Assert.Equal(new Leg(0, 0), result.ProposedRoute.Route.Legs[^1]);
+        Assert.Equal(result.ProposedRoute.Stops[2].Departure, result.ProposedRoute.Stops[^1].Departure);
+        Assert.Equal(120m, result.Economics.KnownCosts.Amount);
+        Assert.Equal(17880m, result.Economics.Profit?.Amount);
+        Assert.Equal(new TripTime(1200, 1680, 240, 0), result.ProposedRoute.Metrics!.Time);
+        Assert.Equal(result.TotalSeconds, result.ProposedRoute.Metrics.Time.TotalSeconds);
+        Assert.Equal(50m, result.Economics.Details!.Fuel);
+        Assert.Equal(50m, result.Economics.Details.Operating);
+        Assert.Equal(20m, result.Economics.Details.Driving);
+        Assert.Equal(0m, result.Economics.Details.ServiceWait);
+        Assert.Equal(0m, result.Economics.Details.Toll);
+        Assert.Equal(2, result.Packing.Steps.Length);
+        var stored = await services.GetRequiredService<IPrimaryCargoCalculationReader>().GetCurrentAsync(driver.Profile.Id, id, default);
+        Assert.Equal(json.GetRawText(), JsonSerializer.Serialize(stored, WireJson.Options));
+        Assert.Equal(calculated, Volatile.Read(ref calls));
+        using var hidden = await SendAsync(client, HttpMethod.Get, detailPath, outsider.AccessToken);
+        await ReadAsync(hidden, HttpStatusCode.NotFound);
+
+        var historical = result with
+        {
+            ProposedRoute = result.ProposedRoute with
+            {
+                Metrics = null,
+                Stops = [.. result.ProposedRoute.Stops.Select(stop => stop with { Timing = null })]
+            },
+            Economics = result.Economics with { Details = null }
+        };
+        await using (var replace = db.CreateCommand("UPDATE matching.primary_cargo_calculations SET snapshot=$1::jsonb WHERE id=$2"))
+        {
+            replace.Parameters.Add(new NpgsqlParameter { Value = JsonSerializer.Serialize(historical, WireJson.Options) });
+            replace.Parameters.Add(new NpgsqlParameter { Value = id });
+            Assert.Equal(1, await replace.ExecuteNonQueryAsync());
+        }
+        using var historicalResponse = await SendAsync(client, HttpMethod.Get, detailPath, driver.AccessToken);
+        var old = (await ReadAsync(historicalResponse, HttpStatusCode.OK)).Deserialize<PrimaryCargoCalculation>(WireJson.Options)!;
+        Assert.Null(old.ProposedRoute.Metrics);
+        Assert.All(old.ProposedRoute.Stops, stop => Assert.Null(stop.Timing));
+        Assert.Null(old.Economics.Details);
+        Assert.Equal(result.TotalSeconds, old.TotalSeconds);
+        Assert.Equal(result.PlanHash, WireJson.Sha256(new PrimaryCargoPlanHashInput("PrimaryCargoPlan.v1",
+            old.Inputs, old.ProposedRoute, old.Packing)));
+        Assert.Equal(calculated, Volatile.Read(ref calls));
+
+        await using var racingScope = app.Services.CreateAsyncScope();
+        var store = services.GetRequiredService<IPrimaryCargoStore>();
+        var rival = racingScope.ServiceProvider.GetRequiredService<IPrimaryCargoStore>();
+        var first = result with { Id = Guid.CreateVersion7() };
+        var second = result with { Id = Guid.CreateVersion7() };
+        var saved = await Task.WhenAll(store.TrySaveAsync(driver.Profile.Id, "race", new("first", first), default),
+            rival.TrySaveAsync(driver.Profile.Id, "race", new("second", second), default));
+        Assert.Single(saved, won => won);
+        var winner = await rival.GetByKeyAsync(driver.Profile.Id, "race", default);
+        Assert.Equal(saved[0] ? first.Id : second.Id, winner?.Calculation.Id);
+
+        await using var tripCount = db.CreateCommand("SELECT count(*) FROM trips.trips WHERE driver_id=$1");
+        tripCount.Parameters.Add(new NpgsqlParameter { Value = driver.Profile.Id });
+        Assert.Equal(0L, (long)(await tripCount.ExecuteScalarAsync())!);
+        Assert.Equal(0L, await CountOrdersAsync(db, cargoId));
+        using var published = await SendAsync(client, HttpMethod.Get, Root + "/cargo/" + cargoId, shipper.AccessToken);
+        Assert.Equal("Published", (await ReadAsync(published, HttpStatusCode.OK)).GetProperty("state").GetString());
+
+        var samePoint = request with { Origin = cargo.Pickup.Place, Costs = null };
+        using var samePointCreated = await Calculate(samePoint, driver, "same-point");
+        var samePointId = (await ReadAsync(samePointCreated, HttpStatusCode.OK)).GetProperty("id").GetGuid();
+        var samePointResult = await services.GetRequiredService<IPrimaryCargoCalculationReader>()
+            .GetCurrentAsync(driver.Profile.Id, samePointId, default);
+        Assert.Equal(new Leg(0, 0), samePointResult.ProposedRoute.Route.Legs[0]);
+        Assert.Equal(new Leg(0, 0), samePointResult.ProposedRoute.Route.Legs[^1]);
+        Assert.Null(samePointResult.Economics.Profit);
+        Assert.Equal(18000m, samePointResult.Economics.AfterKnownCosts.Amount);
+
+        using var tripResponse = await SendAsync(client, HttpMethod.Post, Root + "/trips", driver.AccessToken,
+            JsonContent.Create(trip, options: WireJson.Options), "primary-trip");
+        var tripId = (await ReadAsync(tripResponse, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        using var planned = await SendAsync(client, HttpMethod.Post, $"{Root}/trips/{tripId}/plan", driver.AccessToken,
+            key: "primary-plan", version: "\"1\"");
+        await ReadAsync(planned, HttpStatusCode.OK);
+        using var busy = await SendAsync(client, HttpMethod.Get, detailPath, driver.AccessToken);
+        Assert.Equal("VehicleBusy", (await ReadAsync(busy, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+        using var active = await SendAsync(client, HttpMethod.Post, $"{Root}/trips/{tripId}/activate", driver.AccessToken,
+            key: "primary-activate", version: "\"2\"");
+        Assert.Equal("Active", (await ReadAsync(active, HttpStatusCode.OK)).GetProperty("state").GetString());
+        using var otherVehicle = await SendAsync(client, HttpMethod.Post, Vehicles, driver.AccessToken, Json(Spec), "primary-other-vehicle");
+        var otherVehicleId = (await ReadAsync(otherVehicle, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        await ApproveDocumentAsync(client, driver, admin, "VehicleDocument", otherVehicleId);
+        await Fails(request with { VehicleId = otherVehicleId }, driver, "other-vehicle", HttpStatusCode.Conflict, "DriverBusy");
+        var availability = services.GetRequiredService<ITripAvailabilityReader>();
+        Assert.Equal(new TripAvailability(false, false),
+            await availability.GetAsync(driver.Profile.Id, vehicleId, new(trip.LatestEnd, trip.LatestEnd.AddHours(1)), default));
+
+        Task<HttpResponseMessage> Calculate(PrimaryCargoRequest input, SessionResponse actor, string key) =>
+            SendAsync(client, HttpMethod.Post, path, actor.AccessToken, JsonContent.Create(input, options: WireJson.Options), key);
+
+        async Task Fails(PrimaryCargoRequest input, SessionResponse actor, string key, HttpStatusCode status, string code)
+        {
+            using var failed = await Calculate(input, actor, key);
+            Assert.Equal(code, (await ReadAsync(failed, status)).GetProperty("code").GetString());
+        }
+    }
+
+    [ApiCompositionFact]
+    public async Task FlexiblePrimaryTripAcceptsAnExplicitFinishChangeAndKeepsItAfterCancellations()
     {
         var mail = new Mailbox();
         using var certificate = CreateCertificate();
         await using var app = await StartAsync(mail, certificate);
+        using var client = CreateClient(app, certificate);
+        var shipper = await RegisterAsync(client, mail, BusinessRole.Shipper);
+        var secondShipper = await RegisterAsync(client, mail, BusinessRole.Shipper);
+        var driver = await RegisterAsync(client, mail, BusinessRole.Driver);
+        await using var scope = app.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<NpgsqlDataSource>();
+        var admin = await SignInAdministratorAsync(client, scope.ServiceProvider);
+        using var vehicle = await SendAsync(client, HttpMethod.Post, Vehicles, driver.AccessToken, Json(Spec), "flex-vehicle");
+        var vehicleId = (await ReadAsync(vehicle, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        await ApproveDocumentAsync(client, driver, admin, "DriverLicense", driver.Profile.Id);
+        await ApproveDocumentAsync(client, driver, admin, "VehicleDocument", vehicleId);
+        var (main, input) = SyntheticInput(vehicleId);
+        var mainCargo = await PublishCargoAsync(client, shipper, main);
+        var settings = new TripSearchSettings(FrozenHorizonSeconds: 0);
+        var primaryRequest = new PrimaryCargoRequest(mainCargo, vehicleId, input.Stops[0].Visit.Place,
+            input.Departure.AddMinutes(20), input.LatestEnd, [], new(10, 50, 5, 60, 0), settings);
+        using var calculation = await SendAsync(client, HttpMethod.Post, Root + "/primary-cargo-calculations",
+            driver.AccessToken, Body(primaryRequest), "flex-primary-calc");
+        var primaryCalculationId = (await ReadAsync(calculation, HttpStatusCode.OK)).GetProperty("id").GetGuid();
+        var primaryOffer = await Submit(new { PrimaryCalculationId = primaryCalculationId }, "flex-primary", HttpStatusCode.Created);
+        using var mainApproval = await Approve(primaryOffer.GetProperty("id").GetGuid(), shipper, "flex-primary-approve");
+        var mainOrder = await ReadAsync(mainApproval, HttpStatusCode.Created);
+        var tripId = mainOrder.GetProperty("tripId").GetGuid();
+        var tripPath = Root + "/trips/" + tripId;
+        var initial = await ReadTrip();
+        Assert.Equal(TripFinishMode.Flexible, initial.Input.FinishMode);
+        var finish = main.Delivery.Place with { Location = new(54, 101.18), DisplayAddress = "Synthetic new finish" };
+        var extra = main with
+        {
+            Pickup = main.Pickup with { Window = new(input.Departure.AddHours(2), input.Departure.AddHours(3)) },
+            Delivery = main.Delivery with { Place = finish, Window = new(input.Departure.AddHours(3), input.LatestEnd) }
+        };
+        // The extra cargo must be picked up while its publication window is still valid.
+        var extraCargo = await PublishCargoAsync(client, secondShipper, extra);
+        var firstRecommendation = await Recommend(extraCargo, "flex-recommendation-before-edit");
+        using var edit = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            Body(initial.Input with { MaxFinishDistanceKm = 30 }), version: "\"1\"");
+        await ReadAsync(edit, HttpStatusCode.OK);
+        await Submit(new { RecommendationId = firstRecommendation, AcceptFinishChange = true }, "flex-stale", HttpStatusCode.Conflict);
+        var recommendation = await Recommend(extraCargo, "flex-recommendation");
+        using var details = await SendAsync(client, HttpMethod.Get, Root + "/manual-recommendations/" + recommendation, driver.AccessToken);
+        var change = (await ReadAsync(details, HttpStatusCode.OK)).GetProperty("finishChange").Deserialize<FinishChange>(WireJson.Options);
+        Assert.Equal(new FinishChange(main.Delivery.Place, finish), change);
+        await Submit(new { RecommendationId = recommendation }, "flex-missing-consent", HttpStatusCode.UnprocessableEntity);
+        var extraOffer = await Submit(new { RecommendationId = recommendation, AcceptFinishChange = true }, "flex-submit", HttpStatusCode.Created);
+        Assert.Equal(main.Delivery.Place, (await ReadTrip()).Plan!.Stops[^1].Stop.Visit.Place);
+        var offerId = extraOffer.GetProperty("id").GetGuid();
+        using var unauthorized = await Approve(offerId, shipper, "flex-foreign");
+        await ReadAsync(unauthorized, HttpStatusCode.NotFound);
+        var approvals = await Task.WhenAll(Approve(offerId, secondShipper, "flex-race-1"), Approve(offerId, secondShipper, "flex-race-2"));
+        using var accepted = Assert.Single(approvals, reply => reply.StatusCode == HttpStatusCode.Created);
+        using var rejected = Assert.Single(approvals, reply => reply.StatusCode != HttpStatusCode.Created);
+        Assert.Contains(rejected.StatusCode, new[] { HttpStatusCode.Conflict, HttpStatusCode.PreconditionFailed });
+        var order = await ReadAsync(accepted, HttpStatusCode.Created);
+        Assert.Equal(1L, await CountOrdersAsync(db, extraCargo));
+        var updated = await ReadTrip();
+        Assert.Equal(main.Delivery.Place, updated.Input.Stops[^1].Visit.Place);
+        Assert.Equal(finish, updated.Plan!.Stops[^1].Stop.Visit.Place);
+        Assert.Equal(initial.Plan!.Stops.Where(s => s.Stop.OrderId.HasValue).Select(s => s.Stop),
+            updated.Plan.Stops.Where(s => s.Stop.CargoId == mainCargo).Select(s => s.Stop));
+        Assert.True(await ScalarAsync<bool>(db, """
+            SELECT EXISTS (SELECT 1 FROM trips.route_plans WHERE trip_id=$1 AND version=2 AND ST_SRID(geometry)=4326)
+            """, tripId, default));
+        Assert.True(await ScalarAsync<bool>(db, """
+            SELECT EXISTS (SELECT 1 FROM platform.outbox WHERE aggregate_id=$1 AND routing_key='order.confirmed.v1')
+            """, order.GetProperty("id").GetGuid(), default));
+
+        await Cancel(mainOrder.GetProperty("id").GetGuid(), shipper, "flex-cancel-primary");
+        var remaining = await ReadTrip();
+        Assert.Equal(mainOrder.GetProperty("id").GetGuid(), remaining.PrimaryOrderId);
+        Assert.DoesNotContain(remaining.Plan!.Stops, s => s.Stop.Kind == StopKind.Waypoint);
+        Assert.Equal(extraCargo, Assert.Single(remaining.Commitments).Cargo.Id);
+        Assert.Equal(finish, remaining.Plan!.Stops[^1].Stop.Visit.Place);
+        await Cancel(order.GetProperty("id").GetGuid(), secondShipper, "flex-cancel-extra");
+        var empty = await ReadTrip();
+        Assert.Empty(empty.Commitments);
+        Assert.Equal(finish, empty.Plan!.Stops[^1].Stop.Visit.Place);
+        Assert.Equal(main.Delivery.Place, empty.Input.Stops[^1].Visit.Place);
+        using var list = await SendAsync(client, HttpMethod.Get, Root + "/trips/mine", driver.AccessToken);
+        var listed = Assert.Single((await ReadAsync(list, HttpStatusCode.OK)).GetProperty("items").EnumerateArray());
+        Assert.Equal(finish.DisplayAddress, listed.GetProperty("destination").GetString());
+
+        async Task<Trip> ReadTrip()
+        {
+            using var response = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
+            return (await ReadAsync(response, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        }
+
+        async Task<Guid> Recommend(Guid cargoId, string key)
+        {
+            using var response = await SendAsync(client, HttpMethod.Post, tripPath + "/manual-recommendations/" + cargoId,
+                driver.AccessToken, key: key);
+            return (await ReadAsync(response, HttpStatusCode.OK)).GetProperty("id").GetGuid();
+        }
+
+        async Task<JsonElement> Submit<T>(T body, string key, HttpStatusCode status)
+        {
+            using var response = await SendAsync(client, HttpMethod.Post, Root + "/transport-applications",
+                driver.AccessToken, Body(body), key);
+            return await ReadAsync(response, status);
+        }
+
+        Task<HttpResponseMessage> Approve(Guid id, SessionResponse actor, string key) =>
+            SendAsync(client, HttpMethod.Post, Root + $"/transport-applications/{id}/approve",
+                actor.AccessToken, key: key, version: "\"1\"");
+
+        async Task Cancel(Guid id, SessionResponse actor, string key)
+        {
+            using var response = await SendAsync(client, HttpMethod.Post, Root + $"/orders/{id}/cancel",
+                actor.AccessToken, Json("""{"reason":"Synthetic cancellation"}"""), key, "\"1\"");
+            await ReadAsync(response, HttpStatusCode.OK);
+        }
+
+        static JsonContent Body<T>(T body) => JsonContent.Create(body, options: WireJson.Options);
+    }
+
+    [ApiCompositionFact]
+    public async Task IndependentFlexibleTripRejectsLegacyOffersAndKeepsTheOriginalVisitThroughPlanChanges()
+    {
+        var mail = new Mailbox();
+        using var certificate = CreateCertificate();
+        await using var app = await StartAsync(mail, certificate);
+        using var client = CreateClient(app, certificate);
+        var driver = await RegisterAsync(client, mail, BusinessRole.Driver);
+        var shipper = await RegisterAsync(client, mail, BusinessRole.Shipper);
+        await using var scope = app.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<NpgsqlDataSource>();
+        var admin = await SignInAdministratorAsync(client, scope.ServiceProvider);
+        var (cargo, trip) = SyntheticInput(Guid.Empty);
+        var original = trip.Stops[^1].Visit with
+        {
+            Window = new(trip.Departure, trip.Departure.AddMinutes(95)), ServiceSeconds = 120
+        };
+        trip = trip with { FinishMode = TripFinishMode.Flexible,
+            Stops = trip.Stops.SetItem(1, trip.Stops[1] with { Visit = original }) };
+        cargo = cargo with { Delivery = cargo.Delivery with { Window = new(trip.Departure.AddHours(2), trip.LatestEnd) } };
+        var tripId = await PrepareCompetingTripAsync(client, driver, admin, trip);
+        var cargoId = await PublishCargoAsync(client, shipper, cargo);
+        var tripPath = Root + "/trips/" + tripId;
+        var legacyRec = await Recommend("independent-legacy-rec");
+        var legacyOffer = await Submit(legacyRec, "independent-legacy-offer", HttpStatusCode.Created);
+        var legacyId = legacyOffer.GetProperty("id").GetGuid();
+        // Model the pre-R05.1.4 shape of a proposal and a Pending application.
+        await RemoveWaypointAsync("""
+            UPDATE matching.recommendations SET snapshot = jsonb_set(snapshot, '{proposedRoute,stops}',
+              (SELECT jsonb_agg(stop) FROM jsonb_array_elements(snapshot#>'{proposedRoute,stops}') stop
+               WHERE stop#>>'{stop,id}' <> $2::text)) WHERE id=$1
+            """, legacyRec);
+        await RemoveWaypointAsync("""
+            UPDATE orders.transport_applications SET submitted = jsonb_set(submitted, '{proposedRoute,stops}',
+              (SELECT jsonb_agg(stop) FROM jsonb_array_elements(submitted#>'{proposedRoute,stops}') stop
+               WHERE stop#>>'{stop,id}' <> $2::text)) WHERE id=$1
+            """, legacyId);
+        using var oldDetails = await SendAsync(client, HttpMethod.Get, Root + "/manual-recommendations/" + legacyRec, driver.AccessToken);
+        Assert.Equal(ErrorCodes.StaleVersion, (await ReadAsync(oldDetails, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+        using var oldApproval = await Approve(legacyId, "independent-old-approval");
+        Assert.Equal(ErrorCodes.TermsChanged, (await ReadAsync(oldApproval, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+        await Submit(legacyRec, "independent-old-resubmit", HttpStatusCode.Conflict);
+        Assert.Equal(0L, await CountOrdersAsync(db, cargoId));
+
+        var recommendation = await Recommend("independent-new-rec");
+        var offer = await Submit(recommendation, "independent-new-offer", HttpStatusCode.Created);
+        var id = offer.GetProperty("id").GetGuid();
+        var race = await Task.WhenAll(Approve(id, "independent-race-1"), Approve(id, "independent-race-2"));
+        using var success = Assert.Single(race, reply => reply.StatusCode == HttpStatusCode.Created);
+        using var conflict = Assert.Single(race, reply => reply != success);
+        Assert.Contains(conflict.StatusCode, new[] { HttpStatusCode.Conflict, HttpStatusCode.PreconditionFailed });
+        var order = await ReadAsync(success, HttpStatusCode.Created);
+        Assert.Equal(1L, await CountOrdersAsync(db, cargoId));
+        var current = await ReadTrip();
+        VerifyVisit(current);
+        var end = current.Input.Stops[^1];
+        using var rejectedEdit = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            Body(current.Input with { Stops = current.Input.Stops.SetItem(1, end with
+                { Visit = original with { ServiceSeconds = 0 } }) }), version: $"\"{current.Version}\"");
+        await ReadAsync(rejectedEdit, HttpStatusCode.Conflict);
+        using var validEdit = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            Body(current.Input with { LatestEnd = current.Input.LatestEnd.AddMinutes(10) }), version: $"\"{current.Version}\"");
+        await ReadAsync(validEdit, HttpStatusCode.OK);
+        current = await ReadTrip();
+        VerifyVisit(current);
+        using var activated = await SendAsync(client, HttpMethod.Post, tripPath + "/activate", driver.AccessToken,
+            key: "independent-activate", version: $"\"{current.Version}\"");
+        await ReadAsync(activated, HttpStatusCode.OK);
+        current = await ReadTrip();
+        using var departed = await SendAsync(client, HttpMethod.Post, tripPath + $"/stops/{current.Plan!.Stops[0].Stop.Id}/complete",
+            driver.AccessToken, key: "independent-departed", version: $"\"{current.Version}\"");
+        await ReadAsync(departed, HttpStatusCode.OK);
+        current = await ReadTrip();
+        var completedStart = current.Plan!.Stops[0];
+        using var replan = await SendAsync(client, HttpMethod.Post, tripPath + "/replan", driver.AccessToken,
+            key: "independent-replan", version: $"\"{current.Version}\"");
+        await ReadAsync(replan, HttpStatusCode.OK);
+        current = await ReadTrip();
+        VerifyVisit(current);
+        Assert.Equal(completedStart, current.Plan!.Stops[0]);
+        using var cancellation = await SendAsync(client, HttpMethod.Post, Root + $"/orders/{order.GetProperty("id").GetGuid()}/cancel",
+            shipper.AccessToken, Json("""{"reason":"Synthetic cancellation"}"""), "independent-cancel", "\"1\"");
+        await ReadAsync(cancellation, HttpStatusCode.OK);
+        current = await ReadTrip();
+        Assert.Empty(current.Commitments);
+        VerifyVisit(current);
+        Assert.Equal(completedStart, current.Plan!.Stops[0]);
+
+        void VerifyVisit(Trip value)
+        {
+            var waypoint = Assert.Single(value.Plan!.Stops.Where(item => item.Stop.Kind == StopKind.Waypoint));
+            Assert.Equal(tripId, waypoint.Stop.Id);
+            Assert.Null(waypoint.Stop.OrderId);
+            Assert.Equal(original, waypoint.Stop.Visit);
+            Assert.Equal(cargo.Delivery.Place, value.Plan.Stops[^1].Stop.Visit.Place);
+        }
+
+        async Task<Trip> ReadTrip()
+        {
+            using var response = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
+            return (await ReadAsync(response, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        }
+
+        async Task<Guid> Recommend(string key)
+        {
+            using var response = await SendAsync(client, HttpMethod.Post, tripPath + "/manual-recommendations/" + cargoId,
+                driver.AccessToken, key: key);
+            return (await ReadAsync(response, HttpStatusCode.OK)).GetProperty("id").GetGuid();
+        }
+
+        async Task<JsonElement> Submit(Guid recommendationId, string key, HttpStatusCode status)
+        {
+            using var response = await SendAsync(client, HttpMethod.Post, Root + "/transport-applications",
+                driver.AccessToken, Body(new { RecommendationId = recommendationId, AcceptFinishChange = true }), key);
+            return await ReadAsync(response, status);
+        }
+
+        Task<HttpResponseMessage> Approve(Guid id, string key) =>
+            SendAsync(client, HttpMethod.Post, Root + $"/transport-applications/{id}/approve",
+                shipper.AccessToken, key: key, version: "\"1\"");
+
+        async Task RemoveWaypointAsync(string sql, Guid id)
+        {
+            await using var command = db.CreateCommand(sql);
+            command.Parameters.AddWithValue(id);
+            command.Parameters.AddWithValue(tripId);
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+        }
+
+        static JsonContent Body<T>(T body) => JsonContent.Create(body, options: WireJson.Options);
+    }
+
+    [ApiCompositionFact]
+    public async Task PublishedDetailsUseAuthoritativeCargoAndIdentityWithoutConsultingGeoapify()
+    {
+        int geoapifyCalls = 0;
+        var mail = new Mailbox();
+        using var certificate = CreateCertificate();
+        await using var app = await StartAsync(mail, certificate,
+            onGeoapifyCall: () => Interlocked.Increment(ref geoapifyCalls));
+        using var client = CreateClient(app, certificate);
+        var shipper = await RegisterAsync(client, mail, BusinessRole.Shipper);
+        var driver = await RegisterAsync(client, mail, BusinessRole.Driver);
+        var (cargo, _) = SyntheticInput(Guid.Empty);
+        var cargoId = await PublishCargoAsync(client, shipper, cargo);
+        var path = Root + $"/cargo/{cargoId}";
+        var reviewsPath = path + "/published-details/reviews";
+        await using var scope = app.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<NpgsqlDataSource>();
+        var cards = scope.ServiceProvider.GetRequiredService<IMongoDatabase>()
+            .GetCollection<CargoCardDocument>(MongoReadModels.CargoCollection);
+        // The catalog uses PostgreSQL for the entire page if any projection in it is missing or stale.
+        // Other API tests can leave undispatched outbox messages in the shared test database.
+        var source = scope.ServiceProvider.GetRequiredService<PostgresCargoCardSource>();
+        var pageCards = await source.ListPublishedCardsAsync(null, 101, default);
+        foreach (var card in pageCards.Where(card => card.Id != cargoId))
+        {
+            await cards.ReplaceOneAsync(row => row.Id == card.Id, new CargoCardDocument(card.Id, card.Version,
+                new(card.PickupLocality, card.DeliveryLocality, card.PickupEnd.UtcDateTime,
+                    card.DeliveryEnd.UtcDateTime, card.ExpiresAt.UtcDateTime,
+                    card.MassKg, card.VolumeM3, card.PriceAmount, card.Currency)), new ReplaceOptions { IsUpsert = true });
+        }
+        var projection = new CargoCardDocument(cargoId, 2, new("Projected pickup", "Projected delivery",
+            cargo.Pickup.Window.End.UtcDateTime, cargo.Delivery.Window.End.UtcDateTime,
+            cargo.Pickup.Window.End.UtcDateTime, 250m, 1m, cargo.Price.Amount, "RUB"));
+        await cards.InsertOneAsync(projection);
+
+        try
+        {
+            using var summary = await SendAsync(client, HttpMethod.Get, Root + "/cargo/published/summary?limit=100",
+                driver.AccessToken);
+            var item = Assert.Single((await ReadAsync(summary, HttpStatusCode.OK)).GetProperty("items").EnumerateArray(),
+                row => row.GetProperty("id").GetGuid() == cargoId);
+            Assert.Equal("Projected pickup", item.GetProperty("pickupLocality").GetString());
+            Assert.DoesNotContain("Synthetic pickup", item.GetRawText(), StringComparison.Ordinal);
+            Assert.DoesNotContain(shipper.Profile.Email, item.GetRawText(), StringComparison.OrdinalIgnoreCase);
+            Assert.False(item.TryGetProperty("shipperDisplayName", out _));
+            Assert.False(item.TryGetProperty("shipperReputation", out _));
+
+            using var empty = await SendAsync(client, HttpMethod.Get, reviewsPath, driver.AccessToken);
+            var emptyPage = await ReadAsync(empty, HttpStatusCode.OK);
+            Assert.Equal("0", emptyPage.GetProperty("count").GetString());
+            Assert.Equal(JsonValueKind.Null, emptyPage.GetProperty("average").ValueKind);
+
+            Guid first = Guid.CreateVersion7(), second = Guid.CreateVersion7();
+            if (first.CompareTo(second) > 0) (first, second) = (second, first);
+            var moderatedOrder = await SeedClosedOrderAsync(db, driver.Profile.Id, shipper.Profile.Id);
+            await using var seed = db.CreateCommand("""
+                INSERT INTO reviews.reviews(id,order_id,author_id,recipient_id,recipient_role,rating,comment,created_at,hidden)
+                VALUES ($1,$3,$7,$8,'Shipper',5,'First',statement_timestamp(),false),
+                    ($2,$4,$7,$8,'Shipper',3,'Second',statement_timestamp(),false),
+                    (gen_random_uuid(),$5,$7,$8,'Shipper',1,'Hidden',statement_timestamp(),true),
+                    (gen_random_uuid(),$6,$7,$8,'Driver',2,'Driver only',statement_timestamp(),false)
+                """);
+            foreach (Guid parameter in new[] { first, second, Guid.NewGuid(), moderatedOrder, Guid.NewGuid(),
+                         Guid.NewGuid(), driver.Profile.Id, shipper.Profile.Id })
+                seed.Parameters.Add(new NpgsqlParameter { Value = parameter });
+            await seed.ExecuteNonQueryAsync();
+
+            using var response = await SendAsync(client, HttpMethod.Get, path + "/published-details", driver.AccessToken);
+            var detail = await ReadAsync(response, HttpStatusCode.OK);
+            Assert.Equal(cargo.Pickup.Place.DisplayAddress, detail.GetProperty("pickup").GetProperty("displayAddress").GetString());
+            Assert.Equal(shipper.Profile.DisplayName, detail.GetProperty("shipperDisplayName").GetString());
+            Assert.DoesNotContain(shipper.Profile.Email, detail.GetRawText(), StringComparison.OrdinalIgnoreCase);
+            var reputation = detail.GetProperty("shipperReputation");
+            Assert.Equal("2", reputation.GetProperty("count").GetString());
+            Assert.Equal(4m, reputation.GetProperty("average").Deserialize<decimal>(WireJson.Options));
+            Assert.False(detail.TryGetProperty("shipperId", out _));
+
+            using var reviews = await SendAsync(client, HttpMethod.Get, reviewsPath + "?limit=1", driver.AccessToken);
+            var page = await ReadAsync(reviews, HttpStatusCode.OK);
+            Assert.True(reviews.Headers.CacheControl is { Private: true, NoStore: true });
+            var review = Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.Equal(second, review.GetProperty("id").GetGuid());
+            Assert.Equal(new[] { "comment", "createdAt", "id", "rating" },
+                review.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+            string cursor = page.GetProperty("nextCursor").GetString()!;
+            var nextPagePath = reviewsPath + "?limit=1&cursor=" + cursor;
+            using var next = await SendAsync(client, HttpMethod.Get, nextPagePath, driver.AccessToken);
+            var remaining = await ReadAsync(next, HttpStatusCode.OK);
+            Assert.Equal(first, Assert.Single(remaining.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+            Assert.Equal(JsonValueKind.Null, remaining.GetProperty("nextCursor").ValueKind);
+            using var driverRating = await SendAsync(client, HttpMethod.Get, Root + $"/drivers/{shipper.Profile.Id}/reviews");
+            var distinctRating = await ReadAsync(driverRating, HttpStatusCode.OK);
+            Assert.Equal(2m, distinctRating.GetProperty("average").Deserialize<decimal>(WireJson.Options));
+            using var anonymous = await SendAsync(client, HttpMethod.Get, nextPagePath);
+            Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+            using var owner = await SendAsync(client, HttpMethod.Get, nextPagePath, shipper.AccessToken);
+            await ReadAsync(owner, HttpStatusCode.NotFound);
+            var admin = await SignInAdministratorAsync(client, scope.ServiceProvider);
+            using var hide = await SendAsync(client, HttpMethod.Post, Root + $"/admin/reviews/{second}/moderate",
+                admin.AccessToken, Json("""{"hidden":true,"reason":"Synthetic moderation"}"""), "hide", "\"1\"");
+            await ReadAsync(hide, HttpStatusCode.OK);
+            using var updatedDetails = await SendAsync(client, HttpMethod.Get, path + "/published-details", driver.AccessToken);
+            using var updatedReviews = await SendAsync(client, HttpMethod.Get, reviewsPath, driver.AccessToken);
+            var updatedSummary = (await ReadAsync(updatedDetails, HttpStatusCode.OK)).GetProperty("shipperReputation");
+            var updatedPage = await ReadAsync(updatedReviews, HttpStatusCode.OK);
+            Assert.Equal(updatedSummary.GetProperty("average").GetString(), updatedPage.GetProperty("average").GetString());
+            Assert.Equal("1", updatedSummary.GetProperty("count").GetString());
+            Assert.Equal("1", updatedPage.GetProperty("count").GetString());
+            Assert.Equal(first, Assert.Single(updatedPage.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+            Assert.Equal(0, Volatile.Read(ref geoapifyCalls));
+
+            using var cancelled = await SendAsync(client, HttpMethod.Post, path + "/cancel", shipper.AccessToken,
+                key: "cancel-cargo", version: "\"2\"");
+            await ReadAsync(cancelled, HttpStatusCode.OK);
+            Assert.NotNull((await cards.Find(card => card.Id == cargoId).SingleAsync()).Card);
+            using var hidden = await SendAsync(client, HttpMethod.Get, path + "/published-details", driver.AccessToken);
+            await ReadAsync(hidden, HttpStatusCode.NotFound);
+            using var hiddenReviews = await SendAsync(client, HttpMethod.Get, nextPagePath, driver.AccessToken);
+            await ReadAsync(hiddenReviews, HttpStatusCode.NotFound);
+            using var staleSummary = await SendAsync(client, HttpMethod.Get, Root + "/cargo/published/summary?limit=100",
+                driver.AccessToken);
+            Assert.DoesNotContain((await ReadAsync(staleSummary, HttpStatusCode.OK)).GetProperty("items").EnumerateArray(),
+                row => row.GetProperty("id").GetGuid() == cargoId);
+            Assert.Equal(0, Volatile.Read(ref geoapifyCalls));
+
+            await using var worker = await StartWorkerAsync();
+            await EventuallyAsync(ct => ScalarAsync<bool>(db, """
+                SELECT count(*) = 2
+                FROM platform.outbox o JOIN notifications.notifications n ON n.event_id=o.message_id
+                WHERE o.aggregate_id=$1 AND o.routing_key='review.moderated.v1' AND o.published_at IS NOT NULL
+                """, second, ct));
+        }
+        finally
+        {
+            await cards.DeleteOneAsync(card => card.Id == cargoId);
+        }
+    }
+
+    private static async Task<Guid> SeedClosedOrderAsync(NpgsqlDataSource db, Guid driver, Guid shipper)
+    {
+        var confirmed = DateTimeOffset.UtcNow.AddDays(-2);
+        var delivered = confirmed.AddHours(4);
+        var closed = delivered.AddHours(1);
+        var price = new Money(1000m, "RUB");
+        var terms = new OfferTerms(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), driver, shipper, price,
+            new(confirmed, confirmed.AddHours(1)), new(confirmed.AddHours(3), delivered), "synthetic-terms");
+        var submitted = new RecommendationSnapshot(Guid.NewGuid(), Guid.NewGuid(), confirmed.AddMinutes(15),
+            new(1, 1, 1, "synthetic-routing", "synthetic-packing"), terms,
+            new(2, [], new([], [], new(0, 0), Territory.Unknown, null, null, null, "synthetic-routing", null, []), []),
+            new("synthetic-packing", "synthetic-input", []), 0, 0, 0,
+            new(new(0m, "RUB"), null, []), "synthetic-plan", []);
+        var eligibility = new DocumentEligibility(Guid.NewGuid(), 1, Guid.NewGuid(), 1);
+        var order = new OrderRecord(Guid.NewGuid(), 5, Guid.NewGuid(), terms.CargoId, terms.TripId, terms.VehicleId,
+            driver, shipper, price, OrderState.Closed, confirmed, closed, delivered, closed, Guid.NewGuid());
+
+        await using var seed = db.CreateCommand("""
+            WITH application AS (
+                INSERT INTO orders.transport_applications (id,version,cargo_id,trip_id,driver_id,shipper_id,
+                    recommendation_id,cargo_version,state,created_at,expires_at,submitted,eligibility,order_id)
+                VALUES ($1,2,$2,$3,$4,$5,$6,1,'Approved',$7,$7 + interval '2 hours',$8::jsonb,$9::jsonb,$10)
+                RETURNING id)
+            INSERT INTO orders.orders (id,application_id,cargo_id,trip_id,driver_id,shipper_id,version,state,confirmed_at,snapshot)
+            SELECT $10,id,$2,$3,$4,$5,5,'Closed',$7,$11::jsonb FROM application
+            """);
+        foreach (object value in new object[] { order.ApplicationId, order.CargoId, order.TripId, driver, shipper,
+                     submitted.Id, confirmed, JsonSerializer.Serialize(submitted, WireJson.Options),
+                     JsonSerializer.Serialize(eligibility, WireJson.Options), order.Id, JsonSerializer.Serialize(order, WireJson.Options) })
+            seed.Parameters.Add(new NpgsqlParameter { Value = value });
+        Assert.Equal(1, await seed.ExecuteNonQueryAsync());
+        return order.Id;
+    }
+
+    [ApiCompositionFact]
+    public async Task WorkerInvalidatesOldInputsAndShipperClosesDeliveredOrderManually()
+    {
+        var mail = new Mailbox();
+        using var certificate = CreateCertificate();
+        int geoapifyCalls = 0;
+        await using var app = await StartAsync(mail, certificate, onGeoapifyCall: () => Interlocked.Increment(ref geoapifyCalls));
         using var client = CreateClient(app, certificate);
         await using var scope = app.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -226,11 +917,14 @@ public sealed class ApiCompositionTests
 
         using var replanned = await SendAsync(client, HttpMethod.Post, tripPath + "/replan", driver.AccessToken,
             key: "after-vehicle-revision", version: tripResponse.Headers.ETag!.Tag);
-        await ReadAsync(replanned, HttpStatusCode.OK);
+        var afterVehicleChanges = (await ReadAsync(replanned, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
         var previous = await ComputeRecommendationAsync(client, cargoId, tripId, driver, "old-trip");
-        using var latestPlan = await SendAsync(client, HttpMethod.Post, tripPath + "/replan", driver.AccessToken,
-            key: "after-plan-change", version: replanned.Headers.ETag!.Tag);
-        await ReadAsync(latestPlan, HttpStatusCode.OK);
+        using var latestPlan = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            JsonContent.Create(afterVehicleChanges.Input with { MaxExtraMeters = 55_000 }, options: WireJson.Options),
+            version: replanned.Headers.ETag!.Tag);
+        var baseline = (await ReadAsync(latestPlan, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Equal(55_000, baseline.Input.MaxExtraMeters);
+        Assert.Equal(WireJson.Sha256(afterVehicleChanges.Plan), WireJson.Sha256(baseline.Plan));
         await EventuallyAsync(ct => ScalarAsync<bool>(database,
             "SELECT inputs_invalidated AND state='Completed' FROM matching.jobs WHERE id=$1", previous.Job, ct));
         await AssertHiddenAsync(previous);
@@ -250,9 +944,17 @@ public sealed class ApiCompositionTests
                 SELECT EXISTS (SELECT 1 FROM platform.inbox WHERE event_id=$1 AND consumer='matching-inputs-v1')
                 """, replay.MessageId, ct));
         }
-        using var visible = await SendAsync(client, HttpMethod.Get,
-            Root + $"/matching-jobs/{current.Job}/recommendations/{current.Recommendation}", driver.AccessToken);
-        await ReadAsync(visible, HttpStatusCode.OK);
+        string recommendationPath = Root + $"/matching-jobs/{current.Job}/recommendations/{current.Recommendation}";
+        int beforeRead = Volatile.Read(ref geoapifyCalls);
+        using var visible = await SendAsync(client, HttpMethod.Get, recommendationPath, driver.AccessToken);
+        var proposal = (await ReadAsync(visible, HttpStatusCode.OK)).GetProperty("route").GetProperty("coordinates");
+        using var reopened = await SendAsync(client, HttpMethod.Get, recommendationPath, driver.AccessToken);
+        Assert.Equal(proposal.GetRawText(), (await ReadAsync(reopened, HttpStatusCode.OK))
+            .GetProperty("route").GetProperty("coordinates").GetRawText());
+        Assert.Equal(beforeRead, Volatile.Read(ref geoapifyCalls));
+        Assert.True(visible.Headers.CacheControl is { Private: true, NoStore: true });
+        using var forbidden = await SendAsync(client, HttpMethod.Get, recommendationPath, shipper.AccessToken);
+        await ReadAsync(forbidden, HttpStatusCode.Forbidden);
 
         string pendingPath = Root + $"/transport-applications/{pendingId}";
         using var pending = await SendAsync(client, HttpMethod.Get, pendingPath, driver.AccessToken);
@@ -261,10 +963,91 @@ public sealed class ApiCompositionTests
             key: "withdraw-after-replan", version: pending.Headers.ETag!.Tag);
         await ReadAsync(withdrawn, HttpStatusCode.OK);
         var application = await SubmitRecommendationAsync(client, driver, current.Recommendation, "current");
-        using var approved = await SendAsync(client, HttpMethod.Post, Root + $"/transport-applications/{application}/approve",
+        await worker.StopAsync();
+        int beforeEdit = Volatile.Read(ref geoapifyCalls);
+        using var radius = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            JsonContent.Create(baseline.Input with { SearchRadiusKm = 100 }, options: WireJson.Options),
+            version: latestPlan.Headers.ETag!.Tag);
+        var afterRadius = (await ReadAsync(radius, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Equal(100, afterRadius.Input.SearchRadiusKm);
+        Assert.Equal(beforeEdit, Volatile.Read(ref geoapifyCalls));
+        Assert.Equal(WireJson.Sha256(baseline.Plan), WireJson.Sha256(afterRadius.Plan));
+        Assert.False(await ScalarAsync<bool>(database,
+            "SELECT inputs_invalidated FROM matching.jobs WHERE id=$1", current.Job, CancellationToken.None));
+        await AssertHiddenAsync(current);
+        var submissions = Root + "/transport-applications";
+        using var staleBeforeEvent = await SendAsync(client, HttpMethod.Post, submissions, driver.AccessToken,
+            Json(JsonSerializer.Serialize(new { recommendationId = current.Recommendation })), "stale-radius-before-event");
+        Assert.Equal("StaleVersion", (await ReadAsync(staleBeforeEvent, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+        await using var radiusWorker = await StartWorkerAsync();
+        await EventuallyAsync(ct => ScalarAsync<bool>(database,
+            "SELECT inputs_invalidated FROM matching.jobs WHERE id=$1", current.Job, ct));
+        await AssertHiddenAsync(current);
+        using var staleAfterEvent = await SendAsync(client, HttpMethod.Post, submissions, driver.AccessToken,
+            Json(JsonSerializer.Serialize(new { recommendationId = current.Recommendation })), "stale-radius-after-event");
+        Assert.Equal("StaleVersion", (await ReadAsync(staleAfterEvent, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+
+        var approvalPath = Root + $"/transport-applications/{application}/approve";
+        Task<HttpResponseMessage> ApproveAsync() => SendAsync(client, HttpMethod.Post, approvalPath,
             shipper.AccessToken, key: "approve-manual-close", version: "\"1\"");
+        var race = await Task.WhenAll(ApproveAsync(),
+            SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+                JsonContent.Create(afterRadius.Input with { SearchRadiusKm = 150 }, options: WireJson.Options),
+                version: radius.Headers.ETag!.Tag));
+        using var firstApproval = race[0];
+        using var racingEdit = race[1];
+        Assert.Contains(racingEdit.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.PreconditionFailed });
+        if (firstApproval.StatusCode == HttpStatusCode.Conflict)
+        {
+            Assert.Equal(HttpStatusCode.OK, racingEdit.StatusCode);
+            Assert.Equal("StaleVersion", (await ReadAsync(firstApproval, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+        }
+        using var approved = firstApproval.StatusCode == HttpStatusCode.Conflict ? await ApproveAsync() : firstApproval;
         Guid order = (await ReadAsync(approved, HttpStatusCode.Created)).GetProperty("id").GetGuid();
-        var (_, deliveryTag, _) = await ReachDeliveredAsync(client, tripId, order, driver);
+        using var committedResponse = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
+        var committed = (await ReadAsync(committedResponse, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Single(committed.Commitments);
+        Assert.Equal(proposal.EnumerateArray().SelectMany(line => line.EnumerateArray())
+                .SelectMany(point => point.EnumerateArray()).Select(axis => axis.GetDouble()),
+            committed.Plan!.Route.Lines.SelectMany(line => line).SelectMany(point => new[] { point.Longitude, point.Latitude }));
+        var newSettings = committed.Input with { SearchRadiusKm = 500, MaxExtraSeconds = 12_000,
+            FrozenHorizonSeconds = 900, Costs = new(25, 55, 10, 150, 100) };
+        using var committedChange = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            JsonContent.Create(newSettings, options: WireJson.Options), version: committedResponse.Headers.ETag!.Tag);
+        var afterCommitted = (await ReadAsync(committedChange, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Equal(TripState.Planned, afterCommitted.State);
+        Assert.Equal(WireJson.Sha256(committed with
+        {
+            Version = committed.Version + 1,
+            Input = newSettings
+        }), WireJson.Sha256(afterCommitted));
+        using var tooShort = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            JsonContent.Create(afterCommitted.Input with { LatestEnd = afterCommitted.Input.Departure.AddSeconds(1) },
+                options: WireJson.Options), version: committedChange.Headers.ETag!.Tag);
+        await ReadAsync(tooShort, HttpStatusCode.UnprocessableEntity);
+        using var sameSchedule = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            JsonContent.Create(afterCommitted.Input with { LatestEnd = afterCommitted.Input.LatestEnd.AddMinutes(1) },
+                options: WireJson.Options), version: committedChange.Headers.ETag!.Tag);
+        var rescheduled = (await ReadAsync(sameSchedule, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Equal(afterCommitted.Plan!.Version + 1, rescheduled.Plan!.Version);
+        Assert.Equal(afterCommitted.Plan.Stops.Where(item => item.Stop.OrderId.HasValue).Select(item => item.Stop),
+            rescheduled.Plan.Stops.Where(item => item.Stop.OrderId.HasValue).Select(item => item.Stop));
+        Assert.Equal(WireJson.Sha256(afterCommitted.Packing), WireJson.Sha256(rescheduled.Packing));
+        var (_, deliveryTag, _) = await ReachDeliveredAsync(client, tripId, order, driver, async (tripTag, expected) =>
+        {
+            using var refused = await SendAsync(client, HttpMethod.Post, tripPath + "/finish-early", driver.AccessToken,
+                key: "blocked-before-delivery", version: tripTag);
+            Assert.Equal(expected, (await ReadAsync(refused, HttpStatusCode.Conflict)).GetProperty("code").GetString());
+        });
+        using var activeResponse = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
+        var active = (await ReadAsync(activeResponse, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Equal(TripState.Active, active.State);
+        var activeInput = active.Input with { MaxExtraMeters = 35_000, FrozenHorizonSeconds = 600 };
+        using var activeEdit = await SendAsync(client, HttpMethod.Patch, tripPath, driver.AccessToken,
+            JsonContent.Create(activeInput, options: WireJson.Options), version: activeResponse.Headers.ETag!.Tag);
+        var activeEdited = (await ReadAsync(activeEdit, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.Equal(WireJson.Sha256(active with { Version = active.Version + 1, Input = activeInput }),
+            WireJson.Sha256(activeEdited));
         using var closed = await SendAsync(client, HttpMethod.Post, Root + $"/orders/{order}/close", shipper.AccessToken,
             key: "shipper-manual-close", version: deliveryTag);
         Assert.Equal("Closed", (await ReadAsync(closed, HttpStatusCode.OK)).GetProperty("state").GetString());
@@ -272,6 +1055,15 @@ public sealed class ApiCompositionTests
             SELECT EXISTS (SELECT 1 FROM notifications.notifications n JOIN platform.outbox o ON n.event_id=o.message_id
             WHERE o.aggregate_id=$1 AND o.routing_key='order.closed.v1' AND o.published_at IS NOT NULL)
             """, order, ct));
+        int beforeEarlyFinish = Volatile.Read(ref geoapifyCalls);
+        using var earlyFinish = await SendAsync(client, HttpMethod.Post, tripPath + "/finish-early", driver.AccessToken,
+            key: "early-after-close", version: activeEdit.Headers.ETag!.Tag);
+        var completed = (await ReadAsync(earlyFinish, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        Assert.True(completed.FinishedEarly);
+        Assert.Equal(TripState.Completed, completed.State);
+        Assert.Equal(WireJson.Sha256(activeEdited.Plan), WireJson.Sha256(completed.Plan));
+        Assert.Equal(beforeEarlyFinish, Volatile.Read(ref geoapifyCalls));
+        Assert.True(await ScalarAsync<bool>(database, "SELECT state='Closed' FROM orders.orders WHERE id=$1", order, default));
 
         async Task AssertHiddenAsync((Guid Job, Guid Recommendation) stale)
         {
@@ -389,13 +1181,13 @@ public sealed class ApiCompositionTests
         return (cargo, trip);
     }
 
-    private static async Task<Guid> PublishCargoAsync(HttpClient client, SessionResponse shipper, CargoForm cargo)
+    private static async Task<Guid> PublishCargoAsync(HttpClient client, SessionResponse shipper, CargoForm cargo, string suffix = "")
     {
         using var draft = await SendAsync(client, HttpMethod.Post, Root + "/cargo", shipper.AccessToken,
-            JsonContent.Create(cargo, options: WireJson.Options), "cargo");
+            JsonContent.Create(cargo, options: WireJson.Options), "cargo" + suffix);
         var cargoId = (await ReadAsync(draft, HttpStatusCode.Created)).GetProperty("id").GetGuid();
         using var published = await SendAsync(client, HttpMethod.Post, Root + $"/cargo/{cargoId}/publish", shipper.AccessToken,
-            Json("{}"), "publish", "\"1\"");
+            Json("{}"), "publish" + suffix, "\"1\"");
         Assert.Equal("Published", (await ReadAsync(published, HttpStatusCode.OK)).GetProperty("state").GetString());
         return cargoId;
     }
@@ -516,6 +1308,18 @@ public sealed class ApiCompositionTests
         Assert.Equal("Invalidated", (await ReadAsync(loser, HttpStatusCode.OK)).GetProperty("state").GetString());
 
         var orderPath = Root + $"/orders/{orderId}";
+        var carrier = firstWon ? driver : otherDriver;
+        var outsider = firstWon ? otherDriver : driver;
+        using var assignedDetails = await SendAsync(client, HttpMethod.Get, cargoPath + "/published-details", outsider.AccessToken);
+        await ReadAsync(assignedDetails, HttpStatusCode.NotFound);
+        using var assignedReviews = await SendAsync(client, HttpMethod.Get, cargoPath + "/published-details/reviews", carrier.AccessToken);
+        await ReadAsync(assignedReviews, HttpStatusCode.NotFound);
+        using var shipperDetail = await SendAsync(client, HttpMethod.Get, orderPath, shipper.AccessToken);
+        Assert.Equal(carrier.Profile.Email, (await ReadAsync(shipperDetail, HttpStatusCode.OK))
+            .GetProperty("contact").GetProperty("email").GetString());
+        using var carrierDetail = await SendAsync(client, HttpMethod.Get, orderPath, carrier.AccessToken);
+        Assert.Equal(shipper.Profile.Email, (await ReadAsync(carrierDetail, HttpStatusCode.OK))
+            .GetProperty("contact").GetProperty("email").GetString());
         using var shipperHistory = await SendAsync(client, HttpMethod.Get, orderPath + "/history", shipper.AccessToken);
         Assert.Equal("Confirmed", (await ReadAsync(shipperHistory, HttpStatusCode.OK))
             .GetProperty("items")[0].GetProperty("state").GetString());
@@ -756,7 +1560,8 @@ public sealed class ApiCompositionTests
     }
 
     private static async Task<(Guid EvidenceId, string DeliveryTag, Guid EndStop)> ReachDeliveredAsync(
-        HttpClient client, Guid tripId, Guid orderId, SessionResponse driver)
+        HttpClient client, Guid tripId, Guid orderId, SessionResponse driver,
+        Func<string, string, Task>? assertEarlyFinishBlocked = null)
     {
         var tripPath = Root + $"/trips/{tripId}";
         var orderPath = Root + $"/orders/{orderId}";
@@ -765,6 +1570,8 @@ public sealed class ApiCompositionTests
         using var activation = await SendAsync(client, HttpMethod.Post, tripPath + "/activate", driver.AccessToken,
             key: "activate", version: planned.Headers.ETag!.Tag);
         var active = (await ReadAsync(activation, HttpStatusCode.OK)).Deserialize<Trip>(WireJson.Options)!;
+        if (assertEarlyFinishBlocked is not null)
+            await assertEarlyFinishBlocked(activation.Headers.ETag!.Tag, ErrorCodes.TripOrdersOutstanding);
         var stops = active.Plan!.Stops.Select(item => item.Stop).ToArray();
         using var started = await SendAsync(client, HttpMethod.Post, tripPath + $"/stops/{stops[0].Id}/complete",
             driver.AccessToken, key: "complete-start", version: activation.Headers.ETag!.Tag);
@@ -774,6 +1581,12 @@ public sealed class ApiCompositionTests
         using var loaded = await SendAsync(client, HttpMethod.Post, orderPath + "/loaded", driver.AccessToken,
             JsonContent.Create(new OrderStopRequest(pickup)), "loaded", "\"1\"");
         Assert.Equal("Loaded", (await ReadAsync(loaded, HttpStatusCode.OK)).GetProperty("state").GetString());
+        if (assertEarlyFinishBlocked is not null)
+        {
+            using var tripWithCargo = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
+            await ReadAsync(tripWithCargo, HttpStatusCode.OK);
+            await assertEarlyFinishBlocked(tripWithCargo.Headers.ETag!.Tag, ErrorCodes.TripCargoOnboard);
+        }
         using var inTransit = await SendAsync(client, HttpMethod.Post, orderPath + "/in-transit", driver.AccessToken,
             key: "in-transit", version: loaded.Headers.ETag!.Tag);
         Assert.Equal("InTransit", (await ReadAsync(inTransit, HttpStatusCode.OK)).GetProperty("state").GetString());
@@ -960,7 +1773,9 @@ public sealed class ApiCompositionTests
         return app;
     }
 
-    private static WebApplication BuildWorker()
+    private static WebApplication BuildWorker(Action? onGeoapifyCall = null, string? replayScope = null,
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage?>>? replayOverride = null,
+        Action<IConfiguration>? configure = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -968,12 +1783,14 @@ public sealed class ApiCompositionTests
             EnvironmentName = "Development"
         });
         builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
-        ConfigureIntegration(builder);
+        ConfigureIntegration(builder, onGeoapifyCall, replayScope, replayOverride);
+        configure?.Invoke(builder.Configuration);
         return WorkerHost.Build(builder);
     }
 
     private static async Task<WebApplication> StartAsync(Mailbox mail, X509Certificate2 certificate,
-        string? jwtSigningKey = null, bool mongoUnavailable = false)
+        string? jwtSigningKey = null, bool mongoUnavailable = false, Action? onGeoapifyCall = null, string? replayScope = null,
+        Action<IConfiguration>? configure = null, HttpMessageHandler? descriptionReplay = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -982,12 +1799,20 @@ public sealed class ApiCompositionTests
         });
         builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0,
             endpoint => endpoint.UseHttps(certificate)));
-        ConfigureIntegration(builder);
+        ConfigureIntegration(builder, onGeoapifyCall, replayScope);
+        configure?.Invoke(builder.Configuration);
         if (jwtSigningKey is not null)
             builder.Configuration["Identity:Jwt:SigningKey"] = jwtSigningKey;
         if (mongoUnavailable)
             builder.Configuration["Mongo:ConnectionString"] = "mongodb://127.0.0.1:1";
         builder.Services.AddSingleton<IIdentityMailer>(mail);
+        if (descriptionReplay is not null)
+        {
+            builder.Configuration["GigaChat:Enabled"] = "true";
+            builder.Configuration["GigaChat:AuthorizationKey"] = "synthetic";
+            builder.Services.PostConfigure<HttpClientFactoryOptions>("GigaChat", options =>
+                options.HttpMessageHandlerBuilderActions.Add(handler => handler.PrimaryHandler = descriptionReplay));
+        }
         var app = ApiHost.Build(builder);
         await app.StartAsync();
         return app;
@@ -1016,11 +1841,18 @@ public sealed class ApiCompositionTests
             BaseAddress = new Uri(app.Urls.Single())
         };
 
-    private static void ConfigureIntegration(WebApplicationBuilder builder)
+    private static void ConfigureIntegration(WebApplicationBuilder builder, Action? onGeoapifyCall = null, string? replayScope = null,
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage?>>? replayOverride = null)
     {
         builder.Configuration.AddInMemoryCollection(IntegrationSettings());
+        if (replayScope is not null)
+        {
+            builder.Configuration["Geoapify:BudgetScope"] = replayScope;
+            builder.Configuration["Geoapify:RequestsPerSecond"] = "3";
+        }
         builder.Services.PostConfigure<HttpClientFactoryOptions>("WayCargo.Routing.Geoapify", options =>
-            options.HttpMessageHandlerBuilderActions.Add(handler => handler.PrimaryHandler = new Replay()));
+            options.HttpMessageHandlerBuilderActions.Add(handler => handler.PrimaryHandler =
+                new Replay(onGeoapifyCall, replayScope is not null, replayOverride)));
     }
 
     internal static Dictionary<string, string?> IntegrationSettings() =>
@@ -1126,7 +1958,8 @@ public sealed class ApiCompositionTests
         var file = new ByteArrayContent("%PDF-1.7 synthetic"u8.ToArray());
         file.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
         multipart.Add(file, "file", "synthetic.pdf");
-        using var upload = await SendAsync(client, HttpMethod.Post, Root + "/documents", driver.AccessToken, multipart, purpose);
+        using var upload = await SendAsync(client, HttpMethod.Post, Root + "/documents", driver.AccessToken, multipart,
+            $"{purpose}:{subject:D}");
         return (await ReadAsync(upload, HttpStatusCode.Created)).GetProperty("id").GetGuid();
     }
 
@@ -1173,10 +2006,14 @@ public sealed class ApiCompositionTests
         }
     }
 
-    private sealed class Replay : HttpMessageHandler
+    private sealed class Replay(Action? onCall, bool useWaypoints,
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage?>>? replayOverride) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            onCall?.Invoke();
+            if (replayOverride is not null && await replayOverride(request, ct) is { } overridden)
+                return overridden;
             string path = request.RequestUri!.AbsolutePath;
             HttpContent response = path switch
             {
@@ -1191,10 +2028,10 @@ public sealed class ApiCompositionTests
         private static async Task<HttpContent> FixtureAsync(string file, CancellationToken ct) =>
             Json(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Replay", file), ct));
 
-        private static async Task<HttpContent> RouteAsync(Uri uri, CancellationToken ct)
+        private async Task<HttpContent> RouteAsync(Uri uri, CancellationToken ct)
         {
             string[] waypoints = QueryHelpers.ParseQuery(uri.Query)["waypoints"].ToString().Split('|');
-            if (waypoints.Length == 2)
+            if (waypoints.Length == 2 && !useWaypoints)
                 return await FixtureAsync("routing-2-stops.json", ct);
 
             var points = waypoints.Select(waypoint => waypoint.Split(',').Reverse()

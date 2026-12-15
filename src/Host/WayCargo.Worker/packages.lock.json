@@ -221,7 +221,8 @@
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "WayCargo.BuildingBlocks.Persistence": "[1.0.0, )",
           "WayCargo.BuildingBlocks.Presentation": "[1.0.0, )",
-          "WayCargo.Cargo.Application": "[1.0.0, )"
+          "WayCargo.Cargo.Application": "[1.0.0, )",
+          "WayCargo.Reviews.Contracts": "[1.0.0, )"
         }
       },
       "waycargo.cargo.application": {
@@ -506,6 +507,7 @@
           "WayCargo.Documents.Contracts": "[1.0.0, )",
           "WayCargo.Identity.Contracts": "[1.0.0, )",
           "WayCargo.Matching.Contracts": "[1.0.0, )",
+          "WayCargo.Orders.Contracts": "[1.0.0, )",
           "WayCargo.Trips.Domain": "[1.0.0, )"
         }
       },

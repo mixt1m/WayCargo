@@ -11,6 +11,9 @@ export async function loadTrip(id: string, signal?: AbortSignal): Promise<Loaded
 }
 
 const messages: Record<string, string> = {
+  TripDepartureNotReached: "Запланированное время выезда ещё не наступило.",
+  TripCargoOnboard: "Рейс нельзя завершить досрочно, пока в кузове есть груз.",
+  TripOrdersOutstanding: "Рейс нельзя завершить досрочно, пока есть невыполненные заказы.",
   Forbidden: "Нет допуска. Нужны одобренные администратором водительское удостоверение и документ на эту машину.",
   InvalidInput: "Сервер не принял данные рейса. Проверьте адреса, даты и длительности.",
   NoRoute: "Маршрут не укладывается в заданное время. Сдвиньте срок, окна остановок или отдых.",

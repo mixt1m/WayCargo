@@ -54,6 +54,11 @@ public sealed class ApplicationHttpTests(OrdersDatabase fixture) : IClassFixture
         }
         using var anonymous = await Send(HttpMethod.Get, root + "/mine", null);
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using var noSource = await Send(HttpMethod.Post, root, recommendation.Terms.DriverId, new { }, "no-source");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, noSource.StatusCode);
+        using var both = await Send(HttpMethod.Post, root, recommendation.Terms.DriverId,
+            new { recommendationId = recommendation.Id, primaryCalculationId = Guid.NewGuid() }, "both");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, both.StatusCode);
         using var missingKey = await Send(HttpMethod.Post, root, recommendation.Terms.DriverId, new { recommendationId = recommendation.Id });
         Assert.Equal(HttpStatusCode.BadRequest, missingKey.StatusCode);
         using var created = await Send(HttpMethod.Post, root, recommendation.Terms.DriverId, new { recommendationId = recommendation.Id }, "submit");
@@ -62,10 +67,21 @@ public sealed class ApplicationHttpTests(OrdersDatabase fixture) : IClassFixture
         var bodyText = await created.Content.ReadAsStringAsync();
         Assert.DoesNotContain("Synthetic location", bodyText);
         Assert.DoesNotContain("eligibility", bodyText);
+        Assert.DoesNotContain("contact", bodyText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("@waycargo.test", bodyText, StringComparison.OrdinalIgnoreCase);
         var idValue = JsonDocument.Parse(bodyText).RootElement.GetProperty("id").GetGuid();
         var path = root + "/" + idValue;
         using var foreign = await Send(HttpMethod.Get, path, scenario.Second.Terms.DriverId);
         Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        foreach (var actor in new[] { scenario.Shipper, recommendation.Terms.DriverId })
+        {
+            using var pending = await Send(HttpMethod.Get, path, actor);
+            Assert.Equal(HttpStatusCode.OK, pending.StatusCode);
+            var pendingBody = await pending.Content.ReadAsStringAsync();
+            Assert.Contains("Pending", pendingBody, StringComparison.Ordinal);
+            Assert.DoesNotContain("@waycargo.test", pendingBody, StringComparison.Ordinal);
+            Assert.DoesNotContain("+7 900", pendingBody, StringComparison.Ordinal);
+        }
         using var missingVersion = await Send(HttpMethod.Post, path + "/approve", scenario.Shipper, key: "approve");
         Assert.Equal((HttpStatusCode)428, missingVersion.StatusCode);
         using var wrongVersion = await Send(HttpMethod.Post, path + "/approve", scenario.Shipper, key: "approve", version: "\"2\"");
@@ -77,15 +93,18 @@ public sealed class ApplicationHttpTests(OrdersDatabase fixture) : IClassFixture
         using var detail = await Send(HttpMethod.Get, location, scenario.Shipper);
         Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
         Assert.Equal("\"1\"", detail.Headers.ETag!.Tag);
-        Assert.Equal(("Synthetic cargo", "Synthetic Driver", "+7 900 000-00-00"), await Contact(detail));
+        Assert.Equal(("Synthetic cargo", "Synthetic Driver", "+7 900 000-00-00", "driver@waycargo.test"), await Contact(detail));
         using var driverDetail = await Send(HttpMethod.Get, location, recommendation.Terms.DriverId);
-        Assert.Equal(("Synthetic cargo", "Synthetic Shipper", "+7 900 000-00-00"), await Contact(driverDetail));
-        static async Task<(string?, string?, string?)> Contact(HttpResponseMessage response)
+        Assert.Equal(("Synthetic cargo", "Synthetic Shipper", null, "shipper@waycargo.test"), await Contact(driverDetail));
+        static async Task<(string?, string?, string?, string?)> Contact(HttpResponseMessage response)
         {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.Headers.CacheControl is { Private: true, NoStore: true });
             using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             var contact = json.RootElement.GetProperty("contact");
             return (json.RootElement.GetProperty("cargoTitle").GetString(),
-                contact.GetProperty("displayName").GetString(), contact.GetProperty("phone").GetString());
+                contact.GetProperty("displayName").GetString(), contact.GetProperty("phone").GetString(),
+                contact.GetProperty("email").GetString());
         }
         using var foreignOrder = await Send(HttpMethod.Get, location, scenario.Second.Terms.DriverId);
         Assert.Equal(HttpStatusCode.NotFound, foreignOrder.StatusCode);
@@ -96,6 +115,7 @@ public sealed class ApplicationHttpTests(OrdersDatabase fixture) : IClassFixture
         var mineText = await mine.Content.ReadAsStringAsync();
         Assert.Contains("Synthetic cargo", mineText);
         Assert.DoesNotContain("+7 900", mineText);
+        Assert.DoesNotContain("@waycargo.test", mineText);
         using var missingOrderVersion = await Send(HttpMethod.Post, location + "/cancel", scenario.Shipper,
             new { reason = "Changed plans" }, "cancel");
         Assert.Equal((HttpStatusCode)428, missingOrderVersion.StatusCode);
@@ -104,7 +124,9 @@ public sealed class ApplicationHttpTests(OrdersDatabase fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.OK, cancelled.StatusCode);
         Assert.Equal("\"2\"", cancelled.Headers.ETag!.Tag);
         using var ended = await Send(HttpMethod.Get, location, recommendation.Terms.DriverId);
-        Assert.Equal(("Synthetic cargo", "Synthetic Shipper", null), await Contact(ended));
+        Assert.Equal(("Synthetic cargo", "Synthetic Shipper", null, null), await Contact(ended));
+        using var endedForShipper = await Send(HttpMethod.Get, location, scenario.Shipper);
+        Assert.Equal(("Synthetic cargo", "Synthetic Driver", null, null), await Contact(endedForShipper));
         using var firstPage = await Send(HttpMethod.Get, location + "/history?limit=1", scenario.Shipper);
         using var firstPageJson = JsonDocument.Parse(await firstPage.Content.ReadAsStringAsync());
         var next = firstPageJson.RootElement.GetProperty("nextCursor").GetString();

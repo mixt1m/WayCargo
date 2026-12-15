@@ -46,7 +46,12 @@ export async function backend(context: BrowserContext, { signedIn = true, roles 
       return route.fulfill({ json: { ...profile, roles }, headers: { ETag: '"1"' } });
     }
     // Pages whose data a test does not care about get empty lists.
-    if (!handle && request.method() === "GET") return route.fulfill({ json: { items: [], nextCursor: null, unreadCount: unread } });
+    if (!handle && request.method() === "GET") {
+      if (/^\/drivers\/[^/]+\/reviews$/.test(path)) {
+        return route.fulfill({ json: { items: [], nextCursor: null, average: null, count: "0" } });
+      }
+      return route.fulfill({ json: { items: [], nextCursor: null, unreadCount: unread } });
+    }
     return handle?.(route, `${request.method()} ${path}`) ?? route.fulfill({ status: 204 });
   });
   return { calls, state };

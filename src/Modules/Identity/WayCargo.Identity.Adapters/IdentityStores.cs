@@ -128,16 +128,28 @@ internal sealed class PostgresActorReader(PostgresUnitOfWork unitOfWork) : IActo
     }
 }
 
+internal sealed class PostgresPublicProfileReader(PostgresUnitOfWork unitOfWork) : IPublicProfileReader
+{
+    public async Task<PublicUserProfile?> GetAsync(Guid userId, CancellationToken ct)
+    {
+        await using var command = unitOfWork.CreateCommand("SELECT display_name FROM identity.users WHERE id = $1");
+        command.Parameters.Add(new NpgsqlParameter { Value = userId });
+        return await command.ExecuteScalarAsync(ct) is string name && !string.IsNullOrWhiteSpace(name)
+            ? new(name)
+            : null;
+    }
+}
+
 internal sealed class PostgresContactReader(PostgresUnitOfWork unitOfWork) : IContactReader
 {
     public async Task<UserContact?> GetAsync(Guid userId, CancellationToken ct)
     {
         await using var command = unitOfWork.CreateCommand(
-            "SELECT display_name, phone_number FROM identity.users WHERE id = $1");
+            "SELECT display_name, phone_number, email FROM identity.users WHERE id = $1");
         command.Parameters.Add(new NpgsqlParameter { Value = userId });
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct)
-            ? new(reader.GetString(0), await reader.IsDBNullAsync(1, ct) ? null : reader.GetString(1))
+            ? new(reader.GetString(0), await reader.IsDBNullAsync(1, ct) ? null : reader.GetString(1), reader.GetString(2))
             : null;
     }
 }

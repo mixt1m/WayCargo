@@ -227,6 +227,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/cargo-description": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["CargoGenerateDescription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -397,6 +413,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["CargoPublish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cargo/{id}/published-details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["CargoPublishedDetails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cargo/{id}/published-details/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["CargoShipperReviews"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -765,6 +813,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/manual-recommendations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["MatchingManualDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/matching-jobs/{id}": {
         parameters: {
             query?: never;
@@ -1085,6 +1149,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/primary-cargo-calculations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MatchingPrimaryCargoCalculate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/primary-cargo-calculations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["MatchingPrimaryCargoDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/transport-applications": {
         parameters: {
             query?: never;
@@ -1261,6 +1357,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/trips/{id}/finish-early": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish an active trip early
+         * @description Completes an active trip with no onboard cargo or outstanding order operations. The route and stop records are preserved. Conflict codes include TripCargoOnboard and TripOrdersOutstanding.
+         */
+        post: operations["TripsFinishEarly"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/trips/{id}/manual-recommendations/{cargoId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MatchingManualCalculate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/trips/{id}/matching-jobs": {
         parameters: {
             query?: never;
@@ -1307,6 +1439,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/trips/{id}/search-radius": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["TripsChangeSearchRadius"];
         trace?: never;
     };
     "/api/v1/trips/{id}/stops/{stopId}/complete": {
@@ -1477,6 +1625,10 @@ export interface components {
             resourceId: string;
             userName?: null | string;
         };
+        AdministrativeContact: {
+            displayName: string;
+            phone: null | string;
+        };
         AdministrativePageOfAdministrativeAudit: {
             items: components["schemas"]["AdministrativeAudit"][];
             nextCursor: null | string;
@@ -1486,11 +1638,14 @@ export interface components {
             nextCursor: null | string;
         };
         AdminOrderView: {
-            driver: null | components["schemas"]["UserContact"];
+            driver: null | components["schemas"]["AdministrativeContact"];
             order: components["schemas"]["OrderView"];
-            shipper: null | components["schemas"]["UserContact"];
+            shipper: null | components["schemas"]["AdministrativeContact"];
         };
         AdminReview: {
+            /** Format: uuid */
+            authorId: string;
+            authorName: null | string;
             comment: null | string;
             /** Format: date-time */
             createdAt: string;
@@ -1504,6 +1659,10 @@ export interface components {
             orderId: string;
             /** Format: int32 */
             rating: number;
+            /** Format: uuid */
+            recipientId: string;
+            recipientName: null | string;
+            recipientRole: components["schemas"]["ReviewRecipientRole"];
             version: string;
         };
         AdminReviewPage: {
@@ -1545,12 +1704,13 @@ export interface components {
             orderId: null | string;
             pickup: components["schemas"]["Window"];
             price: components["schemas"]["Money"];
+            primary?: null | components["schemas"]["PrimaryCargoOffer"];
             reason: null | string;
             /** Format: uuid */
             shipperId: string;
             state: components["schemas"]["ApplicationState"];
             /** Format: uuid */
-            tripId: string;
+            tripId: null | string;
             version: string;
         };
         /** @enum {unknown} */
@@ -1592,6 +1752,27 @@ export interface components {
             stackable: boolean;
             tags: components["schemas"]["ImmutableArrayOfstring"];
             volumeM3: string;
+        };
+        CargoDescriptionGroup: {
+            allowedOrientations: components["schemas"]["ImmutableArrayOfOrientation"];
+            constraintsKnown: boolean;
+            cuboid: boolean;
+            declaredVolumeM3?: null | string;
+            massKg: string;
+            maxTopMassKg?: null | string;
+            /** Format: int32 */
+            quantity: number;
+            requiredTemperature?: null | components["schemas"]["Temperature"];
+            size?: null | components["schemas"]["SizeMm"];
+            stackable: boolean;
+            uniformMass: boolean;
+        };
+        CargoDescriptionRequest: {
+            groups: components["schemas"]["ImmutableArrayOfCargoDescriptionGroup"];
+            title: string;
+        };
+        CargoDescriptionResponse: {
+            description: string;
         };
         CargoDetails: {
             /** Format: uuid */
@@ -1699,6 +1880,10 @@ export interface components {
             serviceSeconds: string;
             window: components["schemas"]["Window"];
         };
+        ChangeTripSearchRadius: {
+            /** Format: int32 */
+            searchRadiusKm: number;
+        };
         Commitment: {
             cargo: components["schemas"]["CargoSnapshot"];
             /** Format: uuid */
@@ -1736,8 +1921,8 @@ export interface components {
         };
         DisputeCase: {
             dispute: components["schemas"]["Dispute"];
-            driver: null | components["schemas"]["UserContact"];
-            shipper: null | components["schemas"]["UserContact"];
+            driver: null | components["schemas"]["AdministrativeContact"];
+            shipper: null | components["schemas"]["AdministrativeContact"];
         };
         DocumentDetails: {
             /** Format: date-time */
@@ -1776,12 +1961,22 @@ export interface components {
             url: string;
         };
         Economics: {
+            afterKnownCosts?: {
+                amount: string;
+                /** @enum {string} */
+                currency: "RUB";
+            };
+            details?: null | components["schemas"]["TripCosts"];
             extraProfit: null | components["schemas"]["Money"];
             knownExtraCosts: components["schemas"]["Money"];
             missingCosts: components["schemas"]["ImmutableArrayOfstring"];
         };
         /** @enum {unknown} */
         FileFormat: "Pdf" | "Jpeg" | "Png";
+        FinishChange: {
+            previous: components["schemas"]["Place"];
+            proposed: components["schemas"]["Place"];
+        };
         FleetVehiclePage: {
             items: components["schemas"]["VehicleSpecSnapshot"][];
             nextCursor: null | string;
@@ -1851,6 +2046,7 @@ export interface components {
         ImmutableArrayOfBusinessRole: components["schemas"]["BusinessRole"][];
         ImmutableArrayOfCargoCard: components["schemas"]["CargoCard"][];
         ImmutableArrayOfCargoCardGroup: components["schemas"]["CargoCardGroup"][];
+        ImmutableArrayOfCargoDescriptionGroup: components["schemas"]["CargoDescriptionGroup"][];
         ImmutableArrayOfCargoDetails: components["schemas"]["CargoDetails"][];
         ImmutableArrayOfCargoGroupDetails: components["schemas"]["CargoGroupDetails"][];
         ImmutableArrayOfCargoGroupForm: components["schemas"]["CargoGroupForm"][];
@@ -1864,6 +2060,7 @@ export interface components {
         ImmutableArrayOfImmutableArrayOfPoint: components["schemas"]["ImmutableArrayOfPoint"][];
         ImmutableArrayOfLeg: components["schemas"]["Leg"][];
         ImmutableArrayOfLegCapacity: components["schemas"]["LegCapacity"][];
+        ImmutableArrayOfNewCargoStop: components["schemas"]["NewCargoStop"][];
         ImmutableArrayOfOrderHistoryEntry: components["schemas"]["OrderHistoryEntry"][];
         ImmutableArrayOfOrderTimelineEntry: components["schemas"]["OrderTimelineEntry"][];
         ImmutableArrayOfOrderView: components["schemas"]["OrderView"][];
@@ -1920,6 +2117,10 @@ export interface components {
             mfaCode?: null | string;
             password: string;
         };
+        ManualRecommendation: {
+            /** Format: uuid */
+            id: string;
+        };
         ModerateReviewRequest: {
             hidden: null | boolean;
             reason: string;
@@ -1937,6 +2138,10 @@ export interface components {
             pieceId: string;
             /** Format: uuid */
             stopId: string;
+        };
+        NewCargoStop: {
+            kind: components["schemas"]["StopKind"];
+            location: components["schemas"]["Point"];
         };
         Notification: {
             /** Format: uuid */
@@ -1990,6 +2195,7 @@ export interface components {
         };
         OrderContact: {
             displayName: string;
+            email?: null | string;
             phone: null | string;
         };
         OrderHistoryEntry: {
@@ -2103,9 +2309,98 @@ export interface components {
             /** Format: int32 */
             zmm: number;
         };
+        PlanMetrics: {
+            distanceMeters: string;
+            /** Format: date-time */
+            from: string;
+            isRemaining: boolean;
+            time: components["schemas"]["TripTime"];
+            toll: null | components["schemas"]["Money"];
+        };
         Point: {
             latitude: number;
             longitude: number;
+        };
+        PrimaryCargoCalculation: {
+            economics: components["schemas"]["PrimaryCargoEconomics"];
+            /** Format: uuid */
+            id: string;
+            inputs: components["schemas"]["PrimaryCargoInputs"];
+            packing: components["schemas"]["PackingPlan"];
+            planHash: string;
+            proposedRoute: components["schemas"]["RoutePlanSnapshot"];
+            request: components["schemas"]["PrimaryCargoRequest"];
+            terms: components["schemas"]["PrimaryCargoTerms"];
+            totalSeconds?: string;
+            /** Format: date-time */
+            validUntil: string;
+            warnings: components["schemas"]["ImmutableArrayOfstring"];
+        };
+        PrimaryCargoEconomics: {
+            afterKnownCosts: components["schemas"]["Money"];
+            details?: null | components["schemas"]["TripCosts"];
+            knownCosts: components["schemas"]["Money"];
+            missingCosts: components["schemas"]["ImmutableArrayOfstring"];
+            profit: null | components["schemas"]["Money"];
+        };
+        PrimaryCargoInputs: {
+            cargoVersion: string;
+            /** Format: uuid */
+            driverDocumentId: string;
+            driverDocumentVersion: string;
+            driverVersion: string;
+            packingRevision: string;
+            routingRevision: string;
+            /** Format: uuid */
+            vehicleDocumentId: string;
+            vehicleDocumentVersion: string;
+            vehicleVersion: string;
+        };
+        PrimaryCargoOffer: {
+            /** Format: date-time */
+            deliveryDeparture: string;
+            /** Format: date-time */
+            departure: string;
+            /** Format: date-time */
+            latestEnd: string;
+            /** Format: date-time */
+            pickupArrival: string;
+            /** Format: uuid */
+            vehicleId: string;
+        };
+        PrimaryCargoReceipt: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            validUntil: string;
+        };
+        PrimaryCargoRequest: {
+            /** Format: uuid */
+            cargoId: string;
+            costs?: null | components["schemas"]["CostProfile"];
+            /** Format: date-time */
+            departure: string;
+            /** Format: date-time */
+            latestEnd: string;
+            origin: components["schemas"]["Place"];
+            searchSettings?: null | components["schemas"]["TripSearchSettings"];
+            unavailable: components["schemas"]["ImmutableArrayOfWindow"];
+            /** Format: uuid */
+            vehicleId: string;
+        };
+        PrimaryCargoTerms: {
+            /** Format: uuid */
+            cargoId: string;
+            delivery: components["schemas"]["Window"];
+            /** Format: uuid */
+            driverId: string;
+            pickup: components["schemas"]["Window"];
+            price: components["schemas"]["Money"];
+            /** Format: uuid */
+            shipperId: string;
+            termsHash: string;
+            /** Format: uuid */
+            vehicleId: string;
         };
         ProblemDetails: {
             code?: string;
@@ -2151,6 +2446,13 @@ export interface components {
             /** Format: int32 */
             rating: number;
         };
+        PublishedCargoDetails: {
+            cargo: components["schemas"]["CargoCard"];
+            delivery: components["schemas"]["Place"];
+            pickup: components["schemas"]["Place"];
+            shipperDisplayName: null | string;
+            shipperReputation: components["schemas"]["ReputationSummary"];
+        };
         PublishRequest: {
             /** Format: date-time */
             expiresAt?: null | string;
@@ -2165,9 +2467,13 @@ export interface components {
             /** Format: int32 */
             widthMm: number;
         };
+        /** @enum {unknown} */
+        RecommendationSource: "Automatic" | "Manual";
         RecommendationsPage: {
             items: components["schemas"]["RecommendationSummary"][];
             nextCursor: null | string;
+            /** Format: int32 */
+            totalCount: number;
         };
         RecommendationSummary: {
             additionalMeters: string;
@@ -2180,6 +2486,7 @@ export interface components {
             minimumKg: string;
             minimumM3: string;
             revenue: components["schemas"]["Money"];
+            timeChange?: null | components["schemas"]["TripTime"];
             totalSeconds: string;
             /** Format: date-time */
             validUntil: string;
@@ -2187,18 +2494,27 @@ export interface components {
         };
         RecommendationView: {
             additionalMeters: string;
+            baselineRoute: null | components["schemas"]["GeoJsonMultiLineString"];
+            baselineStops: components["schemas"]["ImmutableArrayOfPoint"];
             /** Format: uuid */
             cargoId: string;
+            cargoStops: components["schemas"]["ImmutableArrayOfNewCargoStop"];
+            cargoVersion: string;
             drivingSeconds: string;
             economics: components["schemas"]["Economics"];
+            finishChange?: null | components["schemas"]["FinishChange"];
             /** Format: uuid */
             id: string;
             minimumKg: string;
             minimumM3: string;
             revenue: components["schemas"]["Money"];
-            route: components["schemas"]["GeoJsonMultiLineString"];
+            route: null | components["schemas"]["GeoJsonMultiLineString"];
+            searchIncomplete?: null | boolean;
+            source: components["schemas"]["RecommendationSource"];
             stops: components["schemas"]["ImmutableArrayOfStopEstimate"];
+            time?: null | components["schemas"]["TripTimeComparison"];
             totalSeconds: string;
+            tripVersion: string;
             /** Format: date-time */
             validUntil: string;
             warnings: components["schemas"]["ImmutableArrayOfstring"];
@@ -2217,6 +2533,10 @@ export interface components {
         };
         ReplanTrip: {
             base?: null | components["schemas"]["OperationalBase"];
+        };
+        ReputationSummary: {
+            average: null | string;
+            count: string;
         };
         ResolveDisputeRequest: {
             resolution: string;
@@ -2259,8 +2579,13 @@ export interface components {
             driverId: string;
             /** Format: uuid */
             id: string;
+            /** Format: uuid */
+            recipientId?: string;
+            recipientRole?: components["schemas"]["ReviewRecipientRole"];
             version: string;
         };
+        /** @enum {unknown} */
+        ReviewRecipientRole: "Driver" | "Shipper";
         ReviewRequest: {
             comment?: null | string;
             /** Format: int32 */
@@ -2272,6 +2597,7 @@ export interface components {
         };
         RoutePlanSnapshot: {
             capacity: components["schemas"]["ImmutableArrayOfLegCapacity"];
+            metrics?: null | components["schemas"]["PlanMetrics"];
             route: components["schemas"]["RouteResult"];
             stops: components["schemas"]["ImmutableArrayOfTimedStop"];
             version: string;
@@ -2293,6 +2619,12 @@ export interface components {
             /** Format: date-time */
             accessTokenExpiresAt: string;
             profile: components["schemas"]["AccountProfile"];
+        };
+        ShipperReviewPage: {
+            average: null | string;
+            count: string;
+            items: components["schemas"]["PublicReview"][];
+            nextCursor: null | string;
         };
         SizeMm: {
             /** Format: int32 */
@@ -2317,10 +2649,16 @@ export interface components {
         };
         StopEstimate: {
             /** Format: date-time */
+            actualAt?: null | string;
+            /** Format: date-time */
             arrival: string;
             /** Format: date-time */
             departure: string;
             kind: components["schemas"]["StopKind"];
+            state?: null | components["schemas"]["StopState"];
+            /** Format: uuid */
+            stopId?: null | string;
+            timing?: null | components["schemas"]["StopTiming"];
             window: components["schemas"]["Window"];
             zone: string;
         };
@@ -2334,10 +2672,32 @@ export interface components {
         StopKind: "Start" | "Pickup" | "Delivery" | "Break" | "Waypoint" | "End";
         /** @enum {unknown} */
         StopState: "Pending" | "Arrived" | "Completed" | "Skipped";
+        StopTiming: {
+            /** Format: date-time */
+            serviceEnd: string;
+            serviceSeconds: string;
+            /** Format: date-time */
+            serviceStart: string;
+            slotWaitSeconds: string;
+            waitingSeconds?: string;
+            windowWaitSeconds: string;
+        };
         SubmitApplicationRequest: {
+            /** @description Set to true to accept the finish change shown on the selected recommendation. */
+            acceptFinishChange?: null | boolean;
+            /** Format: uuid */
+            primaryCalculationId?: null | string;
+            /** Format: uuid */
+            recommendationId?: null | string;
+        } & ({
+            primaryCalculationId?: null;
             /** Format: uuid */
             recommendationId: string;
-        };
+        } | {
+            /** Format: uuid */
+            primaryCalculationId: string;
+            recommendationId?: null;
+        });
         Support: {
             maxReactionKg: string;
             tareReactionKg: string;
@@ -2359,29 +2719,52 @@ export interface components {
             /** Format: date-time */
             departure: string;
             stop: components["schemas"]["Stop"];
+            timing?: null | components["schemas"]["StopTiming"];
         };
         Trip: {
             appliedProfile?: null | components["schemas"]["TruckProfile"];
             base: null | components["schemas"]["OperationalBase"];
             commitments: components["schemas"]["ImmutableArrayOfCommitment"];
+            /** Format: date-time */
+            completedAt?: null | string;
             /** Format: uuid */
             driverId: string;
+            /** @default false */
+            finishedEarly: boolean;
             /** Format: uuid */
             id: string;
             input: components["schemas"]["TripInput"];
             onboard: components["schemas"]["ImmutableArrayOfPlacement"];
             packing: null | components["schemas"]["PackingPlan"];
             plan: null | components["schemas"]["RoutePlanSnapshot"];
+            plannedCosts?: components["schemas"]["TripCosts"];
+            /** Format: uuid */
+            primaryOrderId?: null | string;
             state: components["schemas"]["TripState"];
             /** Format: uuid */
             vehicleId?: string;
             vehicleVersion: null | string;
             version: string;
         };
+        TripCosts: {
+            driving: null | string;
+            fuel: null | string;
+            knownTotal: components["schemas"]["Money"];
+            missingCosts: components["schemas"]["ImmutableArrayOfstring"];
+            operating: null | string;
+            serviceWait: null | string;
+            toll: null | string;
+        };
+        /**
+         * @description Defaults to Fixed on ordinary create. Omit on edit to preserve the stored mode.
+         * @enum {unknown}
+         */
+        TripFinishMode: "Fixed" | "Flexible" | null;
         TripInput: {
             costs?: null | components["schemas"]["CostProfile"];
             /** Format: date-time */
             departure: string;
+            finishMode?: null | components["schemas"]["TripFinishMode"];
             /** @default 1800 */
             frozenHorizonSeconds: string;
             /** Format: date-time */
@@ -2390,6 +2773,16 @@ export interface components {
             maxExtraMeters: string;
             /** @default 7200 */
             maxExtraSeconds: string;
+            /**
+             * Format: int32
+             * @description Maximum straight-line distance from the original finish in whole kilometres. Defaults to 50.
+             */
+            maxFinishDistanceKm?: null | number;
+            /**
+             * Format: int32
+             * @description Defaults to 25 km on create. Omit on edit to preserve the stored radius.
+             */
+            searchRadiusKm?: number;
             stops: components["schemas"]["ImmutableArrayOfStopInput"];
             unavailable: components["schemas"]["ImmutableArrayOfWindow"];
             /** Format: uuid */
@@ -2413,16 +2806,43 @@ export interface components {
             items: components["schemas"]["TripListItem"][];
             nextCursor: null | string;
         };
+        TripSearchSettings: {
+            finishMode?: null | components["schemas"]["TripFinishMode"];
+            /** @default 1800 */
+            frozenHorizonSeconds: string;
+            /** @default 50000 */
+            maxExtraMeters: string;
+            /** @default 7200 */
+            maxExtraSeconds: string;
+            /**
+             * Format: int32
+             * @description Maximum straight-line distance from the original finish in whole kilometres. Defaults to 50.
+             */
+            maxFinishDistanceKm?: null | number;
+            /**
+             * Format: int32
+             * @default 25
+             */
+            searchRadiusKm: number;
+        };
         /** @enum {unknown} */
         TripState: "Draft" | "Planned" | "Active" | "Completed" | "Cancelled";
+        TripTime: {
+            drivingSeconds: string;
+            otherSeconds: string;
+            serviceSeconds: string;
+            totalSeconds?: string;
+            waitingSeconds: string;
+        };
+        TripTimeComparison: {
+            baseline: components["schemas"]["TripTime"];
+            change?: components["schemas"]["TripTime"];
+            proposed: components["schemas"]["TripTime"];
+        };
         TruckProfile: {
             exterior: null | components["schemas"]["SizeMm"];
             grossKg: null | string;
             revision: string;
-        };
-        UserContact: {
-            displayName: string;
-            phone: null | string;
         };
         VehicleDetails: {
             eligible: boolean;
@@ -2610,6 +3030,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description Current resource version */
                     ETag?: string;
                     [name: string]: unknown;
@@ -3075,6 +3497,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3503,6 +3927,102 @@ export interface operations {
             };
         };
     };
+    CargoGenerateDescription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CargoDescriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CargoDescriptionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     IdentityLogin: {
         parameters: {
             query?: never;
@@ -3870,6 +4390,8 @@ export interface operations {
             /** @description Created */
             201: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description Strong resource version. */
                     ETag?: string;
                     /** @description URI of the created resource. */
@@ -3959,6 +4481,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description Strong resource version. */
                     ETag?: string;
                     [name: string]: unknown;
@@ -4251,6 +4775,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description Strong resource version. */
                     ETag?: string;
                     [name: string]: unknown;
@@ -4370,6 +4896,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description Strong resource version. */
                     ETag?: string;
                     [name: string]: unknown;
@@ -4466,6 +4994,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description Strong resource version. */
                     ETag?: string;
                     [name: string]: unknown;
@@ -4539,6 +5069,122 @@ export interface operations {
             };
             /** @description Precondition Required */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    CargoPublishedDetails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    /** @description Strong resource version. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedCargoDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    CargoShipperReviews: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShipperReviewPage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4634,6 +5280,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5086,6 +5734,118 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    MatchingManualDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecommendationView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5824,12 +6584,32 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     /** @description Strong resource version. */
                     ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["OrderView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Not Found */
@@ -6759,6 +7539,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -6768,6 +7550,8 @@ export interface operations {
             /** @description No Content */
             204: {
                 headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -7113,6 +7897,235 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrderPageOfOrderView"];
+                };
+            };
+        };
+    };
+    MatchingPrimaryCargoCalculate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @example matching-request-001 */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrimaryCargoRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrimaryCargoReceipt"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    MatchingPrimaryCargoDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrimaryCargoCalculation"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
         };
@@ -7667,6 +8680,7 @@ export interface operations {
                  *       "vehicleId": "019ac811-eeee-7000-8000-000000000001",
                  *       "departure": "2026-12-09T10:00:00Z",
                  *       "latestEnd": "2026-12-09T14:00:00Z",
+                 *       "searchRadiusKm": 25,
                  *       "unavailable": [],
                  *       "stops": [
                  *         {
@@ -8438,6 +9452,259 @@ export interface operations {
             };
         };
     };
+    TripsFinishEarly: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Same key and payload replay a completed request. */
+                "Idempotency-Key": string;
+                /** @description Strong ETag for the current trip version. */
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description Strong ETag for this trip version. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trip"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    MatchingManualCalculate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @example matching-request-001 */
+                "Idempotency-Key": string;
+            };
+            path: {
+                cargoId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualRecommendation"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     MatchingStart: {
         parameters: {
             query?: never;
@@ -8708,6 +9975,150 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ReplanTrip"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description Strong ETag for this trip version. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trip"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Precondition Required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    TripsChangeSearchRadius: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Strong ETag for the current trip version. */
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "searchRadiusKm": 100
+                 *     }
+                 */
+                "application/json": components["schemas"]["ChangeTripSearchRadius"];
             };
         };
         responses: {

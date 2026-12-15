@@ -16,13 +16,16 @@ public sealed record CargoView(CargoDetails? Owner, CargoCard? Card)
 
 public sealed record GetCargo(Guid Id) : IQuery<Result<CargoView>>;
 
+public sealed record GetPublishedCargoDetails(Guid Id) : IQuery<Result<PublishedCargoPublication>>;
+
 public sealed record ListMyCargo(CargoState? State, Guid? After, int Limit) : IQuery<Result<CargoPage<CargoDetails>>>;
 
 public sealed record ListPublishedCargo(Guid? After, int Limit) : IQuery<Result<CargoPage<CargoCard>>>;
 
 public sealed class CargoQueries(ICurrentActor currentActor, IActorReader actors, ICargoStore store,
-    ICargoTransaction transaction, CargoSettings settings)
+    ICargoTransaction transaction, CargoSettings settings, IPublicProfileReader profiles)
     : IQueryHandler<GetCargo, Result<CargoView>>,
+      IQueryHandler<GetPublishedCargoDetails, Result<PublishedCargoPublication>>,
       IQueryHandler<ListMyCargo, Result<CargoPage<CargoDetails>>>,
       IQueryHandler<ListPublishedCargo, Result<CargoPage<CargoCard>>>
 {
@@ -41,12 +44,51 @@ public sealed class CargoQueries(ICurrentActor currentActor, IActorReader actors
         }
 
         // A carrier sees a card only while the cargo is in search; anything else is hidden as missing.
-        bool visible = state is { State: CargoState.Published, ExpiresAt: { } expiresAt } &&
-            actor.Roles.Contains(BusinessRole.Driver) && expiresAt > await transaction.UtcNowAsync(ct);
-        return visible
+        return await IsPublishedForCarrierAsync(state, actor, ct)
             ? Result<CargoView>.Success(new(null, CargoViews.Card(state!)))
             : Result<CargoView>.Failure(new(ErrorCodes.NotFound, query.Id));
     }
+
+    public async Task<Result<PublishedCargoPublication>> HandleAsync(GetPublishedCargoDetails query, CancellationToken ct)
+    {
+        var publication = await GetCarrierPublicationAsync(query.Id, ct);
+        if (!publication.IsSuccess)
+            return Result<PublishedCargoPublication>.Failure(publication.Error);
+
+        var state = publication.Value;
+        var profile = await profiles.GetAsync(state.OwnerId, ct);
+        return Result<PublishedCargoPublication>.Success(new(CargoViews.Card(state), state.Terms.Pickup.Place,
+            state.Terms.Delivery.Place, state.OwnerId, profile?.DisplayName));
+    }
+
+    public async Task<Result<Guid>> GetPublishedShipperAsync(Guid id, CancellationToken ct)
+    {
+        var publication = await GetCarrierPublicationAsync(id, ct);
+        return publication.IsSuccess
+            ? Result<Guid>.Success(publication.Value.OwnerId)
+            : Result<Guid>.Failure(publication.Error);
+    }
+
+    private async Task<Result<CargoListingState>> GetCarrierPublicationAsync(Guid id, CancellationToken ct)
+    {
+        if (await ActorAsync(ct) is not { } actor)
+        {
+            return Result<CargoListingState>.Failure(new(currentActor.UserId is null
+                ? ErrorCodes.Unauthorized : ErrorCodes.AccountSuspended));
+        }
+
+        var state = await store.GetAsync(id, ReadMode.Snapshot, ct);
+        if (state is null || !await IsPublishedForCarrierAsync(state, actor, ct))
+        {
+            return Result<CargoListingState>.Failure(new(ErrorCodes.NotFound, id));
+        }
+
+        return Result<CargoListingState>.Success(state);
+    }
+
+    private async Task<bool> IsPublishedForCarrierAsync(CargoListingState? state, ActorSnapshot actor, CancellationToken ct) =>
+        state is { State: CargoState.Published, ExpiresAt: { } expiresAt } &&
+        actor.Roles.Contains(BusinessRole.Driver) && expiresAt > await transaction.UtcNowAsync(ct);
 
     public async Task<Result<CargoPage<CargoDetails>>> HandleAsync(ListMyCargo query, CancellationToken ct)
     {
@@ -122,10 +164,7 @@ public sealed class CargoReadService(ICargoStore store, ICargoTransaction transa
     public async Task<ImmutableArray<CargoSnapshot>> GetPublishedAsync(ImmutableArray<Guid> cargoIds,
         CancellationToken ct)
     {
-        if (cargoIds.IsDefault || cargoIds.Length > MaxBatch || cargoIds.Distinct().Count() != cargoIds.Length)
-        {
-            throw new ContractFailure(ErrorCodes.InvalidInput);
-        }
+        ValidateBatch(cargoIds);
 
         if (cargoIds.IsEmpty)
         {
@@ -138,6 +177,19 @@ public sealed class CargoReadService(ICargoStore store, ICargoTransaction transa
             .Select(id => found.GetValueOrDefault(id))
             .Where(state => state is { State: CargoState.Published, ExpiresAt: { } expiresAt } && expiresAt > now)
             .Select(state => CargoListing.Restore(state!).ToSnapshot()!)];
+    }
+
+    public Task<ImmutableDictionary<Guid, long>> GetPublishedVersionsAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct)
+    {
+        ValidateBatch(cargoIds);
+        return cargoIds.IsEmpty ? Task.FromResult(ImmutableDictionary<Guid, long>.Empty)
+            : store.GetPublishedVersionsAsync(cargoIds, ct);
+    }
+
+    private static void ValidateBatch(ImmutableArray<Guid> cargoIds)
+    {
+        if (cargoIds.IsDefault || cargoIds.Length > MaxBatch || cargoIds.Distinct().Count() != cargoIds.Length)
+            throw new ContractFailure(ErrorCodes.InvalidInput);
     }
 }
 

@@ -9,6 +9,7 @@ using WayCargo.Fleet.Contracts.V1;
 using WayCargo.Identity.Contracts.V1;
 using WayCargo.Matching.Contracts.V1;
 using WayCargo.Orders.Contracts.V1;
+using WayCargo.Orders.Contracts.V2;
 using WayCargo.Reviews.Contracts.V1;
 using WayCargo.Trips.Contracts.V1;
 
@@ -27,6 +28,9 @@ public sealed class EventContractTests
         Check(OrdersEventTypes.ApplicationSubmitted, "application.submitted.v1",
             new ApplicationChanged(s_id, s_id, s_id, s_id, s_id, ApplicationState.Pending, s_at),
             "applicationId cargoId tripId driverId shipperId state expiresAt orderId reasonCode");
+        Check(PrimaryApplicationEventTypes.Submitted, "application.submitted.v2",
+            new PrimaryApplicationChanged(s_id, s_id, s_id, s_id, ApplicationState.Pending, s_at),
+            "applicationId cargoId driverId shipperId state expiresAt reasonCode");
         Check(OrdersEventTypes.ApplicationApproved, "application.approved.v1",
             new ApplicationApproved(s_id, s_id, s_id, s_id, s_id, ApplicationState.Approved, s_at, s_id),
             "applicationId cargoId tripId driverId shipperId state expiresAt orderId reasonCode");

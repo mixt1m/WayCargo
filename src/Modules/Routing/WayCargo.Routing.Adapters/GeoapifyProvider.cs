@@ -77,7 +77,7 @@ internal sealed class GeoapifyProvider(GeoapifyTransport transport, IOptions<Geo
             ["optimize_stops"] = "false", ["units"] = "metric", ["lang"] = "ru",
             ["format"] = "geojson", ["details"] = "admin_areas", ["traffic"] = "free_flow"
         });
-        return transport.QueryAsync(path, null, request.Stops.Length - 1, request.Profile.Revision,
+        return transport.QueryAsync(path, null, request.Stops.Length - 1, ProfileKey(request.Profile),
             root => GeoapifyResponse.Route(root, request.Stops.Length - 1, mode, options),
             static route => DistanceCredits(route.Total.DistanceMeters), ct);
     }
@@ -95,13 +95,13 @@ internal sealed class GeoapifyProvider(GeoapifyTransport transport, IOptions<Geo
         var body = JsonSerializer.Serialize(new
         {
             mode, units = "metric", traffic = "free_flow",
-            sources = request.Sources.Select(p => new { location = new[] { p.Longitude, p.Latitude } }),
-            targets = request.Targets.Select(p => new { location = new[] { p.Longitude, p.Latitude } })
+            sources = request.Sources.Select(p => new { location = new[] { Coordinate(p.Longitude), Coordinate(p.Latitude) } }),
+            targets = request.Targets.Select(p => new { location = new[] { Coordinate(p.Longitude), Coordinate(p.Latitude) } })
         });
         int rows = request.Sources.Length;
         int columns = request.Targets.Length;
         int credits = Math.Max(rows, columns) * Math.Min(Math.Min(rows, columns), 10);
-        return transport.QueryAsync("v1/routematrix", body, credits, request.Profile.Revision,
+        return transport.QueryAsync("v1/routematrix", body, credits, ProfileKey(request.Profile),
             root => GeoapifyResponse.Matrix(root, rows, columns),
             static cells => cells.Sum(c => DistanceCredits(c.Estimate?.DistanceMeters ?? 0)), ct);
     }
@@ -132,5 +132,12 @@ internal sealed class GeoapifyProvider(GeoapifyTransport transport, IOptions<Geo
     private static bool ValidPoints(ImmutableArray<Point> points, int min, int max) =>
         !points.IsDefault && points.Length >= min && points.Length <= max && points.All(p => p is not null);
 
-    private static string Number(double number) => number.ToString("R", CultureInfo.InvariantCulture);
+    private static string ProfileKey(TruckProfile profile) => JsonSerializer.Serialize(new
+    {
+        profile.Revision, profile.Exterior, GrossKg = profile.GrossKg?.ToString("G29", CultureInfo.InvariantCulture)
+    });
+
+    private static double Coordinate(double number) => number == 0 ? 0 : number;
+
+    private static string Number(double number) => Coordinate(number).ToString("R", CultureInfo.InvariantCulture);
 }

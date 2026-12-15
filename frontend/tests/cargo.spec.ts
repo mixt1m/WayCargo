@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { emptyCargo, toBody, toForm, validateCargo, type CargoDetails, type CargoFormValue } from "../src/features/cargo/cargo-model";
+import { descriptionRequest, emptyCargo, toBody, toForm, validateCargo, type CargoDetails, type CargoFormValue } from "../src/features/cargo/cargo-model";
+import { cargoGroupConditions } from "../src/features/cargo/cargo-group-conditions";
 import { formatDecimal, formatWindow } from "../src/lib/format";
 import { fromLocalInput, toLocalInput } from "../src/lib/time-zones";
 import { backend, problem } from "./backend";
@@ -28,6 +29,134 @@ const cargo: CargoDetails = {
   }],
   pieceCount: 1, totalMassKg: "250.500", totalVolumeM3: "0.960000000",
 };
+
+test("cargo place conditions describe the actual packing orientations", () => {
+  const group = cargo.groups[0];
+  const describe = (allowedOrientations: typeof group.allowedOrientations) =>
+    cargoGroupConditions({ ...group, allowedOrientations });
+  const all = ["XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX"] as const;
+  expect(describe([...all])).toContain("Можно поворачивать на любую сторону");
+  expect(describe(["YXZ", "XYZ"])).toContain("Не кантовать. Можно поворачивать горизонтально");
+  expect(describe(["XYZ"])).toContain("Только исходное положение");
+  const dimensions = ["1200 × 800 × 1000", "1200 × 1000 × 800", "800 × 1200 × 1000",
+    "800 × 1000 × 1200", "1000 × 1200 × 800", "1000 × 800 × 1200"];
+  all.forEach((value, index) => {
+    expect(describe(index === 0 ? ["XYZ", "XZY"] : [value])).toContain(`${dimensions[index]} мм`);
+  });
+  expect(cargoGroupConditions({ ...group, size: null, allowedOrientations: ["YZX"] }))
+    .toContain("ширина вдоль кузова, высота поперёк, длина по вертикали");
+});
+
+test("cargo place conditions distinguish unknown top mass from zero", () => {
+  const group = cargo.groups[0];
+  expect(cargoGroupConditions(group)).toContain("Допустимая нагрузка сверху: 300 кг");
+  expect(cargoGroupConditions({ ...group, stackable: false, maxTopMassKg: null })).toContain("Штабелирование запрещено");
+  expect(cargoGroupConditions({ ...group, maxTopMassKg: null })).toContain("нагрузка сверху не указана");
+  expect(cargoGroupConditions({ ...group, maxTopMassKg: "0" })).toContain("нагрузка сверху: 0 кг");
+  expect(descriptionRequest(toForm({ ...cargo, groups: [{ ...group, maxTopMassKg: null }] }))?.groups[0].maxTopMassKg).toBeNull();
+});
+
+for (const viewport of [{ width: 1920, height: 1080 }, { width: 1440, height: 900 },
+  { width: 1366, height: 768 }, { width: 1280, height: 800 }]) {
+  test(`description can be reviewed and edited at ${viewport.width}×${viewport.height}`, async ({ page, context }) => {
+    let generated = 0;
+    let saved: unknown;
+    await backend(context, { handle: (route, call) => {
+      if (call === `GET /cargo/${id}`) return route.fulfill({ json: { ...cargo, description: "Прежний текст" }, headers: { ETag: '"3"' } });
+      if (call === "POST /ai/cargo-description") {
+        generated++;
+        const body = route.request().postDataJSON();
+        expect(Object.keys(body).sort()).toEqual(["groups", "title"]);
+        expect(body.groups[0]).toMatchObject({ massKg: "250.5", cuboid: true, constraintsKnown: true });
+        expect(body.groups[0]).not.toHaveProperty("tags");
+        expect(body.groups[0]).not.toHaveProperty("id");
+        return route.fulfill({ json: { description: "Одно грузовое место на паллете." } });
+      }
+      if (call === `PATCH /cargo/${id}`) {
+        saved = route.request().postDataJSON();
+        return route.fulfill({ json: cargo });
+      }
+    } });
+    await page.setViewportSize(viewport);
+    await page.goto(`/shipper/cargo/${id}/edit`);
+    const description = page.getByLabel("Описание", { exact: true });
+    await expect(page.getByText(/будут переданы сервису GigaChat/)).toBeVisible();
+    await page.getByRole("button", { name: "Сгенерировать описание" }).click();
+    await expect(page.getByText("Одно грузовое место на паллете.")).toBeVisible();
+    await expect(description).toHaveValue("Прежний текст");
+    await page.getByRole("button", { name: "Заменить описание" }).click();
+    await expect(description).toHaveValue("Одно грузовое место на паллете.");
+    await expect(page.getByText("Описание создано ИИ. Проверьте его перед публикацией")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    await description.fill("Одно место. Текст проверен.");
+    await page.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await expect(page).toHaveURL(`/shipper/cargo/${id}`);
+    expect(saved).toMatchObject({ description: "Одно место. Текст проверен." });
+    expect(generated).toBe(1);
+  });
+}
+
+test("changed characteristics discard a pending description, even after reverting the edit", async ({ page, context }) => {
+  let release: () => void = () => {};
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  let started = 0;
+  await backend(context, { handle: (route, call) => {
+    if (call === `GET /cargo/${id}`) return route.fulfill({ json: { ...cargo, description: "Ручной текст" }, headers: { ETag: '"3"' } });
+    if (call === "POST /ai/cargo-description") {
+      started++;
+      const description = started === 1 ? "Устаревший ответ" : "Актуальный ответ";
+      return pending.then(() => route.fulfill({ json: { description } }));
+    }
+  } });
+  await page.goto(`/shipper/cargo/${id}/edit`);
+  const generate = page.getByRole("button", { name: "Сгенерировать описание" });
+  await generate.click();
+  await expect(page.getByRole("button", { name: "Генерируем описание…" })).toBeDisabled();
+  await expect.poll(() => started).toBe(1);
+  const title = page.getByLabel("Название");
+  await title.fill("Новые характеристики");
+  await expect(generate).toBeEnabled();
+  await title.fill(cargo.title);
+  release();
+  await generate.click();
+  await expect(page.getByText("Актуальный ответ")).toBeVisible();
+  await expect(page.getByText("Устаревший ответ")).toHaveCount(0);
+  await expect(page.getByLabel("Описание", { exact: true })).toHaveValue("Ручной текст");
+});
+
+test("a new cargo can be saved with manual text when generation is disabled", async ({ page, context }) => {
+  let saved: unknown;
+  await backend(context, { handle: (route, call) => {
+    if (call === "GET /geo/suggestions") return route.fulfill({ json: [{
+      point: cargo.pickup.place.location, label: cargo.pickup.place.displayAddress, region: "Татарстан", countryCode: "ru",
+      kind: "building", confidence: 1, timeZoneId: "Europe/Moscow", providerPlaceId: "place-1",
+    }] });
+    if (call === "POST /ai/cargo-description") return problem(route, 503, "ProviderUnavailable");
+    if (call === "POST /cargo") {
+      saved = route.request().postDataJSON();
+      return route.fulfill({ status: 201, json: cargo, headers: { ETag: '"3"' } });
+    }
+    if (call === `GET /cargo/${id}`) return route.fulfill({ json: cargo, headers: { ETag: '"3"' } });
+  } });
+  await page.goto("/shipper/cargo/new");
+  const generate = page.getByRole("button", { name: "Сгенерировать описание" });
+  await expect(generate).toBeDisabled();
+  await page.getByLabel("Название").fill(cargo.title);
+  const description = page.getByLabel("Описание", { exact: true });
+  await description.fill("Введено вручную");
+  const places = page.getByRole("group", { name: "Группа грузовых мест 1" });
+  await places.getByLabel("Вес, кг").fill("250,5");
+  for (const [label, value] of [["Длина", "1200"], ["Ширина", "800"], ["Высота", "1000"]]) await places.getByLabel(label).fill(value);
+  await generate.click();
+  await expect(page.getByText(/Генерация сейчас недоступна/)).toBeVisible();
+  await expect(description).toHaveValue("Введено вручную");
+  await page.getByLabel("Цена перевозки").fill("24800,50");
+  await fillVisit(page, "Погрузка", 3, 4);
+  await fillVisit(page, "Выгрузка", 5, 6);
+  await page.getByRole("button", { name: "Сохранить черновик" }).click();
+  await expect(page).toHaveURL(`/shipper/cargo/${id}`);
+  expect(saved).toMatchObject({ description: "Введено вручную" });
+});
 
 test("windows are converted with the zone of the place", () => {
   expect(fromLocalInput("2026-12-15T09:00", "Asia/Omsk")).toBe("2026-12-15T03:00:00.000Z");
@@ -86,6 +215,7 @@ test("a draft is created once even when the first answer is lost", async ({ page
           kind: "building", confidence: 1, timeZoneId: "Europe/Moscow", providerPlaceId: "place-1",
         }] });
       }
+      if (call === "POST /ai/cargo-description") return route.fulfill({ json: { description: "Мебель, одно грузовое место." } });
       if (call === "POST /cargo") {
         keys.push(route.request().headers()["idempotency-key"]);
         sent = route.request().postDataJSON();
@@ -103,17 +233,21 @@ test("a draft is created once even when the first answer is lost", async ({ page
   await page.getByLabel("Цена перевозки").fill("24 800,5");
   await fillVisit(page, "Погрузка", 3, 4);
   await fillVisit(page, "Выгрузка", 5, 6);
-  const places = page.getByRole("group", { name: "Места 1" });
+  const places = page.getByRole("group", { name: "Группа грузовых мест 1" });
   await places.getByLabel("Вес, кг").fill("250,5");
   for (const [side, value] of [["Длина", "1200"], ["Ширина", "800"], ["Высота", "1000"]]) await places.getByLabel(side).fill(value);
 
+  await page.getByRole("button", { name: "Сгенерировать описание" }).click();
+  await page.getByRole("button", { name: "Использовать описание" }).click();
   await page.getByRole("button", { name: "Сохранить черновик" }).click();
   await expect(page.getByText("Нет связи с сервером")).toBeVisible();
   await page.getByRole("button", { name: "Сохранить черновик" }).click();
   await expect(page).toHaveURL(`/shipper/cargo/${id}`);
   expect(keys).toHaveLength(2);
   expect(keys[0]).toBe(keys[1]);
-  expect(sent).toMatchObject({ price: { amount: "24800.50" }, pickup: { place: { location: { latitude: 55.7887 } } }, groups: [{ massKg: "250.5" }] });
+  expect(sent).toMatchObject({ description: "Мебель, одно грузовое место.", price: { amount: "24800.50" },
+    pickup: { place: { location: { latitude: 55.7887 } } }, groups: [{ massKg: "250.5" }] });
+  await expect(page.getByText(/Не кантовать\. Можно поворачивать горизонтально/)).toBeVisible();
 });
 
 test("coordinates can be entered when the address search is down", async ({ page, context }) => {
@@ -146,10 +280,10 @@ test("publishing follows the current version", async ({ page, context }) => {
   version = 4;
   await page.getByRole("button", { name: "Опубликовать" }).click();
   const submit = page.getByRole("dialog").getByRole("button", { name: "Опубликовать" });
-  await page.getByLabel("Показывать до").fill(`${day(20)}T09:00`);
+  await page.getByLabel("Срок публикации груза").fill(`${day(20)}T09:00`);
   await submit.click();
   await expect(page.getByText("не позже конца погрузки")).toBeVisible();
-  await page.getByLabel("Показывать до").fill(`${day(3)}T09:00`);
+  await page.getByLabel("Срок публикации груза").fill(`${day(3)}T09:00`);
   await submit.click();
   await expect(page.getByText("изменили в другом окне")).toBeVisible();
   await submit.click();

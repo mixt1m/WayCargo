@@ -10,8 +10,8 @@ public sealed class ApplicationQueries(ICurrentActor current, IActorReader actor
     {
         var actor = await ActorAsync(ct);
         var item = await store.GetAsync(id, ReadMode.Snapshot, ct);
-        if (item is null || !(item.Submitted.Terms.DriverId == actor.Id && actor.Roles.Contains(BusinessRole.Driver) ||
-            item.Submitted.Terms.ShipperId == actor.Id && actor.Roles.Contains(BusinessRole.Shipper)))
+        if (item is null || !(item.Terms.DriverId == actor.Id && actor.Roles.Contains(BusinessRole.Driver) ||
+            item.Terms.ShipperId == actor.Id && actor.Roles.Contains(BusinessRole.Shipper)))
             throw new ContractFailure(ErrorCodes.NotFound, id);
         return ApplicationView.From(item);
     }

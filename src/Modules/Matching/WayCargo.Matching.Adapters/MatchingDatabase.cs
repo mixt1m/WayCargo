@@ -102,3 +102,46 @@ public sealed class MatchingInputInvalidation : Migration
         ALTER TABLE matching.jobs DROP COLUMN vehicle_id, DROP COLUMN inputs_invalidated;
         """);
 }
+
+[DbContext(typeof(MatchingDbContext))]
+[Migration("20261213000100_ManualRecommendations")]
+public sealed class ManualRecommendations : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
+        ALTER TABLE matching.recommendations ALTER COLUMN job_id DROP NOT NULL,
+            ADD COLUMN manual_driver_id uuid,
+            ADD COLUMN manual_key text,
+            ADD CONSTRAINT ck_matching_recommendation_origin CHECK (
+                (job_id IS NOT NULL AND manual_driver_id IS NULL AND manual_key IS NULL)
+                OR (job_id IS NULL AND manual_driver_id IS NOT NULL AND manual_key IS NOT NULL)),
+            ADD CONSTRAINT uq_matching_manual_command UNIQUE (manual_driver_id, manual_key);
+        """);
+
+    protected override void Down(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
+        -- SET NOT NULL deliberately blocks downgrade when manual recommendations exist.
+        ALTER TABLE matching.recommendations ALTER COLUMN job_id SET NOT NULL,
+            DROP CONSTRAINT ck_matching_recommendation_origin,
+            DROP CONSTRAINT uq_matching_manual_command,
+            DROP COLUMN manual_driver_id, DROP COLUMN manual_key;
+        """);
+}
+
+[DbContext(typeof(MatchingDbContext))]
+[Migration("20261213000200_PrimaryCargoCalculations")]
+public sealed class PrimaryCargoCalculations : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
+        CREATE TABLE matching.primary_cargo_calculations (
+            id uuid PRIMARY KEY,
+            driver_id uuid NOT NULL,
+            idempotency_key varchar(128) NOT NULL,
+            request_hash text NOT NULL,
+            valid_until timestamptz NOT NULL,
+            snapshot jsonb NOT NULL,
+            UNIQUE(driver_id, idempotency_key)
+        );
+        """);
+
+    protected override void Down(MigrationBuilder migrationBuilder) =>
+        migrationBuilder.Sql("DROP TABLE matching.primary_cargo_calculations;");
+}

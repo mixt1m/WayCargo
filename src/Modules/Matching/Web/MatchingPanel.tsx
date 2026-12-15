@@ -7,6 +7,9 @@ import type { Job, MatchingApi, Recommendation, RecommendationDetail } from "./m
 const labels: Record<string,string> = {
   Queued:"В очереди", Running:"Идёт расчёт", Partial:"Частичные результаты", Completed:"Поиск завершён",
   Cancelled:"Поиск отменён", Failed:"Поиск прерван", Deadline:"Истекло время расчёта",
+  CandidateDeadline:"Часть грузов осталась без оценки после повторного истечения времени",
+  DeadlineWithoutProgress:"Повторный проход прервался до сохранения прогресса",
+  ProviderTimeout:"Сервис маршрутов не ответил вовремя",
   CandidateBudget:"Достигнут лимит грузов за проход", NeedsManualReview:"Нужна ручная проверка",
   NotFoundWithinBudget:"В пределах бюджета план не найден", ProvenInfeasible:"Нарушены физические ограничения",
   NoRoute:"Маршрут или расписание недопустимы", Fuel:"топливо", Operating:"эксплуатация",
@@ -68,7 +71,9 @@ export function MatchingPanel({ tripId, api, baseline, center, tileKey }: Props)
     })}>Начать поиск</button>
     {job && <><p role="status">{label(job.state)} · обработано {job.processed} {job.reason && " · " + label(job.reason)}</p>
       {Object.entries(job.rejected).map(([code,n]) => <p key={code}>{label(code)} · {n}</p>)}
-      {job.state === "Partial" && <button disabled={busy} onClick={() => void run(async () =>
+      {job.state === "Partial" &&
+        !["VariantBudget","PackingBudget","RouteStopLimit","CandidateDeadline","DeadlineWithoutProgress"].includes(job.reason ?? "") &&
+        <button disabled={busy} onClick={() => void run(async () =>
         setJob(await api.change(job,"continue")))}>Продолжить</button>}
       {(running || job.state === "Partial") && <button disabled={busy} onClick={() => void run(async () =>
         setJob(await api.change(job,"cancel")))}>Отменить поиск</button>}

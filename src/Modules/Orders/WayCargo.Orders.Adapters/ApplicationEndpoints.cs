@@ -14,7 +14,8 @@ using WayCargo.Orders.Contracts.V1;
 
 namespace WayCargo.Orders.Presentation;
 
-public sealed record SubmitApplicationRequest(Guid RecommendationId);
+public sealed record SubmitApplicationRequest(Guid? RecommendationId = null, Guid? PrimaryCalculationId = null,
+    bool? AcceptFinishChange = null);
 public sealed record RejectApplicationRequest(string Reason);
 public sealed record ApplicationListPage(ApplicationView[] Items, string? NextCursor);
 
@@ -58,9 +59,22 @@ public static class ApplicationEndpoints
         {
             var body = await JsonBody.ReadAsync<SubmitApplicationRequest>(http.Request, WireJson.Options, ct, 4096);
             if (!body.IsSuccess) return HttpProblems.FromError(http, body.Error);
-            if (body.Value.RecommendationId == Guid.Empty) return HttpProblems.FromError(http, new(ErrorCodes.InvalidInput));
-            var key = Request(http, actor, "application.submit", WireJson.Sha256(body.Value));
-            return Respond(http, await commands.SubmitAsync(body.Value.RecommendationId, key, ct), true);
+            var (recommendationId, primaryCalculationId, acceptFinishChange) = body.Value;
+            if (recommendationId.HasValue == primaryCalculationId.HasValue ||
+                recommendationId == Guid.Empty || primaryCalculationId == Guid.Empty ||
+                primaryCalculationId.HasValue && acceptFinishChange == true)
+                return HttpProblems.FromError(http, new(ErrorCodes.InvalidInput));
+            // Preserve the request hash for retries from existing v1 clients.
+            if (recommendationId is { } recommendation)
+            {
+                var hash = acceptFinishChange == true
+                    ? WireJson.Sha256(new { RecommendationId = recommendation, AcceptFinishChange = true })
+                    : WireJson.Sha256(new { RecommendationId = recommendation });
+                var key = Request(http, actor, "application.submit", hash);
+                return Respond(http, await commands.SubmitAsync(recommendation, key, ct, acceptFinishChange == true), true);
+            }
+            var primaryKey = Request(http, actor, "application.submit", WireJson.Sha256(new { PrimaryCalculationId = primaryCalculationId }));
+            return Respond(http, await commands.SubmitPrimaryAsync(primaryCalculationId!.Value, primaryKey, ct), true);
         });
 
     private static Task<IResult> Change(Guid id, string action, HttpContext http, ApplicationCommands commands,

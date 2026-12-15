@@ -1,0 +1,11 @@
+services:
+  api:
+    environment:
+      GigaChat__RootCertificatePath: /run/waycargo/gigachat/root-ca.crt
+    volumes:
+      - type: bind
+        source: "${GIGACHAT_ROOT_CERTIFICATE_FILE:?set the path to the GigaChat CA PEM file}"
+        target: /run/waycargo/gigachat/root-ca.crt
+        read_only: true
+        bind:
+          create_host_path: false

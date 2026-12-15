@@ -15,8 +15,9 @@ import { timeZoneLabel } from "@/lib/time-zones";
 import { useFormErrors, type FormErrors } from "@/lib/use-form-errors";
 import { api } from "@/session/session";
 import { loadCargo, type LoadedCargo } from "./cargo-api";
+import { AI_DESCRIPTION_NOTICE, CargoDescriptionSuggestion } from "./cargo-description-suggestion";
 import {
-  canTip, emptyCargo, emptyGroup, isEditable, serverErrors, tipping, toBody, toForm, validateCargo,
+  canTip, descriptionRequest, emptyCargo, emptyGroup, isEditable, serverErrors, tipping, toBody, toForm, validateCargo,
   type GroupForm, type VisitForm,
 } from "./cargo-model";
 
@@ -40,6 +41,10 @@ export function CargoForm({ initial }: { initial?: LoadedCargo }) {
   const [etag, setEtag] = useState(initial?.etag);
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [usedAiDescription, setUsedAiDescription] = useState(false);
+  const aiRequest = descriptionRequest(form);
+  const aiRequestKey = aiRequest && JSON.stringify([aiRequest, form.groups.map(group =>
+    [group.box ? null : group.shape, group.tags, group.incompatibleTags])]);
   const id = initial?.cargo.id;
   const setVisit = (name: "pickup" | "delivery") => (change: Partial<VisitForm>) =>
     setForm(current => ({ ...current, [name]: { ...current[name], ...change } }));
@@ -90,6 +95,9 @@ export function CargoForm({ initial }: { initial?: LoadedCargo }) {
       <FormField id="description" label="Описание" description="Видно всем перевозчикам. Не указывайте здесь телефон и точный адрес" error={errors.description}>
         {props => <Textarea {...props} value={form.description} rows={3} maxLength={2000} onChange={event => setForm({ ...form, description: event.target.value })} />}
       </FormField>
+      {usedAiDescription && form.description && <p className="muted text-small">{AI_DESCRIPTION_NOTICE}</p>}
+      <CargoDescriptionSuggestion key={aiRequestKey} body={aiRequest} hasDescription={!!form.description.trim()}
+        onUse={description => { setForm(current => ({ ...current, description })); setUsedAiDescription(true); }} />
     </Card>
     <div className="two-columns">
       <VisitFields title="Погрузка" path="pickup" value={form.pickup} errors={errors} onChange={setVisit("pickup")} />
@@ -115,7 +123,7 @@ function VisitFields({ title, path, value, errors, onChange }: {
   const windowError = errors[`${path}.window`];
   return <Card className="panel form" role="group" aria-labelledby={`${path}-title`}>
     <h2 id={`${path}-title`}>{title}</h2>
-    <AddressField path={path} description="Полный адрес увидит только выбранный перевозчик" value={value} error={errors[`${path}.place.displayAddress`]} onChange={onChange} />
+    <AddressField path={path} description="После публикации точный адрес смогут увидеть авторизованные активные перевозчики." value={value} error={errors[`${path}.place.displayAddress`]} onChange={onChange} />
     <FormField id={`${path}.locality`} label="Город или посёлок" description="Видно всем перевозчикам" error={errors[`${path}.locality`]}>
       {props => <Input {...props} value={value.locality} maxLength={100} onChange={event => onChange({ locality: event.target.value })} />}
     </FormField>
@@ -140,7 +148,7 @@ function GroupFields({ index, value, errors, onChange, onRemove }: {
   const path = `groups[${index}]`;
   const error = (field: string) => errors[`${path}.${field}`];
   const sizeError = error("size");
-  const title = `Места ${index + 1}`;
+  const title = `Группа грузовых мест ${index + 1}`;
   const extra = !!(value.minCelsius || value.maxCelsius || value.tags || value.incompatibleTags || !value.uniformMass || !value.constraintsKnown
     || error("requiredTemperature") || error("tags") || error("incompatibleTags"));
   return <Card className="panel form" role="group" aria-labelledby={`${path}-title`}>

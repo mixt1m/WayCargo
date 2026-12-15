@@ -15,15 +15,19 @@ public static class TripsRegistration
     {
         services.AddDbContextFactory<TripsDbContext>((provider, options) =>
             ConfigureDatabase(options, provider.GetRequiredService<NpgsqlDataSource>()));
-        services.AddScoped<ITripStore, PostgresTripStore>();
+        services.AddScoped<PostgresTripStore>();
+        services.AddScoped<ITripStore>(provider => provider.GetRequiredService<PostgresTripStore>());
+        services.AddScoped<ITripAvailabilityReader>(provider => provider.GetRequiredService<PostgresTripStore>());
         services.AddSingleton<ITripFingerprint, TripFingerprint>();
         services.AddScoped<TripCommands>();
         services.AddScoped<TripQueries>();
         services.AddScoped<TripPlanner>();
+        services.AddScoped<IInitialTripPlanner>(provider => provider.GetRequiredService<TripPlanner>());
         services.AddScoped<TripEvents>();
         services.AddScoped<TripPorts>();
         services.AddScoped<ITripSnapshotReader>(provider => provider.GetRequiredService<TripPorts>());
         services.AddScoped<ITripPlanPort>(provider => provider.GetRequiredService<TripPorts>());
+        services.AddScoped<IInitialTripPort>(provider => provider.GetRequiredService<TripPorts>());
         services.AddScoped<ITripOrderLifecyclePort>(provider => provider.GetRequiredService<TripPorts>());
         services.AddScoped<ITripReplanner, TripReplanner>();
         return services;

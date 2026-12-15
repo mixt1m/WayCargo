@@ -61,7 +61,7 @@ test("a driver shares the position across pages and keeps the points of a failed
   expect(batches[2][0]).toEqual(batches[1][0]);
 
   await indicator(page).click();
-  await page.getByRole("button", { name: "Завершить рейс" }).click();
+  await page.getByRole("button", { name: "Завершить рейс", exact: true }).click();
   await expect(page.getByText("Завершён")).toBeVisible();
   await expect(indicator(page)).toHaveCount(0);
   const before = batches.length;
@@ -98,6 +98,37 @@ test("sharing stops on a refusal, a denied permission and a sign-out", async ({ 
   await expect(page).toHaveURL(/\/login/);
   await page.clock.runFor(30_000);
   expect(sent).toBe(3);
+});
+
+test("early finish clears a failed GPS batch and stops collecting", async ({ page, context }) => {
+  let requests = 0;
+  const trip = { ...planned(1), state: "Active" as const };
+  await page.clock.install();
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation(here);
+  await backend(context, { handle: (route, call) => {
+    if (call === `GET /trips/${tripId}`) return route.fulfill({ json: trip, headers: { ETag: '"3"' } });
+    if (call === `GET /vehicles/${vehicle.id}`) return route.fulfill({ json: { vehicle, eligible: true }, headers: { ETag: '"2"' } });
+    if (call === `POST /trips/${tripId}/gps/batches`) {
+      requests++;
+      return problem(route, 503, "ProviderUnavailable");
+    }
+    if (call === `POST /trips/${tripId}/finish-early`) return route.fulfill({
+      json: { ...trip, state: "Completed", finishedEarly: true, version: "4", completedAt: new Date().toISOString() },
+      headers: { ETag: '"4"' },
+    });
+    return undefined;
+  } });
+  await page.goto(`/carrier/trips/${tripId}`);
+  await share(page);
+  await expect(page.getByText("Точки сохранены", { exact: false })).toBeVisible();
+  expect(requests).toBe(1);
+  await page.getByRole("button", { name: "Досрочно завершить рейс", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Досрочно завершить", exact: true }).click();
+  await expect(page.getByText("Завершён досрочно")).toBeVisible();
+  await expect(indicator(page)).toHaveCount(0);
+  await page.clock.runFor(30_000);
+  expect(requests).toBe(1);
 });
 
 test("a denied permission explains what to do", async ({ page, context }) => {

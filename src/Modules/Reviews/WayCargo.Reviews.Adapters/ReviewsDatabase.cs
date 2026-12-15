@@ -35,3 +35,42 @@ public sealed class InitialReviews : Migration
     protected override void Down(MigrationBuilder migrationBuilder) =>
         migrationBuilder.Sql("DROP TABLE reviews.reviews");
 }
+
+[DbContext(typeof(ReviewsDbContext))]
+[Migration("20261213000100_BilateralReviews")]
+public sealed class BilateralReviews : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
+        ALTER TABLE reviews.reviews RENAME COLUMN shipper_id TO author_id;
+        ALTER TABLE reviews.reviews RENAME COLUMN driver_id TO recipient_id;
+        ALTER TABLE reviews.reviews ADD COLUMN recipient_role text NOT NULL DEFAULT 'Driver';
+        ALTER TABLE reviews.reviews
+            ALTER COLUMN recipient_role DROP DEFAULT,
+            DROP CONSTRAINT reviews_order_id_key,
+            ADD CONSTRAINT ck_reviews_recipient_role CHECK (recipient_role IN ('Driver','Shipper')),
+            ADD CONSTRAINT uq_reviews_order_recipient_role UNIQUE (order_id,recipient_role);
+        DROP INDEX reviews.ix_reviews_public;
+        CREATE INDEX ix_reviews_public
+            ON reviews.reviews(recipient_id,recipient_role,created_at DESC,id DESC) INCLUDE (rating) WHERE NOT hidden;
+        CREATE INDEX ix_reviews_admin ON reviews.reviews(created_at DESC,id DESC);
+        """);
+
+    protected override void Down(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM reviews.reviews WHERE recipient_role = 'Shipper') THEN
+                RAISE EXCEPTION 'Cannot downgrade Reviews while reviews of shippers exist';
+            END IF;
+        END $$;
+        DROP INDEX reviews.ix_reviews_admin;
+        DROP INDEX reviews.ix_reviews_public;
+        ALTER TABLE reviews.reviews
+            DROP CONSTRAINT uq_reviews_order_recipient_role,
+            DROP COLUMN recipient_role,
+            ADD CONSTRAINT reviews_order_id_key UNIQUE (order_id);
+        ALTER TABLE reviews.reviews RENAME COLUMN author_id TO shipper_id;
+        ALTER TABLE reviews.reviews RENAME COLUMN recipient_id TO driver_id;
+        CREATE INDEX ix_reviews_public ON reviews.reviews(driver_id,created_at DESC,id DESC) INCLUDE (rating)
+            WHERE NOT hidden;
+        """);
+}

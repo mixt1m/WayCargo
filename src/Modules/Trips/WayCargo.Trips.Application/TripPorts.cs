@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using WayCargo.BuildingBlocks.Application;
+using WayCargo.BuildingBlocks.Domain;
 using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Fleet.Contracts.V1;
 using WayCargo.Matching.Contracts.V1;
@@ -13,7 +14,7 @@ namespace WayCargo.Trips.Application;
 
 public sealed class TripPorts(ITripStore store, IVehicleReadService vehicles, TripEvents events, ITripsCommandScope scope,
     ITripFingerprint fingerprint)
-    : ITripSnapshotReader, ITripPlanPort, ITripOrderLifecyclePort
+    : ITripSnapshotReader, ITripPlanPort, ITripOrderLifecyclePort, IInitialTripPort
 {
     public async Task<TripSnapshot?> GetAsync(Guid tripId, ReadMode mode, CancellationToken ct)
     {
@@ -32,6 +33,26 @@ public sealed class TripPorts(ITripStore store, IVehicleReadService vehicles, Tr
         ChangeAsync(change, assignedCargo, ct);
 
     public Task RemoveAssignmentAsync(TripChange change, CancellationToken ct) => ChangeAsync(change, null, ct);
+
+    public async Task CreateAsync(InitialTripAssignment assignment, CargoSnapshot cargo, CancellationToken ct)
+    {
+        var vehicle = await vehicles.GetAsync(assignment.VehicleId, ReadMode.Snapshot, ct);
+        if (vehicle is not { Active: true } || vehicle.DriverId != assignment.DriverId ||
+            vehicle.Version != assignment.VehicleVersion)
+            throw new ContractFailure(ErrorCodes.StaleVersion, assignment.VehicleId);
+        var trip = Trip.CreateInitial(assignment, cargo, TripPlanner.Profile(vehicle));
+        trip.Require(assignment.Route.Capacity.SequenceEqual(TripPlanner.Capacity(assignment.Route, vehicle, trip.Commitments)));
+        await store.SaveAsync(trip, null, ct);
+        await events.AppendAsync(trip, TripsEventTypes.Planned, ct);
+    }
+
+    public async Task CancelAsync(Guid tripId, long expectedVersion, Guid orderId, CancellationToken ct)
+    {
+        var current = await LockAsync(tripId, expectedVersion, ct);
+        var cancelled = current.CancelInitial(orderId);
+        await store.SaveAsync(cancelled, expectedVersion, ct);
+        await events.AppendAsync(cancelled, TripsEventTypes.Cancelled, ct);
+    }
 
     public async Task CompleteStopAsync(Guid tripId, long expectedVersion, Guid orderId, Guid stopId,
         StopKind kind, DateTimeOffset occurredAt, CancellationToken ct)
@@ -61,8 +82,35 @@ public sealed class TripPorts(ITripStore store, IVehicleReadService vehicles, Tr
                 proposal.Stops.Length && proposal.Stops.All(item => item.Stop.Id != Guid.Empty));
         var selected = trip.Commitments.SingleOrDefault(item => item.OrderId == change.OrderId);
         var oldIds = old.Stops.Select(item => item.Stop.Id).ToHashSet();
-        var inserted = proposal.Stops.Where(item => !oldIds.Contains(item.Stop.Id)).ToImmutableArray();
+        var original = trip.OriginalFinishStop;
+        var added = proposal.Stops.Where(item => !oldIds.Contains(item.Stop.Id)).ToImmutableArray();
+        var inserted = added.Where(item => item.Stop.Id != original?.Id).ToImmutableArray();
+        var originalAdded = added.SingleOrDefault(item => item.Stop.Id == original?.Id);
         var commitments = trip.Commitments;
+        var previousEnd = old.Stops[^1].Stop;
+        var nextEnd = proposal.Stops[^1].Stop;
+        bool movedFinish = previousEnd != nextEnd;
+        trip.Require(trip.Snapshot().PreservesOriginalFinish(proposal));
+        if (originalAdded is not null)
+        {
+            var oldTail = old.Stops.Last(item => item.Stop.Id != previousEnd.Id &&
+                (cargo is not null || item.Stop.OrderId != change.OrderId));
+            trip.Require((movedFinish || trip.HasMovedFinish) &&
+                proposal.Stops.Take(proposal.Stops.IndexOf(originalAdded)).Any(item => item.Stop.Id == oldTail.Stop.Id) &&
+                originalAdded.Departure == TravelTime.SlotEnd(
+                    originalAdded.Arrival > original!.Visit.Window.Start ? originalAdded.Arrival : original.Visit.Window.Start,
+                    original.Visit.ServiceSeconds, trip.Input.Unavailable));
+        }
+        if (movedFinish)
+        {
+            var finish = trip.GetFlexibleFinish();
+            var delivery = proposal.Stops[^2].Stop;
+            trip.Require(cargo is not null && finish is not null && finish.Allows(previousEnd, delivery, original is not null) &&
+                nextEnd == finish.AfterDelivery(previousEnd, delivery, original is null ? null : trip.Input.LatestEnd) &&
+                proposal.Route.Legs.Length == proposal.Stops.Length - 1 &&
+                proposal.Route.Legs[^1] == new Leg(0, 0) &&
+                proposal.Stops[^1].Arrival == proposal.Stops[^2].Departure);
+        }
         long cargoVersion;
         if (cargo is not null)
         {
@@ -92,8 +140,21 @@ public sealed class TripPorts(ITripStore store, IVehicleReadService vehicles, Tr
             cargoVersion = selected!.Cargo.Version;
         }
 
+        if (trip.State == TripState.Active && (movedFinish || trip.HasOriginalFinishStop ||
+            trip.HasMovedFinish && (original is not null || cargo is null)))
+        {
+            var now = await scope.UtcNowAsync(ct);
+            if (trip.Base is { } operationalBase && operationalBase.At > now) now = operationalBase.At;
+            var count = TripPlanEdit.ProtectedPrefix(trip, trip, now);
+            trip.Require(proposal.Stops.Take(count).SequenceEqual(old.Stops.Take(count)));
+            if (movedFinish)
+                trip.Require(inserted[0].Arrival > now.AddSeconds(trip.Input.FrozenHorizonSeconds));
+            var legs = Math.Max(0, count - 1);
+            trip.Require(proposal.Route.Legs.Take(legs).SequenceEqual(old.Route.Legs.Take(legs)) &&
+                proposal.Route.Lines.Take(legs).Zip(old.Route.Lines.Take(legs)).All(pair => pair.First.SequenceEqual(pair.Second)));
+        }
         var expected = old.Stops.Where(item => cargo is not null || item.Stop.OrderId != change.OrderId)
-            .Select(item => item.Stop);
+            .Select(item => item.Stop.Id == previousEnd.Id ? nextEnd : item.Stop);
         trip.Require(proposal.Stops.Where(item => oldIds.Contains(item.Stop.Id)).Select(item => item.Stop)
             .SequenceEqual(expected) && proposal.Stops[0].Stop.Kind == StopKind.Start &&
             proposal.Stops[^1].Stop.Kind == StopKind.End &&

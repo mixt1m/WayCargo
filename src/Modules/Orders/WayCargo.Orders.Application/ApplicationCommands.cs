@@ -12,13 +12,16 @@ using WayCargo.Trips.Contracts.V1;
 
 namespace WayCargo.Orders.Application;
 
-public sealed class ApplicationCommands(ICurrentActor current, IActorReader actors, ICargoReadService cargo,
+public sealed partial class ApplicationCommands(ICurrentActor current, IActorReader actors, ICargoReadService cargo,
     ICargoAssignmentPort assignments, IVehicleReadService vehicles, ITripSnapshotReader trips,
     ITripPlanPort plans, IDocumentReader documents, IRecommendationReader recommendations,
     IRecommendationRevalidator revalidator, IOrdersStore store, IOrdersScope scope,
-    ApplicationMaintenance maintenance, OrdersEvents events, OrdersSettings settings, IOrdersFingerprint fingerprint)
+    ApplicationMaintenance maintenance, OrdersEvents events, OrdersSettings settings, IOrdersFingerprint fingerprint,
+    IPrimaryCargoCalculationReader primaryCalculations, IPrimaryCargoRevalidator primaryRevalidator,
+    ITripAvailabilityReader availability, IInitialTripPort initialTrips)
 {
-    public async Task<OrdersReply> SubmitAsync(Guid recommendationId, OrdersRequest request, CancellationToken ct)
+    public async Task<OrdersReply> SubmitAsync(Guid recommendationId, OrdersRequest request, CancellationToken ct,
+        bool acceptFinishChange = false)
     {
         await AuthorizeAsync(request.ActorId, BusinessRole.Driver, ReadMode.Snapshot, ct);
         if (await ReplayAsync(request, false, ct) is { } replay) return replay;
@@ -29,21 +32,29 @@ public sealed class ApplicationCommands(ICurrentActor current, IActorReader acto
         return await scope.ExecuteAsync(async token =>
         {
             if (await ReplayAsync(request, true, token) is { } repeated) return repeated;
-            await LockActorsAsync(terms, token);
+            await LockActorsAsync(terms.DriverId, terms.ShipperId, token);
             var vehicle = await vehicles.GetAsync(terms.VehicleId, ReadMode.ForUpdate, token);
             var load = await cargo.GetAsync(terms.CargoId, ReadMode.ForUpdate, token);
             var trip = await trips.GetAsync(terms.TripId, ReadMode.ForUpdate, token);
-            var pending = await store.LockSubmissionAsync(terms.CargoId, terms.TripId, terms.DriverId, token);
+            var pending = await store.LockSubmissionAsync(terms.CargoId, terms.TripId, token);
             var eligibility = await documents.GetEligibilityAsync(terms.DriverId, terms.VehicleId, ReadMode.ForUpdate, token);
             var now = await scope.UtcNowAsync(token);
             Validate(terms, load, trip, vehicle);
             if (eligibility is null) throw new ContractFailure(ErrorCodes.Forbidden);
             if (recommendation.ValidUntil <= now || load!.ExpiresAt <= now) throw new ContractFailure(ErrorCodes.Expired);
             if (!Versions(recommendation.Inputs, load!, trip!, vehicle!)) throw new ContractFailure(ErrorCodes.StaleVersion);
+            if (!trip!.PreservesOriginalFinish(recommendation.ProposedRoute))
+                throw new ContractFailure(ErrorCodes.StaleVersion, recommendationId);
+            var previousFinish = trip!.CurrentRoute.Stops.LastOrDefault(s => s.Stop.Kind == StopKind.End)?.Stop.Visit.Place;
+            var proposedFinish = recommendation.ProposedRoute.Stops.LastOrDefault(s => s.Stop.Kind == StopKind.End)?.Stop.Visit.Place;
+            if ((previousFinish != proposedFinish || recommendation.FinishChange is not null) &&
+                (!acceptFinishChange || previousFinish is null || proposedFinish is null ||
+                    recommendation.FinishChange != new FinishChange(previousFinish, proposedFinish)))
+                throw new ContractFailure(ErrorCodes.InvalidInput, recommendationId);
             foreach (var item in pending.Where(item => item.ExpiresAt <= now))
                 await maintenance.FinishAsync(item, ApplicationState.Expired, ErrorCodes.Expired, request.ActorId, token);
-            if (pending.Any(item => item.ExpiresAt > now && (item.Submitted.Terms.TripId == terms.TripId ||
-                item.Submitted.Terms.DriverId == terms.DriverId && item.Submitted.Terms.CargoId == terms.CargoId)))
+            if (pending.Any(item => item.ExpiresAt > now && (item.TripId == terms.TripId ||
+                item.Terms.DriverId == terms.DriverId && item.Terms.CargoId == terms.CargoId)))
             {
                 // Commit expiry cleanup even when another live application prevents submission.
                 return await CompleteAsync(request, new(Error: new(ErrorCodes.StateConflict)), token);
@@ -68,7 +79,7 @@ public sealed class ApplicationCommands(ICurrentActor current, IActorReader acto
         {
             if (await ReplayAsync(request, true, token) is { } repeated) return repeated;
             await AuthorizeAsync(request.ActorId, role, ReadMode.ForUpdate, token);
-            await cargo.GetAsync(hint.Submitted.Terms.CargoId, ReadMode.ForUpdate, token);
+            await cargo.GetAsync(hint.Terms.CargoId, ReadMode.ForUpdate, token);
             var item = await store.GetAsync(id, ReadMode.ForUpdate, token) ?? throw new ContractFailure(ErrorCodes.NotFound, id);
             CheckVersion(item, checkVersion);
             var next = await maintenance.FinishAsync(item, target, reason, request.ActorId, token);
@@ -82,9 +93,15 @@ public sealed class ApplicationCommands(ICurrentActor current, IActorReader acto
         await AuthorizeAsync(request.ActorId, BusinessRole.Shipper, ReadMode.Snapshot, ct);
         if (await ReplayAsync(request, false, ct) is { } replay) return replay;
         var hint = await OwnedAsync(id, request.ActorId, BusinessRole.Shipper, ct);
-        CheckVersion(hint, checkVersion);
-        if (hint.State != ApplicationState.Pending) throw new ContractFailure(ErrorCodes.StateConflict, id);
-        var terms = hint.Submitted.Terms;
+        if (hint.State != ApplicationState.Pending || checkVersion(hint.Version) is not null)
+        {
+            if (await ReplayAsync(request, false, ct) is { } completed) return completed;
+            CheckVersion(hint, checkVersion);
+            throw new ContractFailure(ErrorCodes.StateConflict, id);
+        }
+        if (hint.Primary is { } primary) return await ApprovePrimaryAsync(hint, primary, checkVersion, request, ct);
+        var submitted = hint.Submitted!;
+        var terms = submitted.Terms;
         var load = await cargo.GetAsync(terms.CargoId, ReadMode.Snapshot, ct);
         var vehicle = await vehicles.GetAsync(terms.VehicleId, ReadMode.Snapshot, ct);
         var trip = await trips.GetAsync(terms.TripId, ReadMode.Snapshot, ct);
@@ -95,11 +112,12 @@ public sealed class ApplicationCommands(ICurrentActor current, IActorReader acto
             Validate(terms, load, trip, vehicle);
             if (hint.ExpiresAt > await scope.UtcNowAsync(ct))
             {
-                calculated = await revalidator.RecalculateAsync(hint.Submitted, load!, trip!, vehicle!, ct);
+                calculated = await revalidator.RecalculateAsync(submitted, load!, trip!, vehicle!, ct);
                 if (calculated.Terms != terms) refusal = ErrorCodes.TermsChanged;
                 // Validate the full plan hash independently; a matching terms hash alone cannot authorize a plan.
                 var existing = trip!.CurrentRoute.Stops.Select(item => item.Stop.Id).ToHashSet();
-                var inserted = calculated.ProposedRoute.Stops.Where(item => !existing.Contains(item.Stop.Id))
+                var inserted = calculated.ProposedRoute.Stops.Where(item =>
+                    item.Stop.CargoId == terms.CargoId && !existing.Contains(item.Stop.Id))
                     .Select(item => item.Stop.Id).ToImmutableArray();
                 if (fingerprint.Hash(TermsHashInput.Create(calculated, load!, trip, vehicle!, inserted)) != terms.TermsHash)
                     refusal = ErrorCodes.TermsChanged;
@@ -109,7 +127,8 @@ public sealed class ApplicationCommands(ICurrentActor current, IActorReader acto
             }
         }
         catch (ContractFailure failure) when (failure.Code is ErrorCodes.TermsChanged or ErrorCodes.ProvenInfeasible
-            or ErrorCodes.NeedsManualReview or ErrorCodes.StateConflict)
+            or ErrorCodes.NeedsManualReview or ErrorCodes.StateConflict ||
+            submitted.FinishChange is not null && failure.Code == ErrorCodes.NoRoute)
         {
             refusal = failure.Code;
         }
@@ -117,7 +136,7 @@ public sealed class ApplicationCommands(ICurrentActor current, IActorReader acto
         return await scope.ExecuteAsync(async token =>
         {
             if (await ReplayAsync(request, true, token) is { } repeated) return repeated;
-            await LockActorsAsync(terms, token);
+            await LockActorsAsync(terms.DriverId, terms.ShipperId, token);
             var lockedVehicle = await vehicles.GetAsync(terms.VehicleId, ReadMode.ForUpdate, token);
             var lockedCargo = await cargo.GetAsync(terms.CargoId, ReadMode.ForUpdate, token);
             var lockedTrip = await trips.GetAsync(terms.TripId, ReadMode.ForUpdate, token);
@@ -152,23 +171,37 @@ public sealed class ApplicationCommands(ICurrentActor current, IActorReader acto
             await assignments.AssignAsync(terms.CargoId, lockedCargo!.Version, orderId, token);
             await plans.ApplyAssignmentAsync(new(terms.TripId, lockedTrip!.Version, orderId, terms.CargoId,
                 lockedVehicle!.Version, calculated.ProposedRoute, calculated.Packing, calculated.PlanHash), lockedCargo, token);
-            await store.SaveAsync(approved, selected.Version, request.ActorId, now, token);
-            await events.ApplicationAsync(approved, now, token);
-            foreach (var other in contenders.Where(item => item.Id != id && item.State == ApplicationState.Pending))
-                await maintenance.FinishAsync(other, ApplicationState.Invalidated, "AnotherApplicationApproved", request.ActorId, token);
-            await events.ConfirmedAsync(order, token);
-            return await CompleteAsync(request, new(ApplicationView.From(approved), order.Access()), token);
+            return await CompleteApprovalAsync(selected, approved, order, contenders, request, now, token);
         }, ct);
     }
 
-    private async Task LockActorsAsync(OfferTerms terms, CancellationToken ct)
+    private async Task<ActorSnapshot?> LockActorsAsync(Guid driverId, Guid shipperId, CancellationToken ct,
+        bool requireDriver = true)
     {
-        foreach (var id in new[] { terms.DriverId, terms.ShipperId }.Distinct().OrderBy(id => id.ToString("D"), StringComparer.Ordinal))
+        ActorSnapshot? driver = null;
+        foreach (var id in new[] { driverId, shipperId }.Distinct().OrderBy(id => id))
         {
             var actor = await actors.GetAsync(id, ReadMode.ForUpdate, ct);
-            RequireActor(actor, id == terms.DriverId ? BusinessRole.Driver : BusinessRole.Shipper);
-            if (id == terms.DriverId && id == terms.ShipperId) RequireActor(actor, BusinessRole.Shipper);
+            if (id == driverId)
+            {
+                if (requireDriver) RequireActor(actor, BusinessRole.Driver);
+                driver = actor;
+            }
+            if (id == shipperId) RequireActor(actor, BusinessRole.Shipper);
         }
+        return driver;
+    }
+
+    private async Task<OrdersReply> CompleteApprovalAsync(ApplicationRecord selected, ApplicationRecord approved,
+        OrderRecord order, ImmutableArray<ApplicationRecord> contenders, OrdersRequest request, DateTimeOffset now,
+        CancellationToken ct)
+    {
+        await store.SaveAsync(approved, selected.Version, request.ActorId, now, ct);
+        await events.ApplicationAsync(approved, now, ct);
+        foreach (var other in contenders.Where(item => item.Id != selected.Id && item.State == ApplicationState.Pending))
+            await maintenance.FinishAsync(other, ApplicationState.Invalidated, "AnotherApplicationApproved", request.ActorId, ct);
+        await events.ConfirmedAsync(order, ct);
+        return await CompleteAsync(request, new(ApplicationView.From(approved), order.Access()), ct);
     }
 
     internal async Task AuthorizeAsync(Guid actorId, BusinessRole role, ReadMode mode, CancellationToken ct)
@@ -188,7 +221,7 @@ public sealed class ApplicationCommands(ICurrentActor current, IActorReader acto
     private async Task<ApplicationRecord> OwnedAsync(Guid id, Guid actor, BusinessRole role, CancellationToken ct)
     {
         var item = await store.GetAsync(id, ReadMode.Snapshot, ct);
-        if (item is null || (role == BusinessRole.Driver ? item.Submitted.Terms.DriverId : item.Submitted.Terms.ShipperId) != actor)
+        if (item is null || (role == BusinessRole.Driver ? item.Terms.DriverId : item.Terms.ShipperId) != actor)
             throw new ContractFailure(ErrorCodes.NotFound, id);
         return item;
     }

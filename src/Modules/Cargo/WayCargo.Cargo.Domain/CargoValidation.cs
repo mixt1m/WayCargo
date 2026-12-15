@@ -8,10 +8,53 @@ namespace WayCargo.Cargo.Domain;
 // Field paths match the camelCase JSON of the HTTP form, e.g. groups[1].massKg.
 public static class CargoValidation
 {
-    public static ImmutableDictionary<string, ImmutableArray<string>> Validate(CargoTerms terms)
+    public static ImmutableDictionary<string, ImmutableArray<string>> Validate(CargoTerms terms) => CollectErrors(add =>
+    {
+        ValidateTitle(terms.Title, add);
+
+        if (terms.Description is not null && (terms.Description.Length > CargoLimits.MaxDescriptionLength ||
+            terms.Description.Contains('\0', StringComparison.Ordinal)))
+        {
+            add("description", "The description is limited to 2000 characters.");
+        }
+
+        ValidateVisit(terms.Pickup, "pickup", add);
+        ValidateVisit(terms.Delivery, "delivery", add);
+        if (terms.Pickup.Window.Start < terms.Pickup.Window.End &&
+            terms.Delivery.Window.Start < terms.Delivery.Window.End &&
+            terms.Delivery.Window.End <= terms.Pickup.Window.Start)
+        {
+            add("delivery.window", "Delivery must end after the pickup window starts.");
+        }
+
+        if (terms.Price is not { Currency: "RUB" } price || price.Amount <= 0 || price.Amount > CargoLimits.MaxPrice ||
+            !CargoMath.HasScale(price.Amount, 2))
+        {
+            add("price", "Enter a positive price in RUB with at most two decimal places.");
+        }
+
+        ValidateGroups(terms.Groups, add);
+    });
+
+    public static ImmutableDictionary<string, ImmutableArray<string>> ValidateCharacteristics(string title,
+        ImmutableArray<CargoGroup> groups) => CollectErrors(add =>
+    {
+        ValidateTitle(title, add);
+        ValidateGroups(groups, add);
+    });
+
+    private static void ValidateTitle(string title, Action<string, string> add)
+    {
+        if (!IsText(title, CargoLimits.MaxTitleLength))
+        {
+            add("title", "Enter a title of up to 120 characters.");
+        }
+    }
+
+    private static ImmutableDictionary<string, ImmutableArray<string>> CollectErrors(Action<Action<string, string>> validate)
     {
         var errors = new Dictionary<string, List<string>>();
-        void Add(string path, string message)
+        validate((path, message) =>
         {
             if (!errors.TryGetValue(path, out var list))
             {
@@ -19,35 +62,7 @@ public static class CargoValidation
             }
 
             list.Add(message);
-        }
-
-        if (!IsText(terms.Title, CargoLimits.MaxTitleLength))
-        {
-            Add("title", "Enter a title of up to 120 characters.");
-        }
-
-        if (terms.Description is not null && (terms.Description.Length > CargoLimits.MaxDescriptionLength ||
-            terms.Description.Contains('\0', StringComparison.Ordinal)))
-        {
-            Add("description", "The description is limited to 2000 characters.");
-        }
-
-        ValidateVisit(terms.Pickup, "pickup", Add);
-        ValidateVisit(terms.Delivery, "delivery", Add);
-        if (terms.Pickup.Window.Start < terms.Pickup.Window.End &&
-            terms.Delivery.Window.Start < terms.Delivery.Window.End &&
-            terms.Delivery.Window.End <= terms.Pickup.Window.Start)
-        {
-            Add("delivery.window", "Delivery must end after the pickup window starts.");
-        }
-
-        if (terms.Price is not { Currency: "RUB" } price || price.Amount <= 0 || price.Amount > CargoLimits.MaxPrice ||
-            !CargoMath.HasScale(price.Amount, 2))
-        {
-            Add("price", "Enter a positive price in RUB with at most two decimal places.");
-        }
-
-        ValidateGroups(terms.Groups, Add);
+        });
         return errors.ToImmutableDictionary(pair => pair.Key, pair => pair.Value.ToImmutableArray());
     }
 
