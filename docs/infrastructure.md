@@ -5,7 +5,8 @@
 Для локальной разработки из корня репозитория скопируйте `.env.example` в `.env.local` и заполните обязательные пароли и ключи сервисов случайными значениями, пригодными для URL. Docker Desktop должен работать в режиме Linux-контейнеров. Порт S3 и `S3_PUBLIC_URL` меняются вместе, поскольку SigV4 включает имя хоста и порт.
 
 ```powershell
-Copy-Item .env.example .env.local
+if (!(Test-Path .env.local)) { Copy-Item .env.example .env.local }
+# Перед продолжением заполните новый файл. Готовый файл сохраните.
 $compose = @('--env-file', '.env.local', '-p', 'waycargo-local')
 docker compose @compose config --quiet
 foreach ($service in 'migrator', 'api', 'worker') {
@@ -60,6 +61,7 @@ CI проверяет Next.js, desktop-прототип и production-конте
 | `Mongo` | `ConnectionString`, `Database` |
 | `Documents:S3` | `ServiceUrl`, `PublicServiceUrl`, `Bucket`, `AccessKey`, `SecretKey` |
 | `Geoapify` | Серверный `ApiKey`, положительные `RequestsPerSecond` и `DailyCreditBudget`. Браузерные тайлы используют отдельный ключ |
+| `Matching` | `JobPermitsPerMinute` ограничивает суммарное число запусков и продолжений автоматического подбора на пользователя в одном процессе API. По умолчанию 30 в минуту. Для изменения задайте положительный `Matching__JobPermitsPerMinute` в окружении API через override. При 429 учитывайте Retry-After. Отмена и чтение доступны отдельно |
 
 Для браузерных сессий используйте HTTPS. При запуске из SDK используйте HTTPS-профиль с доверенным сертификатом. При запуске в Compose настройте дополнительный HTTPS-порт Kestrel в локальном override и примонтируйте сертификат только для чтения. Прокси, завершающий TLS перед HTTP API, требует ограниченного списка доверенных прокси и явной настройки forwarded headers для передачи исходной схемы HTTPS, в том числе для приёма JWT из браузерного SignalR. Текущий Compose публикует HTTP на loopback для диагностики.
 
@@ -164,6 +166,8 @@ API и Worker используют единый `Geoapify:BudgetScope` и оди
 ## CI и развёртывание
 
 GitHub Actions восстанавливает пакеты в locked mode с NuGet Audit для всех зависимостей, собирает Release и четыре образа, проверяет Compose, мигрирует пустую базу и повторяет Migrator. Тесты используют выделенный стек с `docker/compose.test.yaml`. Для теста production API и Worker задайте `WAYCARGO_API_TEST_RABBITMQ` с отдельным vhost вместе с остальными `WAYCARGO_API_TEST_*`. Тест A03 с отключением MongoDB и RabbitMQ запускается отдельно и использует свой vhost. Отчёты проверяются на пропуски. Нагрузочный тест GPS исключён отдельным фильтром. Реальный Geoapify smoke выполняется отдельно, в CI работает HTTP replay.
+
+Проверка радиусов R07 запускается отдельно на свежей базе и своём vhost. Смешанная нагрузка R08 запускается вручную по [протоколу ScaleTest](acceptance/scale-test.md). Локальные команды всей регрессии приведены в [приёмке](acceptance/r08-verification.md).
 
 `WAYCARGO_TRACKING_TEST_POSTGRES` указывает на отдельную БД с установленным расширением PostGIS. Тестовый хост применяет миграцию Tracking. Фоновая очистка работает по всей БД и использует часы хоста, поэтому Worker интеграционного сценария и тесты срока хранения используют разные базы.
 

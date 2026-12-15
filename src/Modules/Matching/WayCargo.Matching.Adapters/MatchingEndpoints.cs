@@ -53,6 +53,8 @@ public sealed record PrimaryCargoReceipt(Guid Id, DateTimeOffset ValidUntil);
 
 public static class MatchingEndpoints
 {
+    public const string JobPolicy = "matching-jobs";
+
     public static void MapMatching(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/v1").WithTags("Matching").RequireAuthorization();
@@ -66,7 +68,8 @@ public static class MatchingEndpoints
         });
         group.MapPost("/trips/{id:guid}/matching-jobs", (Guid id, HttpContext http, MatchingJobs jobs, ICurrentActor actor,
             [FromHeader(Name = "Idempotency-Key")] string? key, CancellationToken ct) =>
-                Run("start", id, http, jobs, actor, key ?? "", "", ct)).WithName("MatchingStart").Produces<JobView>(202);
+                Run("start", id, http, jobs, actor, key ?? "", "", ct)).WithName("MatchingStart")
+                .RequireRateLimiting(JobPolicy).Produces<JobView>(202);
         group.MapPost("/trips/{id:guid}/manual-recommendations/{cargoId:guid}", async (Guid id, Guid cargoId,
             ManualMatching manual, ICurrentActor actor, [FromHeader(Name = "Idempotency-Key")] string? key, CancellationToken ct) =>
                 new ManualRecommendation(await manual.CalculateAsync(Driver(actor), id, cargoId, key ?? "", ct)))
@@ -89,11 +92,12 @@ public static class MatchingEndpoints
             .WithName("MatchingPrimaryCargoDetail");
         foreach (var action in new[] { "continue", "cancel" })
         {
-            group.MapPost("/matching-jobs/{id:guid}/" + action, (Guid id, HttpContext http, MatchingJobs jobs,
+            var endpoint = group.MapPost("/matching-jobs/{id:guid}/" + action, (Guid id, HttpContext http, MatchingJobs jobs,
                 ICurrentActor actor, [FromHeader(Name = "Idempotency-Key")] string? key,
                 [FromHeader(Name = "If-Match")] string? version, CancellationToken ct) =>
                 Run(action, id, http, jobs, actor, key ?? "", version ?? "", ct)).WithName("Matching" + action)
                 .Produces<JobView>(action == "cancel" ? 200 : 202);
+            if (action == "continue") endpoint.RequireRateLimiting(JobPolicy);
         }
         group.MapGet("/matching-jobs/{id:guid}", async (Guid id, HttpContext http, MatchingJobs jobs, ICurrentActor actor, CancellationToken ct) =>
         {

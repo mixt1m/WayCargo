@@ -135,11 +135,22 @@ jobs:
           export WAYCARGO_API_TEST_S3_SECRET_KEY="$S3_SECRET_KEY"
           recovery_test=BrokerRedeliversAfterMongoWriteAndRecoversFromStorageAndBrokerOutages
           dotnet test WayCargo.slnx -c Release --no-build --no-restore -m:1 \
-            --filter "FullyQualifiedName!~TrackingLoadTests&FullyQualifiedName!~$recovery_test" \
+            --filter "FullyQualifiedName!~TrackingLoadTests&FullyQualifiedName!~$recovery_test&FullyQualifiedName!~CompareMatchingRadiiWithColdAndWarmReplay&FullyQualifiedName!~MixedScale" \
             --logger trx --results-directory "$RUNNER_TEMP/waycargo-tests"
           dotnet test tests/WayCargo.Orders.Tests -c Release --no-build --no-restore \
             --filter "FullyQualifiedName~$recovery_test" \
             --logger 'trx;LogFileName=broker-recovery.trx' --results-directory "$RUNNER_TEMP/waycargo-tests"
+          # R07 counts exact candidates and requires a fresh database and an independent queue.
+          docker compose exec -T postgres createdb -U waycargo waycargo_r07
+          docker compose exec -T rabbitmq rabbitmqctl add_vhost waycargo_r07
+          docker compose exec -T rabbitmq rabbitmqctl set_permissions -p waycargo_r07 waycargo '.*' '.*' '.*'
+          POSTGRES_CONNECTION_STRING="Host=postgres;Database=waycargo_r07;Username=waycargo;Password=$POSTGRES_PASSWORD" \
+            docker compose run --rm --no-deps migrator
+          WAYCARGO_API_TEST_POSTGRES="${WAYCARGO_TEST_POSTGRES/Database=waycargo;/Database=waycargo_r07;}" \
+          WAYCARGO_API_TEST_RABBITMQ="${WAYCARGO_TEST_RABBITMQ}waycargo_r07" WAYCARGO_R07_SCALE=1 \
+            dotnet test tests/WayCargo.Platform.Tests -c Release --no-build --no-restore \
+              --filter "FullyQualifiedName~CompareMatchingRadiiWithColdAndWarmReplay" \
+              --logger 'trx;LogFileName=matching-radii.trx' --results-directory "$RUNNER_TEMP/waycargo-tests"
           python3 - "$RUNNER_TEMP/waycargo-tests" <<'PY'
           import pathlib
           import sys
@@ -147,8 +158,8 @@ jobs:
 
           directory = pathlib.Path(sys.argv[1])
           reports = list(directory.glob("*.trx"))
-          if len(reports) < 2 or not (directory / "broker-recovery.trx").is_file():
-              sys.exit("Missing test reports from the solution or broker recovery run")
+          if len(reports) < 3 or not all((directory / f).is_file() for f in ("broker-recovery.trx", "matching-radii.trx")):
+              sys.exit("Missing test reports from the solution, broker recovery or matching run")
           for report in reports:
               results = xml.parse(report).findall(".//{*}UnitTestResult")
               incomplete = [r.attrib["testName"] for r in results if r.attrib["outcome"] != "Passed"]

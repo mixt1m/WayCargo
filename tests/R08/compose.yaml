@@ -1,0 +1,9 @@
+services:
+  api:
+    image: waycargo-r08-api:local
+  worker:
+    image: waycargo-r08-worker:local
+  migrator:
+    image: waycargo-r08-migrator:local
+  demo-data:
+    image: waycargo-r08-demo-data:local

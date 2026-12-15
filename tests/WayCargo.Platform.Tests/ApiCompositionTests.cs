@@ -81,6 +81,31 @@ public sealed partial class ApiCompositionTests
     internal static string? Setting(string key) => Environment.GetEnvironmentVariable("WAYCARGO_API_TEST_" + key.ToUpperInvariant());
 
     [ApiCompositionFact]
+    public async Task MatchingStartAndContinueShareAPerDriverLimitWithoutBlockingCancellation()
+    {
+        var mail = new Mailbox();
+        using var certificate = CreateCertificate();
+        await using var app = await StartAsync(mail, certificate,
+            configure: config => config["Matching:JobPermitsPerMinute"] = "1");
+        using var client = CreateClient(app, certificate);
+        var first = await RegisterAsync(client, mail, BusinessRole.Driver);
+        var second = await RegisterAsync(client, mail, BusinessRole.Driver);
+        string start = Root + $"/trips/{Guid.NewGuid()}/matching-jobs";
+        string job = Root + $"/matching-jobs/{Guid.NewGuid()}";
+        using var initial = await SendAsync(client, HttpMethod.Post, start, first.AccessToken, key: "first");
+        Assert.Equal(HttpStatusCode.NotFound, initial.StatusCode);
+        using var limited = await SendAsync(client, HttpMethod.Post, job + "/continue", first.AccessToken,
+            key: "resume", version: "\"1\"");
+        Assert.Equal("QuotaExceeded", (await ReadAsync(limited, HttpStatusCode.TooManyRequests)).GetProperty("code").GetString());
+        Assert.NotNull(limited.Headers.RetryAfter);
+        using var cancel = await SendAsync(client, HttpMethod.Post, job + "/cancel", first.AccessToken,
+            key: "cancel", version: "\"1\"");
+        Assert.Equal(HttpStatusCode.NotFound, cancel.StatusCode);
+        using var other = await SendAsync(client, HttpMethod.Post, start, second.AccessToken, key: "second");
+        Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
+    }
+
+    [ApiCompositionFact]
     public async Task ProductionHostServesOpenApiAndUsesAuthoritativeIdentityAndModuleAdapters()
     {
         var mail = new Mailbox();
@@ -1765,7 +1790,7 @@ public sealed partial class ApiCompositionTests
 
     private static async Task<WebApplication> StartAsync(Mailbox mail, X509Certificate2 certificate,
         string? jwtSigningKey = null, bool mongoUnavailable = false, Action? onGeoapifyCall = null, string? replayScope = null,
-        Action<IConfiguration>? configure = null)
+        Action<IConfiguration>? configure = null, HttpMessageHandler? descriptionReplay = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -1781,6 +1806,13 @@ public sealed partial class ApiCompositionTests
         if (mongoUnavailable)
             builder.Configuration["Mongo:ConnectionString"] = "mongodb://127.0.0.1:1";
         builder.Services.AddSingleton<IIdentityMailer>(mail);
+        if (descriptionReplay is not null)
+        {
+            builder.Configuration["GigaChat:Enabled"] = "true";
+            builder.Configuration["GigaChat:AuthorizationKey"] = "synthetic";
+            builder.Services.PostConfigure<HttpClientFactoryOptions>("GigaChat", options =>
+                options.HttpMessageHandlerBuilderActions.Add(handler => handler.PrimaryHandler = descriptionReplay));
+        }
         var app = ApiHost.Build(builder);
         await app.StartAsync();
         return app;

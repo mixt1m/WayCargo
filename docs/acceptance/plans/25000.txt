@@ -1,0 +1,53 @@
+Limit  (cost=20286.65..20286.65 rows=2 width=32) (actual time=22.968..22.978 rows=4 loops=1)
+  Buffers: shared hit=1267
+  CTE head
+    ->  Limit  (cost=0.29..98.83 rows=804 width=97) (actual time=0.048..2.408 rows=804 loops=1)
+          Buffers: shared hit=752
+          ->  Index Scan using ix_candidates_page on cargo_candidates cargo_candidates_1  (cost=0.29..2524.15 rows=20593 width=97) (actual time=0.047..2.330 rows=804 loops=1)
+                Index Cond: (pickup_end >= now())
+                Buffers: shared hit=752
+  CTE head_matches
+    ->  Limit  (cost=0.00..20116.08 rows=1 width=32) (actual time=17.331..21.649 rows=1 loops=1)
+          Buffers: shared hit=831
+          ->  CTE Scan on head  (cost=0.00..20116.08 rows=1 width=32) (actual time=17.330..21.648 rows=1 loops=1)
+                Filter: (eligible AND st_dwithin(pickup, '<synthetic corridor>'::geography, '25000'::double precision, true) AND st_dwithin(dropoff, '<synthetic corridor>'::geography, '25000'::double precision, true))
+                Rows Removed by Filter: 803
+                Buffers: shared hit=831
+  ->  Sort  (cost=71.74..71.75 rows=2 width=32) (actual time=22.966..22.972 rows=4 loops=1)
+        Sort Key: head_matches.pickup_end, head_matches.cargo_id
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=1267
+        ->  Append  (cost=0.00..71.73 rows=2 width=32) (actual time=17.335..22.932 rows=4 loops=1)
+              Buffers: shared hit=1261
+              ->  CTE Scan on head_matches  (cost=0.00..0.02 rows=1 width=32) (actual time=17.334..21.652 rows=1 loops=1)
+                    Buffers: shared hit=831
+              ->  Limit  (cost=71.70..71.70 rows=1 width=32) (actual time=1.266..1.272 rows=3 loops=1)
+                    Buffers: shared hit=430
+                    InitPlan 3
+                      ->  Aggregate  (cost=0.02..0.03 rows=1 width=8) (actual time=0.009..0.010 rows=1 loops=1)
+                            ->  CTE Scan on head_matches head_matches_1  (cost=0.00..0.02 rows=1 width=0) (actual time=0.001..0.002 rows=1 loops=1)
+                    InitPlan 4
+                      ->  Aggregate  (cost=18.09..18.10 rows=1 width=8) (actual time=0.096..0.097 rows=1 loops=1)
+                            ->  CTE Scan on head head_1  (cost=0.00..16.08 rows=804 width=0) (actual time=0.001..0.053 rows=804 loops=1)
+                    InitPlan 5
+                      ->  Limit  (cost=20.10..20.10 rows=1 width=24) (actual time=0.204..0.206 rows=1 loops=1)
+                            ->  Sort  (cost=20.10..22.11 rows=804 width=24) (actual time=0.203..0.204 rows=1 loops=1)
+                                  Sort Key: head_2.pickup_end DESC, head_2.cargo_id DESC
+                                  Sort Method: top-N heapsort  Memory: 25kB
+                                  ->  CTE Scan on head head_2  (cost=0.00..16.08 rows=804 width=24) (actual time=0.002..0.082 rows=804 loops=1)
+                    ->  Sort  (cost=33.46..33.47 rows=1 width=32) (actual time=1.264..1.265 rows=3 loops=1)
+                          Sort Key: cargo_candidates.pickup_end, cargo_candidates.cargo_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=430
+                          ->  Result  (cost=0.40..33.45 rows=1 width=32) (actual time=0.614..1.246 rows=3 loops=1)
+                                One-Time Filter: (((InitPlan 3).col1 < 201) AND ((InitPlan 4).col1 = 804))
+                                Buffers: shared hit=430
+                                ->  Index Scan using ix_candidates_dropoff on cargo_candidates  (cost=0.40..33.45 rows=1 width=32) (actual time=0.502..1.131 rows=3 loops=1)
+                                      Index Cond: (dropoff && _st_expand('<synthetic corridor>'::geography, '25000'::double precision))
+                                      Filter: ((mass_kg <= '1000'::numeric) AND (volume_m3 <= '16'::numeric) AND ((short_side IS NULL) OR (short_side <= 2000)) AND ((middle_side IS NULL) OR (middle_side <= 2000)) AND ((long_side IS NULL) OR (long_side <= 4000)) AND (pickup_end >= now()) AND (expires_at > statement_timestamp()) AND (ROW(pickup_end, cargo_id) > ROW((InitPlan 5).col1, (InitPlan 5).col2)) AND (delivery_start <= (now() + '05:00:00'::interval)) AND st_dwithin(pickup, '<synthetic corridor>'::geography, '25000'::double precision, true) AND st_dwithin(dropoff, '<synthetic corridor>'::geography, '25000'::double precision, true))
+                                      Rows Removed by Filter: 481
+                                      Buffers: shared hit=430
+Planning:
+  Buffers: shared hit=289
+Planning Time: 26.861 ms
+Execution Time: 23.388 ms

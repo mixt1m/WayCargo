@@ -71,13 +71,21 @@ public static class ApiHost
         int geocodingPermits = configuration.GetValue("Geoapify:GeocodingPermitsPerMinute", 30);
         if (geocodingPermits < 1)
             throw new InvalidOperationException("Geoapify:GeocodingPermitsPerMinute must be positive.");
-        services.AddRateLimiter(options => options.AddPolicy(geocodingPolicy, context =>
+        int matchingPermits = configuration.GetValue("Matching:JobPermitsPerMinute", 30);
+        if (matchingPermits < 1)
+            throw new InvalidOperationException("Matching:JobPermitsPerMinute must be positive.");
+        static RateLimitPartition<string> PerUser(HttpContext context, int permits) =>
             RateLimitPartition.GetFixedWindowLimiter(context.User.FindFirst("sub")?.Value ?? "anonymous",
                 _ => new FixedWindowRateLimiterOptions
                 {
-                    PermitLimit = geocodingPermits,
+                    PermitLimit = permits,
                     Window = TimeSpan.FromMinutes(1)
-                })));
+                });
+        services.AddRateLimiter(options =>
+        {
+            options.AddPolicy(geocodingPolicy, context => PerUser(context, geocodingPermits));
+            options.AddPolicy(MatchingEndpoints.JobPolicy, context => PerUser(context, matchingPermits));
+        });
 
         services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
         {
