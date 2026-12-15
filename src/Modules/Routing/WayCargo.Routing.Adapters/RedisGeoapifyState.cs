@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using StackExchange.Redis;
 
 using WayCargo.BuildingBlocks.Application;
+using WayCargo.Routing.Contracts.V1;
 
 namespace WayCargo.Routing.Infrastructure;
 
@@ -22,7 +23,7 @@ internal sealed class RedisGeoapifyState(IConnectionMultiplexer redis, IOptions<
         local chargeOnly = ARGV[4] == '1'
         if not chargeOnly then
             if credits + cost > tonumber(ARGV[2]) then
-                return (day + 1) * 86400000 - millis
+                return -1
             end
             if next > millis then
                 return next - millis
@@ -74,7 +75,10 @@ internal sealed class RedisGeoapifyState(IConnectionMultiplexer redis, IOptions<
             var value = await database.ScriptEvaluateAsync(BudgetScript, [prefix + "budget"],
                 [credits, options.DailyCreditBudget, (1000 + options.RequestsPerSecond - 1) / options.RequestsPerSecond,
                     chargeOnly ? 1 : 0]).WaitAsync(ct);
-            return TimeSpan.FromMilliseconds((long)value);
+            long waitMillis = (long)value;
+            if (waitMillis == -1)
+                throw new ContractFailure(ErrorCodes.QuotaExceeded, reason: RoutingFailureReasons.DailyCreditBudget);
+            return TimeSpan.FromMilliseconds(waitMillis);
         }
         catch (RedisException)
         {

@@ -1144,13 +1144,13 @@ public sealed partial class ApiCompositionTests
         return (cargo, trip);
     }
 
-    private static async Task<Guid> PublishCargoAsync(HttpClient client, SessionResponse shipper, CargoForm cargo)
+    private static async Task<Guid> PublishCargoAsync(HttpClient client, SessionResponse shipper, CargoForm cargo, string suffix = "")
     {
         using var draft = await SendAsync(client, HttpMethod.Post, Root + "/cargo", shipper.AccessToken,
-            JsonContent.Create(cargo, options: WireJson.Options), "cargo");
+            JsonContent.Create(cargo, options: WireJson.Options), "cargo" + suffix);
         var cargoId = (await ReadAsync(draft, HttpStatusCode.Created)).GetProperty("id").GetGuid();
         using var published = await SendAsync(client, HttpMethod.Post, Root + $"/cargo/{cargoId}/publish", shipper.AccessToken,
-            Json("{}"), "publish", "\"1\"");
+            Json("{}"), "publish" + suffix, "\"1\"");
         Assert.Equal("Published", (await ReadAsync(published, HttpStatusCode.OK)).GetProperty("state").GetString());
         return cargoId;
     }
@@ -1736,7 +1736,7 @@ public sealed partial class ApiCompositionTests
         return app;
     }
 
-    private static WebApplication BuildWorker()
+    private static WebApplication BuildWorker(Action? onGeoapifyCall = null, string? replayScope = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -1744,12 +1744,12 @@ public sealed partial class ApiCompositionTests
             EnvironmentName = "Development"
         });
         builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
-        ConfigureIntegration(builder);
+        ConfigureIntegration(builder, onGeoapifyCall, replayScope);
         return WorkerHost.Build(builder);
     }
 
     private static async Task<WebApplication> StartAsync(Mailbox mail, X509Certificate2 certificate,
-        string? jwtSigningKey = null, bool mongoUnavailable = false, Action? onGeoapifyCall = null)
+        string? jwtSigningKey = null, bool mongoUnavailable = false, Action? onGeoapifyCall = null, string? replayScope = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -1758,7 +1758,7 @@ public sealed partial class ApiCompositionTests
         });
         builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0,
             endpoint => endpoint.UseHttps(certificate)));
-        ConfigureIntegration(builder, onGeoapifyCall);
+        ConfigureIntegration(builder, onGeoapifyCall, replayScope);
         if (jwtSigningKey is not null)
             builder.Configuration["Identity:Jwt:SigningKey"] = jwtSigningKey;
         if (mongoUnavailable)
@@ -1792,11 +1792,16 @@ public sealed partial class ApiCompositionTests
             BaseAddress = new Uri(app.Urls.Single())
         };
 
-    private static void ConfigureIntegration(WebApplicationBuilder builder, Action? onGeoapifyCall = null)
+    private static void ConfigureIntegration(WebApplicationBuilder builder, Action? onGeoapifyCall = null, string? replayScope = null)
     {
         builder.Configuration.AddInMemoryCollection(IntegrationSettings());
+        if (replayScope is not null)
+        {
+            builder.Configuration["Geoapify:BudgetScope"] = replayScope;
+            builder.Configuration["Geoapify:RequestsPerSecond"] = "3";
+        }
         builder.Services.PostConfigure<HttpClientFactoryOptions>("WayCargo.Routing.Geoapify", options =>
-            options.HttpMessageHandlerBuilderActions.Add(handler => handler.PrimaryHandler = new Replay(onGeoapifyCall)));
+            options.HttpMessageHandlerBuilderActions.Add(handler => handler.PrimaryHandler = new Replay(onGeoapifyCall, replayScope is not null)));
     }
 
     internal static Dictionary<string, string?> IntegrationSettings() =>
@@ -1950,7 +1955,7 @@ public sealed partial class ApiCompositionTests
         }
     }
 
-    private sealed class Replay(Action? onCall) : HttpMessageHandler
+    private sealed class Replay(Action? onCall, bool useWaypoints) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -1969,10 +1974,10 @@ public sealed partial class ApiCompositionTests
         private static async Task<HttpContent> FixtureAsync(string file, CancellationToken ct) =>
             Json(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Replay", file), ct));
 
-        private static async Task<HttpContent> RouteAsync(Uri uri, CancellationToken ct)
+        private async Task<HttpContent> RouteAsync(Uri uri, CancellationToken ct)
         {
             string[] waypoints = QueryHelpers.ParseQuery(uri.Query)["waypoints"].ToString().Split('|');
-            if (waypoints.Length == 2)
+            if (waypoints.Length == 2 && !useWaypoints)
                 return await FixtureAsync("routing-2-stops.json", ct);
 
             var points = waypoints.Select(waypoint => waypoint.Split(',').Reverse()

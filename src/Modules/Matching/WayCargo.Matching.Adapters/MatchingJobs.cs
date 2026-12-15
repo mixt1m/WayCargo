@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 
 using Npgsql;
@@ -75,7 +76,8 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
                 legacyRadius = reader.IsDBNull(9) ? null : reader.GetDouble(9);
             }
             if (checkVersion(existing.Version) is { } error) throw new ContractFailure(error.Code);
-            if (action == "continue" && existing is { State: "Partial", Reason: not "VariantBudget" })
+            if (action == "continue" && existing is
+                { State: "Partial", Reason: not (InsertionSearch.VariantBudget or InsertionSearch.PackingBudget or InsertionSearch.RouteStopLimit) })
             {
                 var (trip, vehicle) = await access.InputsAsync(driver, existing.TripId, ct);
                 if (trip.Version != tripVersion || vehicle.Version != vehicleVersion ||
@@ -206,6 +208,7 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
     public async Task<(List<RecommendationSummary> Items, int TotalCount)> PageAsync(Guid job, Guid driver, Guid? after,
         int limit, CancellationToken ct)
     {
+        var started = Stopwatch.GetTimestamp();
         if (limit is < 1 or > 100) throw new ContractFailure(ErrorCodes.BadRequest);
         var view = await JobAsync(job, driver, ct);
         if (view.Reason == ErrorCodes.StaleVersion) return ([], 0);
@@ -214,7 +217,7 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
         const int batchSize = 100;
         // Walk the same rank for the total and page. Anchors remain usable after a recommendation expires.
         await using var cmd = db.CreateCommand("""
-            SELECT r.summary, r.cargo_version, @after::uuid IS NULL OR
+            SELECT r.id,r.cargo_id,r.cargo_version, @after::uuid IS NULL OR
               (r.profit IS NULL,COALESCE(-r.profit,0),r.extra_seconds,r.extra_meters,r.cargo_id,r.id) >
               (SELECT profit IS NULL,COALESCE(-profit,0),extra_seconds,extra_meters,cargo_id,id
                FROM matching.recommendations WHERE job_id=@job AND id=@after)
@@ -232,30 +235,42 @@ public sealed class MatchingJobs(NpgsqlDataSource db, MatchingAccess access, IMa
         Sql.Bind(cmd, ("job", job), ("after", after), ("scan", null), ("batchSize", batchSize));
         Sql.Bind(cmd, ("independent", trip.OriginalFinish is not null), ("trip", trip.Id),
             ("requiresWaypoint", trip.RequiresOriginalFinish(trip.CurrentRoute.Stops[^1].Stop.Visit.Place.Location)));
-        List<RecommendationSummary> page = [];
+        List<Guid> pageIds = [];
         var total = 0;
-        List<(RecommendationSummary Summary, long CargoVersion, bool After)> batch = new(batchSize);
+        List<(Guid Id, Guid CargoId, long CargoVersion, bool After)> batch = new(batchSize);
         do
         {
             batch.Clear();
             await using (var reader = await cmd.ExecuteReaderAsync(ct))
             {
                 while (await reader.ReadAsync(ct))
-                    batch.Add((JsonSerializer.Deserialize<RecommendationSummary>(reader.GetString(0), WireJson.Options)!,
-                        reader.GetInt64(1), !reader.IsDBNull(2) && reader.GetBoolean(2)));
+                    batch.Add((reader.GetGuid(0), reader.GetGuid(1), reader.GetInt64(2),
+                        !reader.IsDBNull(3) && reader.GetBoolean(3)));
             }
             if (batch.Count == 0) break;
-            var published = (await cargos.GetPublishedAsync([.. batch.Select(item => item.Summary.CargoId).Distinct()], ct))
-                .Where(cargo => cargo.State == CargoState.Published).ToDictionary(cargo => cargo.Id, cargo => cargo.Version);
-            foreach (var (summary, version, isAfter) in batch)
+            var published = await cargos.GetPublishedVersionsAsync([.. batch.Select(item => item.CargoId).Distinct()], ct);
+            foreach (var (id, cargoId, version, isAfter) in batch)
             {
-                if (!published.TryGetValue(summary.CargoId, out var currentVersion) || version != currentVersion) continue;
+                if (!published.TryGetValue(cargoId, out var currentVersion) || version != currentVersion) continue;
                 total++;
-                if (isAfter && page.Count <= limit) page.Add(summary);
+                if (isAfter && pageIds.Count <= limit) pageIds.Add(id);
             }
-            cmd.Parameters["scan"].Value = batch[^1].Summary.Id;
+            cmd.Parameters["scan"].Value = batch[^1].Id;
         }
         while (batch.Count == batchSize);
+        List<RecommendationSummary> page = [];
+        if (pageIds.Count > 0)
+        {
+            await using var details = db.CreateCommand("""
+                SELECT r.summary FROM unnest(@ids::uuid[]) WITH ORDINALITY AS p(id, ordinal)
+                JOIN matching.recommendations r ON r.id=p.id WHERE r.job_id=@job ORDER BY p.ordinal
+                """);
+            Sql.Bind(details, ("ids", pageIds.ToArray()), ("job", job));
+            await using var reader = await details.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                page.Add(JsonSerializer.Deserialize<RecommendationSummary>(reader.GetString(0), WireJson.Options)!);
+        }
+        MatchingMetrics.RecordStage("recommendations", started);
         return (await JobAsync(job, driver, ct)).Reason == ErrorCodes.StaleVersion ? ([], 0) : (page, total);
     }
 }

@@ -92,7 +92,7 @@ export function Dashboard() {
     <div className="nav-caption">Рабочее пространство</div>
     {navigation[workspace].map(({ id, label, icon: Icon }) => (
       <button key={id} type="button" className="nav-item" aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}>
-        <Icon size={18} strokeWidth={1.75} aria-hidden />{label}
+        <Icon size={18} strokeWidth={1.75} aria-hidden /><span className="nav-label">{label}</span>
       </button>
     ))}
   </Sidebar>;

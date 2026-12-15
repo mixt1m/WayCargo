@@ -65,6 +65,20 @@ internal sealed class PostgresCargoStore(PostgresUnitOfWork unitOfWork) : ICargo
         ReadAsync($"SELECT {ListingColumns} FROM cargo.listings WHERE id = ANY($1)", ct,
             P(ids.ToArray(), NpgsqlDbType.Array | NpgsqlDbType.Uuid));
 
+    public async Task<ImmutableDictionary<Guid, long>> GetPublishedVersionsAsync(ImmutableArray<Guid> ids, CancellationToken ct)
+    {
+        await using var command = unitOfWork.CreateCommand("""
+            SELECT id,version FROM cargo.listings
+            WHERE id = ANY($1) AND state = 'Published' AND expires_at > statement_timestamp()
+            """);
+        command.Parameters.Add(P(ids.ToArray(), NpgsqlDbType.Array | NpgsqlDbType.Uuid));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var versions = ImmutableDictionary.CreateBuilder<Guid, long>();
+        while (await reader.ReadAsync(ct))
+            versions.Add(reader.GetGuid(0), reader.GetInt64(1));
+        return versions.ToImmutable();
+    }
+
     public Task<ImmutableArray<CargoListingState>> ListByOwnerAsync(Guid ownerId, CargoState? state,
         CargoPageRequest page, CancellationToken ct) => ReadAsync($"""
             SELECT {ListingColumns} FROM cargo.listings

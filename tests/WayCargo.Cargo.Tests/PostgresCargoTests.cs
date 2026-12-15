@@ -229,6 +229,10 @@ public sealed class PostgresCargoTests(CargoDatabase fixture) : IClassFixture<Ca
         Assert.True(details.Headers.CacheControl is { Private: true, NoStore: true });
         Assert.Equal(Json.ETag(published), details.Headers.ETag?.Tag);
         Assert.Equal(CargoHost.ShipperName, Json.Text(view, "shipperDisplayName"));
+        var savedGroup = Assert.Single(published.GetProperty("groups").EnumerateArray());
+        var publicGroup = Assert.Single(view.GetProperty("cargo").GetProperty("groups").EnumerateArray());
+        foreach (var field in new[] { "quantity", "size", "massKg", "allowedOrientations", "stackable", "maxTopMassKg", "requiredTemperature" })
+            Assert.Equal(savedGroup.GetProperty(field).GetRawText(), publicGroup.GetProperty(field).GetRawText());
         foreach (string stop in new[] { "pickup", "delivery" })
         {
             var saved = published.GetProperty(stop);
@@ -392,6 +396,11 @@ public sealed class PostgresCargoTests(CargoDatabase fixture) : IClassFixture<Ca
         var published = await host.InTransactionAsync((services, ct) =>
             services.GetRequiredService<ICargoReadService>().GetPublishedAsync(ids, ct));
         Assert.Equal([Json.Id(fresh)], published.Select(snapshot => snapshot.Id));
+        var versions = await host.InTransactionAsync((services, ct) =>
+            services.GetRequiredService<ICargoReadService>().GetPublishedVersionsAsync(ids, ct));
+        var live = Assert.Single(versions);
+        Assert.Equal(Json.Id(fresh), live.Key);
+        Assert.Equal(Assert.Single(published).Version, live.Value);
 
         await using (var scope = host.App.Services.CreateAsyncScope())
         {

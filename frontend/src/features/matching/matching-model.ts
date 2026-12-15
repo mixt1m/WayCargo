@@ -25,6 +25,11 @@ const reasons: Record<string, string> = {
   Deadline: "Закончилось время на один проход. Продолжите, чтобы проверить остальные.",
   CandidateBudget: "За один проход проверяется ограниченное число грузов. Продолжите, чтобы проверить остальные.",
   VariantBudget: "Часть вариантов не проверена в пределах лимита расчёта. Показаны проверенные рекомендации.",
+  PackingBudget: "Для части вариантов не удалось проверить укладку в отведённом бюджете. Доступны проверенные рекомендации.",
+  RouteStopLimit: "Для части грузов маршрут потребовал больше остановок, чем поддерживает поиск.",
+  DailyCreditBudget: "Суточный лимит сервиса маршрутов исчерпан. Продолжите после 00:00 UTC.",
+  RequestRateLimit: "Слишком много расчётов маршрутов одновременно. Повторите через несколько секунд.",
+  ProviderRateLimit: "Сервис маршрутов временно ограничил запросы. Продолжите позже.",
   LeaseExpired: "Расчёт прервался. Продолжите с того же места.",
   ProviderUnavailable: "Сервис маршрутов недоступен. Продолжите позже.",
   InvalidProviderResponse: "Сервис маршрутов ответил с ошибкой. Продолжите позже.",
@@ -33,6 +38,8 @@ const reasons: Record<string, string> = {
   StateConflict: "Рейс уже не запланирован и не в пути, либо машина отключена.",
   Forbidden: "Нет допуска: нужны одобренные документы водителя и машины.",
 };
+export const canContinue = (job: Job) => job.state === "Partial" &&
+  !["VariantBudget", "PackingBudget", "RouteStopLimit", "StaleVersion"].includes(job.reason ?? "");
 export function reasonText(reason: string, state: Job["state"]) {
   const text = reasons[reason] ?? "Начните новый поиск.";
   return state === "Partial" ? text : text.replace(/Продолжите позже\./, "Начните новый поиск позже.");

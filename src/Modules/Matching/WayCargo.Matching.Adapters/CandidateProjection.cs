@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 
@@ -6,6 +7,7 @@ using Npgsql;
 using WayCargo.BuildingBlocks.Application;
 using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Fleet.Contracts.V1;
+using WayCargo.Matching.Application;
 using WayCargo.Routing.Contracts.V1;
 using WayCargo.Trips.Contracts.V1;
 
@@ -104,10 +106,15 @@ public sealed class CandidateProjection(NpgsqlDataSource db, ICargoReadService c
             ("start", trip.StartForCalculation), ("end", trip.LatestEnd), ("line", geojson),
             ("radius", (double)trip.SearchRadiusMeters),
             ("window", cursor?.WindowEnd), ("id", cursor?.Id), ("count", count));
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        var result = new List<CandidateKey>(count);
-        while (await reader.ReadAsync(ct)) result.Add(new(reader.GetGuid(0), reader.GetFieldValue<DateTimeOffset>(1), reader.GetInt64(2)));
-        return result;
+        var sqlStarted = Stopwatch.GetTimestamp();
+        try
+        {
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            var result = new List<CandidateKey>(count);
+            while (await reader.ReadAsync(ct)) result.Add(new(reader.GetGuid(0), reader.GetFieldValue<DateTimeOffset>(1), reader.GetInt64(2)));
+            return result;
+        }
+        finally { MatchingMetrics.RecordStage("candidate_sql", sqlStarted); }
     }
 }
 

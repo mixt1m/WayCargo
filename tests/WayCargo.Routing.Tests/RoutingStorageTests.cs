@@ -4,6 +4,7 @@ using Npgsql;
 
 using StackExchange.Redis;
 
+using WayCargo.BuildingBlocks.Application;
 using WayCargo.Routing.Contracts.V1;
 using WayCargo.Routing.Infrastructure;
 
@@ -58,7 +59,9 @@ public sealed class RoutingStorageTests
         Assert.Single(results, wait => wait == TimeSpan.Zero);
         Assert.Single(results, wait => wait > TimeSpan.Zero && wait <= TimeSpan.FromSeconds(1));
         await right.ChargeAsync(1, default);
-        Assert.True(await left.ReserveAsync(1, default) > TimeSpan.Zero);
+        var exhausted = await Assert.ThrowsAsync<ContractFailure>(() => left.ReserveAsync(1, default));
+        Assert.Equal(ErrorCodes.QuotaExceeded, exhausted.Code);
+        Assert.Equal(RoutingFailureReasons.DailyCreditBudget, exhausted.Reason);
 
         var expiry = DateTime.UtcNow.AddSeconds(5);
         while (await right.ReadAsync("test", default) is not null && DateTime.UtcNow < expiry)

@@ -185,13 +185,16 @@ public sealed class GeoapifyReplayTests
         var failure = await Assert.ThrowsAsync<ContractFailure>(() =>
             Provider(replay, options).SuggestAsync("test", 5, default));
         Assert.Equal(ErrorCodes.QuotaExceeded, failure.Code);
+        Assert.Equal(RoutingFailureReasons.ProviderRateLimit, failure.Reason);
         Assert.Equal(1, replay.Calls);
     }
 
-    [Fact]
-    public async Task Retry_reserves_credits_per_attempt_and_stops_after_success()
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    public async Task Retry_reserves_credits_per_attempt_and_stops_after_success(HttpStatusCode status)
     {
-        using var replay = new Replay((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+        using var replay = new Replay((_, _) => Task.FromResult(new HttpResponseMessage(status)
             { Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.Zero) } }), "geocode");
         var state = new MemoryState();
         Assert.Single(await Provider(replay, state: state).SearchAsync("test", 1, default));
@@ -220,6 +223,7 @@ public sealed class GeoapifyReplayTests
         {
             var failure = await Assert.ThrowsAsync<ContractFailure>(() => provider.SearchAsync("test", 1, default));
             Assert.Equal(ErrorCodes.QuotaExceeded, failure.Code);
+            Assert.Equal(RoutingFailureReasons.RequestRateLimit, failure.Reason);
             Assert.Equal(0, state.Reserved);
             Assert.Equal(0, replay.Calls);
         }

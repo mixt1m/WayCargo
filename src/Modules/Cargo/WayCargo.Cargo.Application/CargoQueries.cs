@@ -164,10 +164,7 @@ public sealed class CargoReadService(ICargoStore store, ICargoTransaction transa
     public async Task<ImmutableArray<CargoSnapshot>> GetPublishedAsync(ImmutableArray<Guid> cargoIds,
         CancellationToken ct)
     {
-        if (cargoIds.IsDefault || cargoIds.Length > MaxBatch || cargoIds.Distinct().Count() != cargoIds.Length)
-        {
-            throw new ContractFailure(ErrorCodes.InvalidInput);
-        }
+        ValidateBatch(cargoIds);
 
         if (cargoIds.IsEmpty)
         {
@@ -180,6 +177,19 @@ public sealed class CargoReadService(ICargoStore store, ICargoTransaction transa
             .Select(id => found.GetValueOrDefault(id))
             .Where(state => state is { State: CargoState.Published, ExpiresAt: { } expiresAt } && expiresAt > now)
             .Select(state => CargoListing.Restore(state!).ToSnapshot()!)];
+    }
+
+    public Task<ImmutableDictionary<Guid, long>> GetPublishedVersionsAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct)
+    {
+        ValidateBatch(cargoIds);
+        return cargoIds.IsEmpty ? Task.FromResult(ImmutableDictionary<Guid, long>.Empty)
+            : store.GetPublishedVersionsAsync(cargoIds, ct);
+    }
+
+    private static void ValidateBatch(ImmutableArray<Guid> cargoIds)
+    {
+        if (cargoIds.IsDefault || cargoIds.Length > MaxBatch || cargoIds.Distinct().Count() != cargoIds.Length)
+            throw new ContractFailure(ErrorCodes.InvalidInput);
     }
 }
 

@@ -4,8 +4,9 @@ import { useCallback } from "react";
 import { useResource } from "@/api/use-resource";
 import { Dialog } from "@/components/ui/interactive";
 import { Button, ErrorState, Spinner } from "@/components/ui/primitives";
+import { cargoGroupConditions } from "@/features/cargo/cargo-group-conditions";
 import { ReviewList } from "@/features/reviews/review-list";
-import { formatCelsius, formatDecimal, formatDuration, formatRubles, formatWindow } from "@/lib/format";
+import { formatDecimal, formatDuration, formatRubles, formatWindow } from "@/lib/format";
 import { timeZoneLabel } from "@/lib/time-zones";
 import { loadPublishedDetails, type PublishedDetails } from "./matching-api";
 
@@ -48,22 +49,15 @@ export function PublishedCargoContent({ data }: { data: PublishedDetails }) {
       <Stop title="Погрузка" place={pickup} area={cargo.pickup} />
       <Stop title="Выгрузка" place={delivery} area={cargo.delivery} />
     </ol>
-    {cargo.groups.length > 0 && <details className="more">
-      <summary>Характеристики мест</summary>
+    {cargo.groups.length > 0 && <section>
+      <h4>Характеристики грузовых мест</h4>
       <ul className="route-notes">{cargo.groups.map((group, index) => {
-        const { size, requiredTemperature } = group;
+        const { size } = group;
         const dimensions = size ? `${size.lengthMm} × ${size.widthMm} × ${size.heightMm} мм` : `${formatDecimal(group.volumeM3)} м³`;
-        const conditions = [
-          group.allowedOrientations.length < 6 && "ограничена ориентация",
-          group.stackable ? `сверху до ${formatDecimal(group.maxTopMassKg ?? "0")} кг` : "ничего не ставить сверху",
-          requiredTemperature && `от ${formatCelsius(requiredTemperature.minCelsius)} до ${formatCelsius(requiredTemperature.maxCelsius)} °C`,
-          ...group.tags,
-          !group.constraintsKnown && "есть особые условия",
-        ].filter(Boolean);
-        return <li key={index}>{group.quantity} шт. · {dimensions} · {formatDecimal(group.massKg)} кг за место
-          <p className="muted text-small">{conditions.join(" · ")}</p></li>;
+        return <li key={index}><strong>Группа {index + 1}</strong> · {group.quantity} шт. · {dimensions} · {formatDecimal(group.massKg)} кг за место
+          <p className="muted text-small">{cargoGroupConditions(group)}</p></li>;
       })}</ul>
-    </details>}
+    </section>}
   </div>;
 }
 

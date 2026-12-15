@@ -15,6 +15,32 @@ const checkPage = async (page: Page) => {
 const stat = (page: Page, name: string) => page.locator(".stat").filter({ has: page.getByRole("link", { name, exact: true }) }).locator("strong");
 test.beforeEach(({ page }) => page.setViewportSize({ width: 1280, height: 800 }));
 
+for (const [workspace, role] of [["carrier", "Driver"], ["shipper", "Shipper"], ["admin", "Administrator"]]) {
+  test(`${role} sidebar fits all supported desktop sizes`, async ({ page, context }) => {
+    await backend(context, { roles: [role], unread: "123" });
+    await page.goto(`/${workspace}/overview`);
+    const sidebar = page.locator(".sidebar");
+    const menu = sidebar.locator(".sidebar-nav");
+    await expect(menu.getByText("Обзор")).toBeVisible();
+    for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 800]]) {
+      await page.setViewportSize({ width, height });
+      for (const container of [sidebar, menu]) {
+        expect(await container.evaluate(node => node.scrollWidth - node.clientWidth), `${role} at ${width}×${height}`).toBe(0);
+      }
+    }
+    // Reserve a classic scrollbar gutter even in Chromium builds with overlay scrollbars.
+    await page.addStyleTag({ content: ".sidebar-nav { max-height: 160px; scrollbar-gutter: stable; } .sidebar-nav::-webkit-scrollbar { width: 24px; }" });
+    const dimensions = await menu.evaluate(node => ({ horizontal: node.scrollWidth - node.clientWidth, vertical: node.scrollHeight - node.clientHeight }));
+    expect(dimensions.vertical).toBeGreaterThan(0);
+    expect(dimensions.horizontal).toBe(0);
+    const links = menu.getByRole("link");
+    await links.first().focus();
+    for (let i = 1; i < await links.count(); i++) await page.keyboard.press("Tab");
+    await expect(links.last()).toBeFocused();
+    await expect(links.last()).toBeInViewport();
+  });
+}
+
 const order = (tail: string, change: Partial<Order["order"]>): Order => ({
   applicationId: uuid("a1"), price: cargo.price, updatedAt: "2027-03-05T07:00:00Z", evidenceId: null, hasOpenDispute: false, reason: null,
   cargoTitle: `Груз ${tail}`, contact: null, deliveredAt: null,

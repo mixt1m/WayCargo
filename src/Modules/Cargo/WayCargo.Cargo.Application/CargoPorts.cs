@@ -37,6 +37,7 @@ public interface ICargoStore
     Task<CargoListingState?> GetAsync(Guid id, ReadMode mode, CancellationToken ct);
 
     Task<ImmutableArray<CargoListingState>> GetManyAsync(ImmutableArray<Guid> ids, CancellationToken ct);
+    Task<ImmutableDictionary<Guid, long>> GetPublishedVersionsAsync(ImmutableArray<Guid> ids, CancellationToken ct);
 
     Task InsertAsync(CargoListingState listing, CancellationToken ct);
 

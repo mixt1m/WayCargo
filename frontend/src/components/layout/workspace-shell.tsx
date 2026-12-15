@@ -82,7 +82,7 @@ export function WorkspaceShell({ workspace, section, children }: { workspace: Wo
     {navigationGroups(workspace).map((items, index) => <div className="nav-group" key={index}>
       {items.map(({ id, label: name, icon: Icon }) => <Link key={id} className="nav-item" href={`/${workspace}/${id}`}
         aria-current={section === id ? "page" : undefined}>
-        <Icon size={18} strokeWidth={1.75} aria-hidden />{name}
+        <Icon size={18} strokeWidth={1.75} aria-hidden /><span className="nav-label">{name}</span>
         {id === "notifications" && unread > 0 && <span className="nav-count">{unread > 99 ? "99+" : unread}<span className="sr-only"> непрочитанных</span></span>}
       </Link>)}
     </div>)}

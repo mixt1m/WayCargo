@@ -1,26 +1,62 @@
 -- Run with psql against a PostGIS database after the Matching migration.
--- Copy the production column types, partial GiST indexes and B-tree indexes.
+-- Every radius uses the same seed, data and indexes copied from the production projection.
+\set seed 707
 BEGIN;
 CREATE TEMP TABLE candidate_benchmark (LIKE matching.cargo_candidates INCLUDING ALL) ON COMMIT DROP;
 INSERT INTO candidate_benchmark(cargo_id,version,published,expires_at,pickup,dropoff,mass_kg,volume_m3,
     pickup_end,delivery_start,short_side,middle_side,long_side)
 SELECT md5(i::text)::uuid, 1, i % 5 = 0, '2100-01-01',
-    ST_SetSRID(ST_MakePoint(x,y),4326)::geography, ST_SetSRID(ST_MakePoint(x+0.02,y),4326)::geography,
+    ST_Project('SRID=4326;POINT(37 55)'::geography, distance, azimuth),
+    ST_Project('SRID=4326;POINT(37.04 55)'::geography, distance, azimuth),
     100, 1, '2031-01-01 09:00Z'::timestamptz + i * interval '1 second','2031-01-01 10:00Z',1000,1000,1000
 FROM generate_series(1,100000) AS i
-CROSS JOIN LATERAL (SELECT CASE WHEN i % 1000 = 0 THEN 37.01 ELSE 55.0 + (i % 400)/100.0 END AS x,
-    CASE WHEN i % 1000 = 0 THEN 55.0 ELSE 61.0 + (i % 300)/100.0 END AS y) AS location;
+CROSS JOIN LATERAL (SELECT mod(i::bigint * 48271 + :seed, 850000)::double precision AS distance,
+    radians(mod(i::bigint * 16807 + :seed, 3600) / 10.0) AS azimuth) AS location;
 ANALYZE candidate_benchmark;
-PREPARE corridor AS SELECT cargo_id,pickup_end FROM candidate_benchmark
+SET LOCAL plan_cache_mode = force_custom_plan;
+CREATE FUNCTION pg_temp.spatial_candidates(double precision)
+RETURNS TABLE(cargo_id uuid, pickup_end timestamptz) LANGUAGE sql STABLE AS $$
+SELECT cargo_id,pickup_end FROM candidate_benchmark
 WHERE published AND expires_at > statement_timestamp() AND mass_kg <= 1000 AND volume_m3 <= 12
     AND pickup_end >= '2031-01-01 08:00Z' AND delivery_start <= '2031-01-01 16:00Z'
     AND (short_side IS NULL OR short_side <= 1000) AND (middle_side IS NULL OR middle_side <= 3000)
     AND (long_side IS NULL OR long_side <= 4000)
-    AND ST_DWithin(pickup,'SRID=4326;MULTILINESTRING((37 55,37.04 55))'::geography,25000)
-    AND ST_DWithin(dropoff,'SRID=4326;MULTILINESTRING((37 55,37.04 55))'::geography,25000)
-ORDER BY pickup_end,cargo_id LIMIT 201;
--- Warm the table/index pages and PostGIS distance functions, then record the second execution.
-EXPLAIN (ANALYZE, BUFFERS) EXECUTE corridor;
-EXPLAIN (ANALYZE, BUFFERS) EXECUTE corridor;
-DEALLOCATE corridor;
+    AND ST_DWithin(pickup,'SRID=4326;MULTILINESTRING((37 55,37.04 55))'::geography,$1)
+    AND ST_DWithin(dropoff,'SRID=4326;MULTILINESTRING((37 55,37.04 55))'::geography,$1)
+$$;
+PREPARE corridor_page(double precision) AS
+SELECT * FROM pg_temp.spatial_candidates($1) ORDER BY pickup_end,cargo_id LIMIT 201;
+PREPARE corridor_count(double precision) AS SELECT count(*) FROM pg_temp.spatial_candidates($1);
+\timing on
+\echo Radius 25 km
+EXPLAIN (ANALYZE, BUFFERS) EXECUTE corridor_page(25000);
+EXPLAIN (ANALYZE, BUFFERS) EXECUTE corridor_page(25000);
+EXECUTE corridor_count(25000);
+\echo Radius 100 km
+EXPLAIN (ANALYZE, BUFFERS) EXECUTE corridor_page(100000);
+EXPLAIN (ANALYZE, BUFFERS) EXECUTE corridor_page(100000);
+EXECUTE corridor_count(100000);
+\echo Radius 500 km
+EXPLAIN (ANALYZE, BUFFERS) EXECUTE corridor_page(500000);
+EXPLAIN (ANALYZE, BUFFERS) EXECUTE corridor_page(500000);
+EXECUTE corridor_count(500000);
+CREATE TEMP TABLE corridor_timings(radius integer, duration_ms double precision) ON COMMIT DROP;
+DO $$
+DECLARE
+    radius integer;
+    started timestamptz;
+BEGIN
+    FOREACH radius IN ARRAY ARRAY[25000,100000,500000]
+    LOOP
+        FOR sample IN 1..30 LOOP
+            started := clock_timestamp();
+            EXECUTE format('EXECUTE corridor_page(%s)', radius);
+            INSERT INTO corridor_timings VALUES (radius, 1000 * extract(epoch FROM clock_timestamp() - started));
+        END LOOP;
+    END LOOP;
+END
+$$;
+SELECT radius, count(*) AS samples,
+    percentile_cont(ARRAY[0.5,0.95,0.99]) WITHIN GROUP (ORDER BY duration_ms) AS p50_p95_p99_ms
+FROM corridor_timings GROUP BY radius ORDER BY radius;
 ROLLBACK;

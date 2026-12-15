@@ -26,18 +26,19 @@ small { display: block; font-size: 12px; }
 .brand-icon { display: grid; width: 39px; height: 39px; flex: 0 0 39px; place-items: center; border-radius: 11px; color: var(--surface); background: var(--primary); }
 .brand strong { display: block; color: var(--accent-ink); font-size: 18px; font-weight: 750; letter-spacing: -.03em; line-height: 1.15; }
 .brand small { margin-top: 3px; font-size: 11px; }
-.sidebar-nav { display: grid; align-content: start; gap: 4px; padding: 12px 12px 16px; overflow: auto; }
+.sidebar-nav { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-height: 0; gap: 4px; padding: 12px 12px 16px; overflow: auto; }
 .nav-caption { color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; margin: 0 8px 8px; }
 .nav-item { display: flex; align-items: center; gap: 11px; position: relative; min-height: 41px; padding: 7px 10px; color: var(--muted); border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; font-size: 14px; font-weight: 550; text-decoration: none; }
-.nav-item svg { flex: 0 0 auto; }
+.nav-item svg, .nav-item .nav-count { flex: 0 0 auto; }
+.nav-item > .nav-label { min-width: 0; overflow-wrap: anywhere; }
 .nav-item:hover { background: var(--canvas); color: var(--ink); }
 .nav-item[aria-current] { color: var(--ink); background: var(--canvas); }
 .nav-item[aria-current] svg { color: var(--primary); }
-.nav-group { display: grid; gap: 4px; }
+.nav-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .nav-group + .nav-group { margin-top: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
 .nav-item[aria-current]::before { content: ""; position: absolute; left: -12px; width: 3px; height: 100%; border-radius: 0 3px 3px 0; background: var(--primary); }
 .sidebar-action { margin-top: auto; padding: 16px; }
-.sidebar-action .button { width: 100%; }
+.sidebar-action .button { width: 100%; white-space: normal; }
 .sidebar-footer { padding: 16px; border-top: 1px solid var(--line); }
 .sidebar-nav + .sidebar-footer { margin-top: auto; }
 .profile { display: flex; align-items: center; gap: 10px; font-size: 13px; }

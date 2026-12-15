@@ -115,7 +115,7 @@ function VisitFields({ title, path, value, errors, onChange }: {
   const windowError = errors[`${path}.window`];
   return <Card className="panel form" role="group" aria-labelledby={`${path}-title`}>
     <h2 id={`${path}-title`}>{title}</h2>
-    <AddressField path={path} description="Полный адрес увидит только выбранный перевозчик" value={value} error={errors[`${path}.place.displayAddress`]} onChange={onChange} />
+    <AddressField path={path} description="После публикации точный адрес смогут увидеть авторизованные активные перевозчики." value={value} error={errors[`${path}.place.displayAddress`]} onChange={onChange} />
     <FormField id={`${path}.locality`} label="Город или посёлок" description="Видно всем перевозчикам" error={errors[`${path}.locality`]}>
       {props => <Input {...props} value={value.locality} maxLength={100} onChange={event => onChange({ locality: event.target.value })} />}
     </FormField>
@@ -140,7 +140,7 @@ function GroupFields({ index, value, errors, onChange, onRemove }: {
   const path = `groups[${index}]`;
   const error = (field: string) => errors[`${path}.${field}`];
   const sizeError = error("size");
-  const title = `Места ${index + 1}`;
+  const title = `Группа грузовых мест ${index + 1}`;
   const extra = !!(value.minCelsius || value.maxCelsius || value.tags || value.incompatibleTags || !value.uniformMass || !value.constraintsKnown
     || error("requiredTemperature") || error("tags") || error("incompatibleTags"));
   return <Card className="panel form" role="group" aria-labelledby={`${path}-title`}>

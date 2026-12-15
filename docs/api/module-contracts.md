@@ -62,6 +62,8 @@ public interface ICargoReadService {
     Task<CargoSnapshot?> GetAsync(Guid cargoId, ReadMode mode, CancellationToken ct);
     Task<ImmutableArray<CargoSnapshot>> GetPublishedAsync(ImmutableArray<Guid> cargoIds,
         CancellationToken ct);
+    Task<ImmutableDictionary<Guid, long>> GetPublishedVersionsAsync(ImmutableArray<Guid> cargoIds,
+        CancellationToken ct);
 }
 public interface ICargoTitleReader {
     Task<ImmutableDictionary<Guid, string>> GetAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct);
@@ -82,7 +84,7 @@ Identity определяет UserId из проверенной сессии, n
 | IPublicProfileReader | Cargo после проверки доступа к опубликованному грузу | Содержит только displayName отправителя. Отсутствующий профиль → null |
 | IContactReader | Orders и служебные сценарии с отдельной проверкой доступа | В деталях своего заказа участник получает имя второй стороны. Телефон и email доступны в Confirmed, Loaded, InTransit и Delivered. В Closed/Cancelled оба поля равны null. Списки заказов и отклики возвращаются без контактов. Администратор получает имя и телефон обеих сторон в отдельном служебном представлении |
 | ICargoTitleReader | Orders; названия грузов для страницы заказов | Отсутствующий груз пропускается в словаре |
-| ICargoReadService | Matching и Orders; доверенное внутреннее чтение по заданию/отклику | GetPublishedAsync пачкой до 200 уникальных ID возвращает только актуальные Published, доступные по сроку, в порядке входа; отсутствующие пропускает. Тест: проекция ещё содержит Assigned |
+| ICargoReadService | Matching и Orders; доверенное внутреннее чтение по заданию/отклику | Оба пакетных метода принимают до 200 уникальных ID и возвращают актуальные Published с действующим сроком. GetPublishedAsync сохраняет порядок входа. GetPublishedVersionsAsync возвращает словарь ID и версий для проверки выдачи Matching. Например, для Published v7 и Assigned v8 словарь содержит только ID опубликованного груза со значением 7 |
 | ICargoAssignmentPort | Только координатор Orders в общей транзакции, после проверки участников и версии | Published v7 → Assigned v8 с orderId; отмена до погрузки проверяет тот же orderId, выбирает Published/Expired по часам БД; завершение → Completed. Чужой заказ, повтор с другой версией или гонка → StateConflict/StaleVersion и rollback |
 
 ## B · Fleet и Routing

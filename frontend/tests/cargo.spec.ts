@@ -103,7 +103,7 @@ test("a draft is created once even when the first answer is lost", async ({ page
   await page.getByLabel("Цена перевозки").fill("24 800,5");
   await fillVisit(page, "Погрузка", 3, 4);
   await fillVisit(page, "Выгрузка", 5, 6);
-  const places = page.getByRole("group", { name: "Места 1" });
+  const places = page.getByRole("group", { name: "Группа грузовых мест 1" });
   await places.getByLabel("Вес, кг").fill("250,5");
   for (const [side, value] of [["Длина", "1200"], ["Ширина", "800"], ["Высота", "1000"]]) await places.getByLabel(side).fill(value);
 
@@ -146,10 +146,10 @@ test("publishing follows the current version", async ({ page, context }) => {
   version = 4;
   await page.getByRole("button", { name: "Опубликовать" }).click();
   const submit = page.getByRole("dialog").getByRole("button", { name: "Опубликовать" });
-  await page.getByLabel("Показывать до").fill(`${day(20)}T09:00`);
+  await page.getByLabel("Срок публикации груза").fill(`${day(20)}T09:00`);
   await submit.click();
   await expect(page.getByText("не позже конца погрузки")).toBeVisible();
-  await page.getByLabel("Показывать до").fill(`${day(3)}T09:00`);
+  await page.getByLabel("Срок публикации груза").fill(`${day(3)}T09:00`);
   await submit.click();
   await expect(page.getByText("изменили в другом окне")).toBeVisible();
   await submit.click();

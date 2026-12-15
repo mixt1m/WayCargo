@@ -25,7 +25,7 @@ public sealed class PortContractTests
             IPublicProfileReader: Task<PublicUserProfile?> GetAsync(Guid userId, CancellationToken ct);
             IContactReader: Task<UserContact?> GetAsync(Guid userId, CancellationToken ct);
             ICargoTitleReader: Task<ImmutableDictionary<Guid, string>> GetAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct);
-            ICargoReadService: Task<CargoSnapshot?> GetAsync(Guid cargoId, ReadMode mode, CancellationToken ct); Task<ImmutableArray<CargoSnapshot>> GetPublishedAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct);
+            ICargoReadService: Task<CargoSnapshot?> GetAsync(Guid cargoId, ReadMode mode, CancellationToken ct); Task<ImmutableArray<CargoSnapshot>> GetPublishedAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct); Task<ImmutableDictionary<Guid, long>> GetPublishedVersionsAsync(ImmutableArray<Guid> cargoIds, CancellationToken ct);
             ICargoCardProjectionSource: Task<CargoCardRevision?> FindAsync(Guid id, CancellationToken ct); Task<IReadOnlyList<CargoCardRevision>> ScanAsync(Guid? after, int limit, CancellationToken ct);
             ICargoAssignmentPort: Task AssignAsync(Guid cargoId, long expectedVersion, Guid orderId, CancellationToken ct); Task CancelAssignmentAsync(Guid cargoId, long expectedVersion, Guid orderId, CancellationToken ct); Task CompleteAsync(Guid cargoId, long expectedVersion, Guid orderId, CancellationToken ct);
             IVehicleReadService: Task<VehicleSpecSnapshot?> GetAsync(Guid vehicleId, ReadMode mode, CancellationToken ct);

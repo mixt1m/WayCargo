@@ -339,15 +339,37 @@ test("map tiles use the public key and the site origin", async ({ page, context 
     : route.fulfill({ json: { vehicle, eligible: true }, headers: { ETag: '"2"' } }) });
   await context.route("**/runtime-config", route => route.fulfill({ json: { tilesKey: "public-test-key" } }));
   const tiles: { url: string; referer?: string }[] = [];
-  await context.route("https://maps.geoapify.com/**", route => {
+  let network: "partial" | "offline" | "online" = "partial";
+  let releaseTiles!: () => void;
+  const slowTiles = new Promise<void>(resolve => { releaseTiles = resolve; });
+  await context.route("https://maps.geoapify.com/**", async route => {
     tiles.push({ url: route.request().url(), referer: route.request().headers().referer });
-    return tiles.length > 3 ? route.abort() : route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"/>' });
+    if (network === "offline" || network === "partial" && tiles.length === 1) return route.abort();
+    if (network === "partial") await slowTiles;
+    return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"/>' });
   });
-  await page.goto(`/carrier/trips/${id}`);
+  await page.goto(`/carrier/trips/${id}`, { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("link", { name: "OpenStreetMap contributors" })).toBeVisible();
-  await expect(page.getByText("Подложка карты недоступна")).toBeVisible();
+  await expect.poll(() => tiles.length).toBeGreaterThan(1);
+  await expect(page.getByText("Подложка карты недоступна")).toHaveCount(0);
+  releaseTiles();
+  await expect(page.getByText("Часть подложки карты не загрузилась")).toBeVisible();
   expect(tiles[0].url).toContain("apiKey=public-test-key");
   expect(tiles[0].referer).toBe(`${new URL(page.url()).origin}/`);
+  network = "offline";
+  await page.getByRole("button", { name: "Приблизить" }).click();
+  await expect(page.getByText("Подложка карты недоступна")).toBeVisible();
+  network = "online";
+  await page.getByRole("button", { name: "Обновить подложку" }).click();
+  await expect(page.getByText(/Подложка карты недоступна|Часть подложки карты не загрузилась/)).toHaveCount(0);
+  const map = page.locator(".leaflet-container");
+  await expect(map.locator(".leaflet-tile-loaded").first()).toBeVisible();
+  const box = (await map.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 300, box.y + box.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await expect(page.getByText(/Подложка карты недоступна|Часть подложки карты не загрузилась/)).toHaveCount(0);
 });
 
 async function checkPage(page: Page) {

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading.RateLimiting;
 
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -60,6 +62,23 @@ public static class IdentityRegistration
         {
             // Email and reset links must survive restarts and work across API instances.
             dataProtection.PersistKeysToFileSystem(new DirectoryInfo(keys));
+        }
+        if (configuration["Identity:DataProtectionCertificatePath"] is { Length: > 0 } certificatePath)
+        {
+            try
+            {
+                var certificate = X509CertificateLoader.LoadPkcs12FromFile(certificatePath, null, X509KeyStorageFlags.EphemeralKeySet);
+                if (!certificate.HasPrivateKey)
+                {
+                    certificate.Dispose();
+                    throw new InvalidOperationException("The Data Protection certificate requires a private key.");
+                }
+                dataProtection.ProtectKeysWithCertificate(certificate);
+            }
+            catch (Exception exception) when (exception is CryptographicException or IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidOperationException("The configured Data Protection certificate could not be loaded.");
+            }
         }
 
         services.AddIdentityCore<UserAccount>(options =>

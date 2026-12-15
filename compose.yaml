@@ -36,6 +36,7 @@ x-routing: &routing
   Geoapify__BudgetScope: "${GEOAPIFY_BUDGET_SCOPE:-demo}"
   Geoapify__RequestsPerSecond: "${GEOAPIFY_REQUESTS_PER_SECOND:-0}"
   Geoapify__DailyCreditBudget: "${GEOAPIFY_DAILY_CREDIT_BUDGET:-0}"
+  Geoapify__CacheTtl: "${GEOAPIFY_CACHE_TTL:-00:00:00}"
 
 services:
   postgres:
@@ -131,11 +132,13 @@ services:
       ASPNETCORE_HTTP_PORTS: 8080
       WayCargo__RedirectToHttps: "false"
       Identity__Jwt__SigningKey: "${JWT_SIGNING_KEY:-}"
+      Identity__DataProtectionKeysPath: /var/lib/waycargo/data-protection
       # The browser reaches the API through the web application, so its origin is the only allowed one.
       Identity__Web__AllowedOrigins__0: "${WAYCARGO_PUBLIC_URL:-http://localhost:3000}"
       Identity__Smtp__Host: mail
       Identity__Smtp__Port: 1025
       Identity__Smtp__PublicBaseUrl: "${WAYCARGO_PUBLIC_URL:-http://localhost:3000}"
+    volumes: [data-protection:/var/lib/waycargo/data-protection]
     depends_on:
       migrator: {condition: service_completed_successfully}
     ports: ["127.0.0.1:${WAYCARGO_API_PORT:-8080}:8080"]
@@ -239,6 +242,7 @@ networks:
   ingress: {}
 
 volumes:
+  data-protection:
   postgres:
   mongo:
   redis:

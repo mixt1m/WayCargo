@@ -15,7 +15,7 @@ import { formatDateTime, formatDecimal, formatRubles, formatWindow } from "@/lib
 import { StopScheduleDetails, TripCostDetails, TripTimeDetails } from "@/components/ui/trip-calculation";
 import { changeJob, loadJob, loadManualRecommendation, loadPublishedDetails, loadRecommendation, loadRecommendations, startJob } from "./matching-api";
 import {
-  delay, detour, isRunning, jobStates, manualReasons, matchStops, reasonText, routeLines, warningList,
+  canContinue, delay, detour, isRunning, jobStates, manualReasons, matchStops, reasonText, routeLines, warningList,
   type Job, type Recommendation, type RecommendationDetail,
 } from "./matching-model";
 import { useCargo } from "./use-cargo";
@@ -127,9 +127,7 @@ export function TripSearch({ tripId, jobId, onStart, children }: {
       : !running && (job.reason === "StaleVersion" || job.state === "Partial" || job.state === "Completed" || page.totalCount > 0) && <Card>{job.reason === "StaleVersion"
         ? <EmptyState title="Результаты устарели"><p>Рейс или машина изменились после поиска. Начните новый.</p></EmptyState>
         : job.state === "Partial" && page.totalCount === 0
-          ? <EmptyState title="Пока ничего не нашлось"><p>{job.reason === "VariantBudget"
-            ? "В пределах лимита проверок допустимый план не найден."
-            : "Продолжите поиск, чтобы проверить остальные грузы."}</p></EmptyState>
+          ? <EmptyState title="Пока ничего не нашлось" />
           : job.state === "Completed" && page.totalCount === 0
             ? <EmptyState title="Подходящих грузов нет"><p>Проверьте параметры подбора в рейсе и запустите поиск снова.</p></EmptyState>
             : <EmptyState title="На этой странице нет актуальных предложений" />}</Card>}
@@ -149,7 +147,7 @@ function JobStatus({ job, totalCount, busy, onChange }: {
     <StatusBadge tone={tone}>{label}</StatusBadge>
     <p role="status">{job.state === "Partial" || isRunning(job) ? "Подходящих грузов пока" : "Подходящих грузов"}: {totalCount}.
       {job.reason && ` ${reasonText(job.reason, job.state)}`}</p>
-    {!stale && job.state === "Partial" && job.reason !== "VariantBudget" &&
+    {canContinue(job) &&
       <Button disabled={busy} onClick={() => onChange("continue")}>Продолжить</Button>}
     {!stale && isRunning(job) && <Button variant="secondary" disabled={busy} onClick={() => onChange("cancel")}>Остановить</Button>}
   </div>;

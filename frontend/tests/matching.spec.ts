@@ -50,7 +50,11 @@ const cargo: CargoCard = {
 };
 const publishedDetailsPath = (id: string) => `GET /cargo/${id}/published-details`;
 const publishedDetails = {
-  cargo,
+  cargo: { ...cargo, groups: [{
+    quantity: 4, shape: "Box", size: { lengthMm: 1200, widthMm: 800, heightMm: 1000 }, massKg: "200",
+    volumeM3: "0.96", allowedOrientations: ["XYZ", "YXZ"] as const, stackable: true, maxTopMassKg: "300",
+    requiredTemperature: { minCelsius: "2", maxCelsius: "8" }, tags: ["Сухое хранение"], constraintsKnown: true,
+  }] },
   pickup: { ...places.Moscow, displayAddress: "Ногинск, Синтетический проезд, 42" },
   delivery: { ...places.Samara, displayAddress: "Тольятти, Синтетическая улица, 18" },
   shipperDisplayName: "Синтетический отправитель",
@@ -91,6 +95,7 @@ test("a proposed finish appears on the map and timeline and requires consent", a
   } });
   await page.goto(`/carrier/matching?trip=${id}&job=${jobId}`);
   await expect(page.getByText("Частичный результат")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Продолжить", exact: true })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Карта сравнения маршрутов" }).locator('[title="Предлагаемый финиш"]')).toBeVisible();
   await expect(page.locator(".timeline li").last()).toContainText(proposed.displayAddress);
   await expect(page.getByText("короче на 12 км", { exact: true })).toBeVisible();
@@ -436,6 +441,9 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 80
     await expect(map.locator(".cargo-stop")).toHaveText(["П", "В"]);
     await expect(dialog.getByText(publishedDetails.pickup.displayAddress)).toBeVisible();
     await expect(dialog.getByText(publishedDetails.shipperDisplayName)).toBeVisible();
+    await expect(dialog.getByText("Характеристики грузовых мест")).toBeVisible();
+    await expect(dialog.getByText(/4 шт. · 1200 × 800 × 1000 мм · 200 кг за место/)).toBeVisible();
+    await expect(dialog.getByText(/XYZ, YXZ.*300 кг.*2 до 8 °C.*Сухое хранение/)).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "Расписание с грузом" })).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "Деньги и место" })).toBeVisible();
     await expect(dialog.getByText("−20 мин", { exact: true })).toBeVisible();

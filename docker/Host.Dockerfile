@@ -13,4 +13,5 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app .
+RUN install -d -m 0700 -o "$APP_UID" /var/lib/waycargo/data-protection
 USER $APP_UID

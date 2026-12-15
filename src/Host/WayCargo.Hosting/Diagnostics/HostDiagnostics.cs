@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 using Npgsql;
@@ -46,9 +47,10 @@ public static class HostDiagnostics
             .WriteTo.Console(new JsonFormatter(renderMessage: true)));
 
         Metrics.ConfigureMeterAdapter(options => options.InstrumentFilterPredicate = instrument =>
-            instrument.Meter.Name is ProjectionDelivery.MeterName or "System.Runtime" ||
+            instrument.Meter.Name is ProjectionDelivery.MeterName or "System.Runtime" or "WayCargo.Matching" or "WayCargo.Routing" ||
             (instrument.Meter.Name == "Microsoft.AspNetCore.Hosting" &&
                 instrument.Name == "http.server.request.duration"));
+        builder.Services.AddHostedService<InitializeMetrics>();
 
         builder.Services.AddHealthChecks()
             .AddCheck<PostgresReadiness>("postgres", tags: [Ready], timeout: TimeSpan.FromSeconds(3));
@@ -79,6 +81,16 @@ public static class HostDiagnostics
         if (worker)
             health.AddCheck<MongoReadiness>("mongo", tags: [Ready], timeout: TimeSpan.FromSeconds(3));
         return services;
+    }
+
+    private sealed class InitializeMetrics : IHostedService
+    {
+        // The default registry starts its Meter listener on first collection.
+        // Start listening before the first background delivery can be processed.
+        public Task StartAsync(CancellationToken cancellationToken) =>
+            Metrics.DefaultRegistry.CollectAndExportAsTextAsync(Stream.Null, cancellationToken);
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class RabbitReadiness(RabbitMqConnection broker) : IHealthCheck
