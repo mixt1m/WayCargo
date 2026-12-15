@@ -7,8 +7,9 @@ import type { Point } from "@/lib/place";
 import type { RouteMapProps } from "./route-map";
 import "leaflet/dist/leaflet.css";
 
-const attribution = '<a href="https://www.geoapify.com/">Geoapify</a> | <a href="https://openmaptiles.org/">OpenMapTiles</a> | ' +
+const dataAttribution = '<a href="https://www.geoapify.com/">Geoapify</a> | ' +
   '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
+const tilesAttribution = '<a href="https://openmaptiles.org/">OpenMapTiles</a>';
 const moscow: LatLngTuple = [55.7558, 37.6173];
 const latLng = ({ latitude, longitude }: Point): LatLngTuple => [latitude, longitude];
 
@@ -75,7 +76,7 @@ function MapTiles({ tilesKey }: { tilesKey: string }) {
   useEffect(() => {
     // The tile key is origin-restricted even though the site sends no Referer elsewhere.
     const tiles = tileLayer(`https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=${encodeURIComponent(tilesKey)}`,
-      { attribution, maxZoom: 20, referrerPolicy: "origin" });
+      { attribution: tilesAttribution, maxZoom: 20, referrerPolicy: "origin" });
     const visibleTiles = new Map<HTMLElement, { coords: TileEvent["coords"]; state: "pending" | "ready" | "failed" }>();
     let frame = 0;
     const update = () => {
@@ -129,12 +130,13 @@ export default function LeafletMap(props: RouteMapProps) {
     void loadTilesKey().then(value => { if (current) setKey(value); });
     return () => { current = false; };
   }, []);
+  const providerAttribution = key || lines?.length || proposal?.length ? dataAttribution : undefined;
 
   return <div className={`map ${onPick ? "picking" : ""}`} role="region" aria-label={label}>
     {/* Leaflet fails when a map is removed in the middle of a zoom animation. */}
     <MapContainer zoomAnimation={false} center={pin ? latLng(pin) : moscow} zoom={pin ? 12 : 5} scrollWheelZoom={false} zoomControl={false} attributionControl={false}>
       <ZoomControl zoomInTitle="Приблизить" zoomOutTitle="Отдалить" />
-      <AttributionControl prefix="Leaflet" />
+      <AttributionControl key={providerAttribution} prefix={providerAttribution ? `Leaflet | ${providerAttribution}` : "Leaflet"} />
       {key && <MapTiles tilesKey={key} />}
       {/* Leaflet reads a path class only when it creates the path, so the key changes with it. */}
       {lines?.map((line, index) => {

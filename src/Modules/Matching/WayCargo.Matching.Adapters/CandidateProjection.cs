@@ -84,16 +84,40 @@ public sealed class CandidateProjection(NpgsqlDataSource db, ICargoReadService c
         }
         var coordinates = lines.Select(line => line.Select(p => new[] { p.Longitude, p.Latitude }).ToArray()).ToArray();
         var geojson = JsonSerializer.Serialize(new { type = "MultiLineString", coordinates });
-        await using var cmd = db.CreateCommand("""
-            SELECT cargo_id,pickup_end,version FROM matching.cargo_candidates
-            WHERE published AND expires_at > statement_timestamp() AND mass_kg <= @kg AND volume_m3 <= @volume
-              AND pickup_end >= @start AND delivery_start <= @end
-              AND (short_side IS NULL OR short_side <= @short) AND (middle_side IS NULL OR middle_side <= @middle)
-              AND (long_side IS NULL OR long_side <= @long) AND (min_temp IS NULL OR @max::numeric IS NULL OR min_temp <= @max)
-              AND (max_temp IS NULL OR @min::numeric IS NULL OR max_temp >= @min)
-              AND ST_DWithin(pickup,ST_GeomFromGeoJSON(@line)::geography,@radius)
-              AND ST_DWithin(dropoff,ST_GeomFromGeoJSON(@line)::geography,@radius)
-              AND (@window::timestamptz IS NULL OR (pickup_end,cargo_id) > (@window,@id::uuid))
+        // A dense corridor can fill the page from the ordered index. For a sparse corridor,
+        // bound the ordered probe and let GiST find the remaining rows in the same snapshot.
+        var after = cursor is null ? "" : "AND (pickup_end,cargo_id) > (@window,@id)";
+        await using var cmd = db.CreateCommand($"""
+            WITH remaining AS NOT MATERIALIZED (
+                SELECT cargo_id,pickup_end,version,pickup,dropoff,
+                       (expires_at > statement_timestamp() AND mass_kg <= @kg AND volume_m3 <= @volume
+                         AND delivery_start <= @end
+                         AND (short_side IS NULL OR short_side <= @short)
+                         AND (middle_side IS NULL OR middle_side <= @middle)
+                         AND (long_side IS NULL OR long_side <= @long)
+                         AND (min_temp IS NULL OR @max::numeric IS NULL OR min_temp <= @max)
+                         AND (max_temp IS NULL OR @min::numeric IS NULL OR max_temp >= @min)) AS eligible
+                FROM matching.cargo_candidates
+                WHERE published AND pickup_end >= @start
+                  {after}
+            ), head AS MATERIALIZED (
+                SELECT * FROM remaining ORDER BY pickup_end,cargo_id LIMIT @probe
+            ), head_matches AS MATERIALIZED (
+                SELECT cargo_id,pickup_end,version FROM head
+                WHERE eligible AND ST_DWithin(pickup,ST_GeomFromGeoJSON(@line)::geography,@radius)
+                  AND ST_DWithin(dropoff,ST_GeomFromGeoJSON(@line)::geography,@radius)
+                ORDER BY pickup_end,cargo_id LIMIT @count
+            )
+            SELECT * FROM head_matches
+            UNION ALL
+            (SELECT cargo_id,pickup_end,version FROM remaining
+             WHERE eligible AND (SELECT count(*) FROM head_matches) < @count
+               AND (SELECT count(*) FROM head) = @probe
+               AND (pickup_end,cargo_id) >
+                   (SELECT pickup_end,cargo_id FROM head ORDER BY pickup_end DESC,cargo_id DESC LIMIT 1)
+               AND ST_DWithin(pickup,ST_GeomFromGeoJSON(@line)::geography,@radius)
+               AND ST_DWithin(dropoff,ST_GeomFromGeoJSON(@line)::geography,@radius)
+             ORDER BY pickup_end,cargo_id LIMIT @count)
             ORDER BY pickup_end,cargo_id LIMIT @count
             """);
         var size = vehicle.Interior;
@@ -104,8 +128,8 @@ public sealed class CandidateProjection(NpgsqlDataSource db, ICargoReadService c
         Sql.Bind(cmd, ("kg", vehicle.MaxPayloadKg), ("volume", size is null ? decimal.MaxValue :
             (decimal)size.LengthMm * size.WidthMm * size.HeightMm / 1_000_000_000m),
             ("start", trip.StartForCalculation), ("end", trip.LatestEnd), ("line", geojson),
-            ("radius", (double)trip.SearchRadiusMeters),
-            ("window", cursor?.WindowEnd), ("id", cursor?.Id), ("count", count));
+            ("radius", (double)trip.SearchRadiusMeters), ("count", count), ("probe", count * 4));
+        if (cursor is not null) Sql.Bind(cmd, ("window", cursor.WindowEnd), ("id", cursor.Id));
         var sqlStarted = Stopwatch.GetTimestamp();
         try
         {

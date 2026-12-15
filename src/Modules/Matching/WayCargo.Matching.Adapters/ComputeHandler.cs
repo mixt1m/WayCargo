@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 
 using Microsoft.Extensions.Logging;
@@ -18,6 +19,9 @@ namespace WayCargo.Matching.Infrastructure;
 public sealed partial class ComputeHandler(NpgsqlDataSource db, CandidateProjection projection, MatchingAccess access,
     ICargoReadService cargos, InsertionSearch search, PassBudget budget, ILogger<ComputeHandler>? logger = null)
 {
+    internal const string CandidateDeadline = "CandidateDeadline";
+    internal const string DeadlineWithoutProgress = "DeadlineWithoutProgress";
+
     public async Task HandleAsync(ComputeMatching message, CancellationToken ct)
     {
         Guid lease = Guid.CreateVersion7();
@@ -27,10 +31,11 @@ public sealed partial class ComputeHandler(NpgsqlDataSource db, CandidateProject
               lease_until=clock_timestamp()+make_interval(secs=>@seconds), settings=COALESCE(settings,@settings::jsonb)
             WHERE id=@id AND (state='Queued' OR (state='Running' AND lease_until < clock_timestamp()))
             RETURNING driver_id,trip_id,trip_version,vehicle_version,last_window,last_cargo,
-              ((settings #- '{budget,radiusMeters}') - 'variantBudgetReached' - 'incompleteReason') = @settings::jsonb,
+              ((settings #- '{budget,radiusMeters}') - 'variantBudgetReached' - 'incompleteReason' - 'deadlineAt') = @settings::jsonb,
               (settings #>> '{budget,radiusMeters}')::double precision,
               COALESCE(settings->>'incompleteReason',
-                CASE WHEN (settings->>'variantBudgetReached')::boolean THEN 'VariantBudget' END)
+                CASE WHEN (settings->>'variantBudgetReached')::boolean THEN 'VariantBudget' END),
+              settings->>'deadlineAt'
             """);
         Sql.Bind(claim, ("lease", lease), ("id", message.JobId), ("seconds", budget.DeadlineSeconds + 15), ("settings", settings));
         Guid driver, tripId;
@@ -39,6 +44,7 @@ public sealed partial class ComputeHandler(NpgsqlDataSource db, CandidateProject
         bool sameSettings;
         string? incompleteReason;
         double? legacyRadius;
+        string? deadlineAt;
         await using (var r = await claim.ExecuteReaderAsync(ct))
         {
             if (!await r.ReadAsync(ct))
@@ -56,14 +62,16 @@ public sealed partial class ComputeHandler(NpgsqlDataSource db, CandidateProject
             sameSettings = r.GetBoolean(6);
             legacyRadius = r.IsDBNull(7) ? null : r.GetDouble(7);
             incompleteReason = r.IsDBNull(8) ? null : r.GetString(8);
+            deadlineAt = r.IsDBNull(9) ? null : r.GetString(9);
         }
 
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(budget.DeadlineSeconds));
-        var token = deadline.Token;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(budget.DeadlineSeconds));
+        using var computation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        var token = computation.Token;
         using var monitorStop = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var monitor = MonitorLeaseAsync(message.JobId, lease, deadline, monitorStop.Token);
+        var monitor = MonitorLeaseAsync(message.JobId, lease, computation, monitorStop.Token);
         int processed = 0;
+        (CandidateKey Key, Guid Vehicle)? interrupted = null;
         var passStarted = Stopwatch.GetTimestamp();
         try
         {
@@ -96,6 +104,11 @@ public sealed partial class ComputeHandler(NpgsqlDataSource db, CandidateProject
                             (result, activeRoutes, candidateReason) = await search.ComputeCandidateAsync(message.JobId, Guid.CreateVersion7(), Guid.CreateVersion7(),
                                 Guid.CreateVersion7(), cargo, trip, vehicle, token);
                         }
+                        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+                        {
+                            interrupted = (key, vehicle.Id);
+                            throw;
+                        }
                         catch (ContractFailure e) when (e.Code is ErrorCodes.NoRoute or ErrorCodes.Expired or
                             ErrorCodes.StateConflict or ErrorCodes.NotFoundWithinBudget or ErrorCodes.NeedsManualReview or
                             ErrorCodes.ProvenInfeasible or ErrorCodes.UnsupportedProfile)
@@ -109,7 +122,8 @@ public sealed partial class ComputeHandler(NpgsqlDataSource db, CandidateProject
                     {
                         await CurrentInputsAsync();
                     }
-                    if (incompleteReason is null || candidateReason == InsertionSearch.VariantBudget)
+                    if (incompleteReason is null || candidateReason == InsertionSearch.VariantBudget &&
+                        incompleteReason != CandidateDeadline)
                         incompleteReason = candidateReason;
                     if (!await CheckpointAsync(message.JobId, lease, key, vehicle.Id, result, activeRoutes,
                         rejection, incompleteReason, token))
@@ -118,6 +132,7 @@ public sealed partial class ComputeHandler(NpgsqlDataSource db, CandidateProject
                         return;
                     }
                     processed++;
+                    deadlineAt = null;
                     cursor = key;
                 }
                 if (keys.Count <= count || processed >= budget.Candidates)
@@ -132,7 +147,25 @@ public sealed partial class ComputeHandler(NpgsqlDataSource db, CandidateProject
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
         {
-            await Finish("Partial", "Deadline");
+            var position = interrupted is { Key: var key }
+                ? string.Create(CultureInfo.InvariantCulture, $"{key.Id:D}/{key.Version}") : "between-candidates";
+            if (deadlineAt is null)
+                await Finish("Partial", "Deadline", position);
+            else if (deadlineAt == position && interrupted is { } candidate)
+            {
+                if (await CheckpointAsync(message.JobId, lease, candidate.Key, candidate.Vehicle, null, null,
+                    null, CandidateDeadline, ct))
+                {
+                    processed++;
+                    await Finish("Partial", "Deadline");
+                }
+                else await Finish("Partial", "LeaseExpired");
+            }
+            else await Finish("Partial", DeadlineWithoutProgress);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && computation.IsCancellationRequested)
+        {
+            await Finish("Partial", "LeaseExpired");
         }
         catch (ContractFailure e)
         {
@@ -155,13 +188,16 @@ public sealed partial class ComputeHandler(NpgsqlDataSource db, CandidateProject
             return inputs;
         }
 
-        async Task Finish(string state, string? reason)
+        async Task Finish(string state, string? reason, string? deadlinePosition = null)
         {
             await using var command = db.CreateCommand("""
-                UPDATE matching.jobs SET state=@state,reason=@reason,version=version+1,lease=NULL,lease_until=NULL
+                UPDATE matching.jobs SET state=@state,reason=@reason,version=version+1,lease=NULL,lease_until=NULL,
+                  settings=CASE WHEN @deadline::text IS NULL THEN settings
+                    ELSE jsonb_set(settings,'{deadlineAt}',to_jsonb(@deadline::text)) END
                 WHERE id=@id AND lease=@lease
                 """);
-            Sql.Bind(command, ("state", state), ("reason", reason), ("id", message.JobId), ("lease", lease));
+            Sql.Bind(command, ("state", state), ("reason", reason), ("id", message.JobId), ("lease", lease),
+                ("deadline", deadlinePosition));
             if (await command.ExecuteNonQueryAsync(ct) == 1)
             {
                 MatchingMetrics.RecordPass(state, reason);
@@ -200,8 +236,8 @@ public sealed partial class ComputeHandler(NpgsqlDataSource db, CandidateProject
         command.CommandText = """
             UPDATE matching.jobs SET last_window=@window,last_cargo=@cargo,processed=processed+1,version=version+1,
               vehicle_id=COALESCE(vehicle_id,@vehicle),
-              settings=CASE WHEN @incomplete::text IS NULL THEN settings
-                ELSE jsonb_set(settings,'{incompleteReason}',to_jsonb(@incomplete::text)) END,
+              settings=(CASE WHEN @incomplete::text IS NULL THEN settings
+                ELSE jsonb_set(settings,'{incompleteReason}',to_jsonb(@incomplete::text)) END) - 'deadlineAt',
               rejected=CASE WHEN @reason::text IS NULL THEN rejected ELSE
                 jsonb_set(rejected,ARRAY[@reason],to_jsonb(COALESCE((rejected->>@reason)::int,0)+1)) END
             WHERE id=@job AND lease=@lease AND lease_until > clock_timestamp()

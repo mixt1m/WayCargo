@@ -110,11 +110,14 @@ jobs:
           docker compose exec -T rabbitmq rabbitmqctl set_permissions -p waycargo_a03 waycargo '.*' '.*' '.*'
           docker compose exec -T rabbitmq rabbitmqctl add_vhost waycargo_ab012
           docker compose exec -T rabbitmq rabbitmqctl set_permissions -p waycargo_ab012 waycargo '.*' '.*' '.*'
+          # Tracking uses a fixed clock. Its retention Worker deletes across the whole database.
+          docker compose exec -T postgres createdb -U waycargo waycargo_tracking_tests
+          docker compose exec -T postgres psql -U waycargo -d waycargo_tracking_tests -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS postgis'
           export WAYCARGO_TEST_POSTGRES="Host=127.0.0.1;Port=55480;Database=waycargo;Username=waycargo;Password=$POSTGRES_PASSWORD"
           export WAYCARGO_FLEET_TEST_POSTGRES="$WAYCARGO_TEST_POSTGRES"
           export WAYCARGO_TRIPS_TEST_POSTGRES="$WAYCARGO_TEST_POSTGRES"
           export WAYCARGO_MATCHING_TEST_POSTGRES="$WAYCARGO_TEST_POSTGRES"
-          export WAYCARGO_TRACKING_TEST_POSTGRES="$WAYCARGO_TEST_POSTGRES"
+          export WAYCARGO_TRACKING_TEST_POSTGRES="Host=127.0.0.1;Port=55480;Database=waycargo_tracking_tests;Username=waycargo;Password=$POSTGRES_PASSWORD"
           export WAYCARGO_ROUTING_POSTGIS="$WAYCARGO_TEST_POSTGRES"
           export WAYCARGO_ROUTING_REDIS="127.0.0.1:55482,password=$REDIS_PASSWORD"
           export WAYCARGO_TEST_MONGO="mongodb://waycargo:$MONGO_PASSWORD@127.0.0.1:55481/?authSource=admin"

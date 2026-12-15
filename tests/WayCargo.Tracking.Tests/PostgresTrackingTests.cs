@@ -206,7 +206,8 @@ public sealed class PostgresTrackingTests
             await Task.Delay(100, timeout.Token);
         }
         Assert.Empty(await host.Store.HistoryAsync(expiredTrip, all, null, 100, timeout.Token));
-        Assert.NotNull(await host.Store.LatestAsync(liveTrip, all, timeout.Token));
+        Assert.Equal(cutoff, (await host.Store.LatestAsync(liveTrip, all, timeout.Token))?.RecordedAt);
+        Assert.Equal(cutoff, Assert.Single(await host.Store.HistoryAsync(liveTrip, all, null, 100, timeout.Token)).RecordedAt);
     }
 
     [TrackingPostgresFact]

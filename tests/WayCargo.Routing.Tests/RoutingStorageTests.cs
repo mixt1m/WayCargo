@@ -71,6 +71,34 @@ public sealed class RoutingStorageTests
         Assert.Null(await left.ReadAsync("test", default));
     }
 
+    [ExternalServiceFact("WAYCARGO_ROUTING_REDIS")]
+    public async Task Redis_shares_retry_after_and_preserves_credit_headroom_for_distance()
+    {
+        string address = Environment.GetEnvironmentVariable("WAYCARGO_ROUTING_REDIS")!;
+        using var api = await ConnectionMultiplexer.ConnectAsync(address);
+        using var worker = await ConnectionMultiplexer.ConnectAsync(address);
+        var config = OptionsForTest();
+        config.BudgetScope = Guid.NewGuid().ToString("N");
+        config.DailyCreditBudget = 10;
+        config.DailyCreditHeadroom = 3;
+        var options = Options.Create(config);
+        var left = new RedisGeoapifyState(api, options);
+        var right = new RedisGeoapifyState(worker, options);
+        Assert.Equal(TimeSpan.Zero, await left.ReserveAsync(7, default));
+        await left.DeferAsync(TimeSpan.FromSeconds(5), true, default);
+        await right.DeferAsync(TimeSpan.FromSeconds(1), false, default);
+        var blocked = await Assert.ThrowsAsync<ContractFailure>(() => right.ReserveAsync(1, default));
+        Assert.Equal(RoutingFailureReasons.ProviderRateLimit, blocked.Reason);
+        await right.ChargeAsync(3, default);
+
+        string key = $"waycargo:routing:geoapify:{config.BudgetScope}:budget";
+        var redis = api.GetDatabase();
+        Assert.Equal(10, (long)await redis.HashGetAsync(key, "credits"));
+        await redis.HashDeleteAsync(key, "retry_until");
+        var exhausted = await Assert.ThrowsAsync<ContractFailure>(() => right.ReserveAsync(1, default));
+        Assert.Equal(RoutingFailureReasons.DailyCreditBudget, exhausted.Reason);
+    }
+
     private sealed class ExternalServiceFactAttribute : FactAttribute
     {
         public ExternalServiceFactAttribute(string variable)

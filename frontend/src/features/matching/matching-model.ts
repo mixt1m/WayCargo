@@ -22,6 +22,9 @@ export const jobStates: Record<Job["state"], { label: string; tone: Tone }> = {
 };
 
 const reasons: Record<string, string> = {
+  CandidateDeadline: "Часть грузов осталась без оценки. Повторный расчёт этих грузов исчерпал время прохода.",
+  DeadlineWithoutProgress: "Повторный проход исчерпал время до следующего сохранения. Показаны сохранённые результаты.",
+  ProviderTimeout: "Сервис маршрутов не ответил вовремя. Продолжите позже.",
   Deadline: "Закончилось время на один проход. Продолжите, чтобы проверить остальные.",
   CandidateBudget: "За один проход проверяется ограниченное число грузов. Продолжите, чтобы проверить остальные.",
   VariantBudget: "Часть вариантов не проверена в пределах лимита расчёта. Показаны проверенные рекомендации.",
@@ -39,7 +42,8 @@ const reasons: Record<string, string> = {
   Forbidden: "Нет допуска: нужны одобренные документы водителя и машины.",
 };
 export const canContinue = (job: Job) => job.state === "Partial" &&
-  !["VariantBudget", "PackingBudget", "RouteStopLimit", "StaleVersion"].includes(job.reason ?? "");
+  !["VariantBudget", "PackingBudget", "RouteStopLimit", "CandidateDeadline", "DeadlineWithoutProgress", "StaleVersion"]
+    .includes(job.reason ?? "");
 export function reasonText(reason: string, state: Job["state"]) {
   const text = reasons[reason] ?? "Начните новый поиск.";
   return state === "Partial" ? text : text.replace(/Продолжите позже\./, "Начните новый поиск позже.");

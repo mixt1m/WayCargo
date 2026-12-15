@@ -8,6 +8,7 @@ using StackExchange.Redis;
 
 using WayCargo.Cargo.Contracts.V1;
 using WayCargo.Identity.Contracts.V1;
+using WayCargo.Identity.Presentation;
 using WayCargo.Routing.Contracts.V1;
 
 namespace WayCargo.Platform.Tests;
@@ -29,31 +30,7 @@ public sealed partial class ApiCompositionTests
         var redis = scope.ServiceProvider.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
         string budget = $"waycargo:routing:geoapify:{replayScope}:budget";
 
-        var shipper = await RegisterAsync(client, mail, BusinessRole.Shipper);
-        var driver = await RegisterAsync(client, mail, BusinessRole.Driver);
-        var admin = await SignInAdministratorAsync(client, scope.ServiceProvider);
-        var (cargo, trip) = SyntheticInput(Guid.Empty);
-        // Use a different narrow corridor on reruns sharing the integration database.
-        var (north, east) = (Random.Shared.NextDouble() * 8, Random.Shared.NextDouble() * 16);
-        Place Shift(Place place) => place with { Location = new(place.Location.Latitude + north, place.Location.Longitude + east) };
-        trip = trip with
-        {
-            SearchRadiusKm = 1,
-            Stops = [.. trip.Stops.Select(stop => stop with { Visit = stop.Visit with { Place = Shift(stop.Visit.Place) } })]
-        };
-        cargo = cargo with
-        {
-            Pickup = cargo.Pickup with { Place = Shift(cargo.Pickup.Place) },
-            Delivery = cargo.Delivery with { Place = Shift(cargo.Delivery.Place) }
-        };
-        var tripId = await PrepareCompetingTripAsync(client, driver, admin, trip);
-        var firstCargo = await PublishCargoAsync(client, shipper, cargo);
-        var pickup = cargo.Pickup.Place.Location;
-        var secondPickup = cargo.Pickup.Place with { Location = new(pickup.Latitude + 0.001, pickup.Longitude) };
-        var secondCargo = await PublishCargoAsync(client, shipper, cargo with
-        {
-            Pickup = cargo.Pickup with { Place = secondPickup, Window = cargo.Pickup.Window with { End = cargo.Pickup.Window.End.AddSeconds(1) } }
-        }, "-second");
+        var (driver, tripId, firstCargo, secondCargo) = await PrepareMatchingRecoveryAsync(client, mail, scope.ServiceProvider);
         await worker.StartAsync();
         await EventuallyAsync(ct => ScalarAsync<bool>(database, "SELECT published FROM matching.cargo_candidates WHERE cargo_id=$1", firstCargo, ct));
         await EventuallyAsync(ct => ScalarAsync<bool>(database, "SELECT published FROM matching.cargo_candidates WHERE cargo_id=$1", secondCargo, ct));
@@ -115,5 +92,36 @@ public sealed partial class ApiCompositionTests
                 key: key, version: statusResponse.Headers.ETag!.Tag);
             await ReadAsync(resume, HttpStatusCode.Accepted);
         }
+    }
+
+    private static async Task<(SessionResponse Driver, Guid Trip, Guid FirstCargo, Guid SecondCargo)>
+        PrepareMatchingRecoveryAsync(HttpClient client, Mailbox mail, IServiceProvider services)
+    {
+        var shipper = await RegisterAsync(client, mail, BusinessRole.Shipper);
+        var driver = await RegisterAsync(client, mail, BusinessRole.Driver);
+        var admin = await SignInAdministratorAsync(client, services);
+        var (cargo, trip) = SyntheticInput(Guid.Empty);
+        // Use a different narrow corridor on reruns sharing the integration database.
+        var (north, east) = (Random.Shared.NextDouble() * 8, Random.Shared.NextDouble() * 16);
+        Place Shift(Place place) => place with { Location = new(place.Location.Latitude + north, place.Location.Longitude + east) };
+        trip = trip with
+        {
+            SearchRadiusKm = 1,
+            Stops = [.. trip.Stops.Select(stop => stop with { Visit = stop.Visit with { Place = Shift(stop.Visit.Place) } })]
+        };
+        cargo = cargo with
+        {
+            Pickup = cargo.Pickup with { Place = Shift(cargo.Pickup.Place) },
+            Delivery = cargo.Delivery with { Place = Shift(cargo.Delivery.Place) }
+        };
+        var tripId = await PrepareCompetingTripAsync(client, driver, admin, trip);
+        var firstCargo = await PublishCargoAsync(client, shipper, cargo);
+        var pickup = cargo.Pickup.Place.Location;
+        var secondPickup = cargo.Pickup.Place with { Location = new(pickup.Latitude + 0.001, pickup.Longitude) };
+        var secondCargo = await PublishCargoAsync(client, shipper, cargo with
+        {
+            Pickup = cargo.Pickup with { Place = secondPickup, Window = cargo.Pickup.Window with { End = cargo.Pickup.Window.End.AddSeconds(1) } }
+        }, "-second");
+        return (driver, tripId, firstCargo, secondCargo);
     }
 }

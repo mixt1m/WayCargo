@@ -194,7 +194,13 @@ public sealed partial class ApiCompositionTests
         int calls = 0;
         var mail = new Mailbox();
         using var certificate = CreateCertificate();
-        await using var app = await StartAsync(mail, certificate, onGeoapifyCall: () => Interlocked.Increment(ref calls));
+        string cacheScope = "r071-approval-" + Guid.NewGuid().ToString("N");
+        await using var app = await StartAsync(mail, certificate, onGeoapifyCall: () => Interlocked.Increment(ref calls),
+            configure: config =>
+            {
+                config["Geoapify:BudgetScope"] = cacheScope;
+                config["Geoapify:CacheTtl"] = "1.00:00:00";
+            });
         using var client = CreateClient(app, certificate);
         var shipper = await RegisterAsync(client, mail, BusinessRole.Shipper);
         var driver = await RegisterAsync(client, mail, BusinessRole.Driver);
@@ -223,6 +229,10 @@ public sealed partial class ApiCompositionTests
         using var response = await SendAsync(client, HttpMethod.Post, calculate, driver.AccessToken, key: "manual");
         var recommendation = (await ReadAsync(response, HttpStatusCode.OK)).GetProperty("id").GetGuid();
         int calculated = Volatile.Read(ref calls);
+        Assert.True(calculated > 0);
+        var redis = services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+        string creditsKey = $"waycargo:routing:geoapify:{cacheScope}:budget";
+        long reserved = (long)await redis.HashGetAsync(creditsKey, "credits");
         var detailPath = Root + "/manual-recommendations/" + recommendation;
         using var detail = await SendAsync(client, HttpMethod.Get, detailPath, driver.AccessToken);
         Assert.True(detail.Headers.CacheControl is { Private: true, NoStore: true });
@@ -245,6 +255,8 @@ public sealed partial class ApiCompositionTests
         using var approval = await SendAsync(client, HttpMethod.Post, applicationPath + "/approve",
             shipper.AccessToken, key: "manual-approve", version: "\"1\"");
         var order = await ReadAsync(approval, HttpStatusCode.Created);
+        Assert.Equal(calculated, Volatile.Read(ref calls));
+        Assert.Equal(reserved, (long)await redis.HashGetAsync(creditsKey, "credits"));
         Assert.Equal(tripId, order.GetProperty("tripId").GetGuid());
         Assert.Equal(1L, await CountOrdersAsync(db, cargoId));
         using var after = await SendAsync(client, HttpMethod.Get, tripPath, driver.AccessToken);
@@ -1736,7 +1748,9 @@ public sealed partial class ApiCompositionTests
         return app;
     }
 
-    private static WebApplication BuildWorker(Action? onGeoapifyCall = null, string? replayScope = null)
+    private static WebApplication BuildWorker(Action? onGeoapifyCall = null, string? replayScope = null,
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage?>>? replayOverride = null,
+        Action<IConfiguration>? configure = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -1744,12 +1758,14 @@ public sealed partial class ApiCompositionTests
             EnvironmentName = "Development"
         });
         builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
-        ConfigureIntegration(builder, onGeoapifyCall, replayScope);
+        ConfigureIntegration(builder, onGeoapifyCall, replayScope, replayOverride);
+        configure?.Invoke(builder.Configuration);
         return WorkerHost.Build(builder);
     }
 
     private static async Task<WebApplication> StartAsync(Mailbox mail, X509Certificate2 certificate,
-        string? jwtSigningKey = null, bool mongoUnavailable = false, Action? onGeoapifyCall = null, string? replayScope = null)
+        string? jwtSigningKey = null, bool mongoUnavailable = false, Action? onGeoapifyCall = null, string? replayScope = null,
+        Action<IConfiguration>? configure = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -1759,6 +1775,7 @@ public sealed partial class ApiCompositionTests
         builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0,
             endpoint => endpoint.UseHttps(certificate)));
         ConfigureIntegration(builder, onGeoapifyCall, replayScope);
+        configure?.Invoke(builder.Configuration);
         if (jwtSigningKey is not null)
             builder.Configuration["Identity:Jwt:SigningKey"] = jwtSigningKey;
         if (mongoUnavailable)
@@ -1792,7 +1809,8 @@ public sealed partial class ApiCompositionTests
             BaseAddress = new Uri(app.Urls.Single())
         };
 
-    private static void ConfigureIntegration(WebApplicationBuilder builder, Action? onGeoapifyCall = null, string? replayScope = null)
+    private static void ConfigureIntegration(WebApplicationBuilder builder, Action? onGeoapifyCall = null, string? replayScope = null,
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage?>>? replayOverride = null)
     {
         builder.Configuration.AddInMemoryCollection(IntegrationSettings());
         if (replayScope is not null)
@@ -1801,7 +1819,8 @@ public sealed partial class ApiCompositionTests
             builder.Configuration["Geoapify:RequestsPerSecond"] = "3";
         }
         builder.Services.PostConfigure<HttpClientFactoryOptions>("WayCargo.Routing.Geoapify", options =>
-            options.HttpMessageHandlerBuilderActions.Add(handler => handler.PrimaryHandler = new Replay(onGeoapifyCall, replayScope is not null)));
+            options.HttpMessageHandlerBuilderActions.Add(handler => handler.PrimaryHandler =
+                new Replay(onGeoapifyCall, replayScope is not null, replayOverride)));
     }
 
     internal static Dictionary<string, string?> IntegrationSettings() =>
@@ -1955,11 +1974,14 @@ public sealed partial class ApiCompositionTests
         }
     }
 
-    private sealed class Replay(Action? onCall, bool useWaypoints) : HttpMessageHandler
+    private sealed class Replay(Action? onCall, bool useWaypoints,
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage?>>? replayOverride) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             onCall?.Invoke();
+            if (replayOverride is not null && await replayOverride(request, ct) is { } overridden)
+                return overridden;
             string path = request.RequestUri!.AbsolutePath;
             HttpContent response = path switch
             {

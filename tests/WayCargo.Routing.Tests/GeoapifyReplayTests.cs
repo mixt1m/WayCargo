@@ -81,6 +81,7 @@ public sealed class GeoapifyReplayTests
             Assert.Equal("stopover", query["intermediate_waypoint_mode"]);
             Assert.Equal("false", query["optimize_stops"]);
             Assert.Equal("admin_areas", query["details"]);
+            Assert.Equal("free_flow", query["traffic"]);
             return Task.FromResult(Fixture($"routing-{stopCount}-stops"));
         });
         var route = await Provider(replay).RouteAsync(new([.. stops.Take(stopCount)], Truck), default);
@@ -108,6 +109,7 @@ public sealed class GeoapifyReplayTests
             using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             var body = json.RootElement;
             Assert.Equal("truck", body.GetProperty("mode").GetString());
+            Assert.Equal("free_flow", body.GetProperty("traffic").GetString());
             Assert.Equal(101.2, body.GetProperty("sources")[1].GetProperty("location")[0].GetDouble());
             Assert.Equal(54, body.GetProperty("targets")[0].GetProperty("location")[1].GetDouble());
             return Fixture(fixture);
@@ -167,6 +169,51 @@ public sealed class GeoapifyReplayTests
         await provider.RouteAsync(new([B, A], Truck), default);
         await provider.RouteAsync(new([B, A], Truck with { Revision = "new" }), default);
         Assert.Equal(3, replay.Calls);
+    }
+
+    [Fact]
+    public async Task Routing_cache_uses_canonical_coordinates_and_the_full_vehicle_profile()
+    {
+        using var replay = new Replay((_, _) => Task.FromResult(Fixture("routing-2-stops")));
+        var state = new MemoryState();
+        var options = OptionsForTest(cache: true);
+        var provider = Provider(replay, options, state);
+        RouteRequest request = new([new(-0d, 101), B], Truck);
+        await provider.RouteAsync(request, default);
+        await provider.RouteAsync(new([new(0d, 101), B], Truck with { GrossKg = 22_000.00m }), default);
+        Assert.Equal(1, replay.Calls);
+        Assert.Equal(1, state.Reserved);
+        await provider.RouteAsync(request with { Profile = Truck with { GrossKg = 21_500 } }, default);
+        await provider.RouteAsync(request with { Profile = Truck with { Exterior = new(7_500, 2_500, 4_100) } }, default);
+        await provider.RouteAsync(request with { Stops = [A, B] }, default);
+        await provider.RouteAsync(request with { Stops = [B, A] }, default);
+        Assert.Equal(5, replay.Calls);
+        Assert.Equal(5, state.Reserved);
+
+        var fresh = Provider(replay, OptionsForTest(), state);
+        await fresh.RouteAsync(request, default);
+        Assert.Equal(6, replay.Calls);
+        Assert.Equal(6, state.Reserved);
+    }
+
+    [Fact]
+    public async Task Matrix_cache_preserves_direction_and_does_not_store_errors()
+    {
+        var options = OptionsForTest(cache: true);
+        options.MaxRetries = 0;
+        using var replay = new Replay((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)),
+            "matrix-asymmetric");
+        var state = new MemoryState();
+        var provider = Provider(replay, options, state);
+        MatrixRequest request = new([A, B], [B, A], Truck);
+        await Assert.ThrowsAsync<ContractFailure>(() => provider.MatrixAsync(request, default));
+        var recovered = await provider.MatrixAsync(request, default);
+        Assert.Equal(recovered.AsEnumerable(), await provider.MatrixAsync(request, default));
+        Assert.Equal(2, replay.Calls);
+        Assert.Equal(8, state.Reserved);
+        await provider.MatrixAsync(new(request.Targets, request.Sources, request.Profile), default);
+        Assert.Equal(3, replay.Calls);
+        Assert.Equal(12, state.Reserved);
     }
 
     [Fact]
@@ -242,6 +289,7 @@ public sealed class GeoapifyReplayTests
         var provider = Provider(replay, options);
         var failure = await Assert.ThrowsAsync<ContractFailure>(() => provider.SearchAsync("test", 1, default));
         Assert.Equal(ErrorCodes.ProviderUnavailable, failure.Code);
+        Assert.Equal(RoutingFailureReasons.ProviderTimeout, failure.Reason);
         using var caller = new CancellationTokenSource();
         var inFlight = provider.SearchAsync("test", 1, caller.Token);
         Assert.Equal(2, replay.Calls);
@@ -351,5 +399,7 @@ public sealed class GeoapifyReplayTests
         }
 
         public Task ChargeAsync(int credits, CancellationToken ct) => Task.CompletedTask;
+
+        public Task DeferAsync(TimeSpan delay, bool rateLimited, CancellationToken ct) => Task.CompletedTask;
     }
 }

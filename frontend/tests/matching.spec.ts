@@ -177,6 +177,8 @@ test("a search runs, pauses, continues and survives a reload", async ({ page, co
   await expect(page.getByText("44 499,50 ₽")).toHaveCount(2);
   const map = page.getByRole("region", { name: "Карта сравнения маршрутов" });
   await expect(map.locator("path.map-line:not(.proposal)")).toHaveCount(2);
+  await expect(map.getByRole("link", { name: "Geoapify" })).toHaveAttribute("href", "https://www.geoapify.com/");
+  await expect(map.getByRole("link", { name: "OpenStreetMap contributors" })).toBeVisible();
   await expect(map.locator("path.map-line.proposal")).toHaveCount(2);
   await expect(map.locator(".map-stop:not(.cargo-stop)")).toHaveCount(3);
   await expect(map.locator(".cargo-stop")).toHaveText(["П", "В"]);
@@ -212,6 +214,23 @@ test("a search runs, pauses, continues and survives a reload", async ({ page, co
   await page.getByLabel("Рейс", { exact: true }).selectOption(uuid("e2"));
   await expect(page.getByRole("button", { name: "Найти грузы" })).toBeVisible();
   expect(page.url()).not.toContain("job=");
+});
+
+test("a terminal partial search keeps its offer and explains the exhausted candidate", async ({ page, context }) => {
+  const state = job({ state: "Partial", reason: "CandidateDeadline", processed: 2, rejected: {} });
+  await backend(context, {
+    handle: (route, call) => {
+      if (call === `GET /matching-jobs/${jobId}`) return route.fulfill({ json: state });
+      if (call === `GET /matching-jobs/${jobId}/recommendations`) {
+        return route.fulfill({ json: { items: [offer], nextCursor: null, totalCount: 1 } });
+      }
+      return basics[call] ? route.fulfill({ json: basics[call] }) : problem(route, 404, "NotFound");
+    },
+  });
+  await page.goto(`/carrier/matching?tab=trip&trip=${id}&job=${jobId}`);
+  await expect(page.getByText("Часть грузов осталась без оценки")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Продолжить" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Оборудование в ящиках/ })).toBeVisible();
 });
 
 test("a carrier applies for one of the offers", async ({ page, context }) => {

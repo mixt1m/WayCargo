@@ -20,6 +20,7 @@ internal interface IGeoapifyState
     Task WriteAsync(string key, byte[] value, CancellationToken ct);
     Task<TimeSpan> ReserveAsync(int credits, CancellationToken ct);
     Task ChargeAsync(int credits, CancellationToken ct);
+    Task DeferAsync(TimeSpan delay, bool rateLimited, CancellationToken ct);
 }
 
 internal sealed class GeoapifyTransport(
@@ -46,7 +47,7 @@ internal sealed class GeoapifyTransport(
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new ContractFailure(ErrorCodes.ProviderUnavailable);
+            throw new ContractFailure(ErrorCodes.ProviderUnavailable, reason: RoutingFailureReasons.ProviderTimeout);
         }
     }
 
@@ -112,7 +113,8 @@ internal sealed class GeoapifyTransport(
                     int extra = surcharge(result);
                     if (extra > 0)
                     {
-                        await state.ChargeAsync(extra, ct);
+                        // The provider already answered, so account for observed distance even if the caller cancelled.
+                        await state.ChargeAsync(extra, CancellationToken.None);
                         Surcharges.Add(extra, new KeyValuePair<string, object?>("operation", operation));
                     }
 
@@ -147,6 +149,11 @@ internal sealed class GeoapifyTransport(
                 var retryAfter = response.Headers.RetryAfter;
                 retryDelay = retryAfter?.Delta ??
                     (retryAfter?.Date is { } date ? date - clock.GetUtcNow() : Backoff(attempt));
+                if (retryDelay > TimeSpan.Zero && (reason == RoutingFailureReasons.ProviderRateLimit ||
+                    response.StatusCode == HttpStatusCode.ServiceUnavailable && retryAfter is not null))
+                {
+                    await state.DeferAsync(retryDelay, reason == RoutingFailureReasons.ProviderRateLimit, CancellationToken.None);
+                }
             }
             catch (HttpRequestException)
             {

@@ -36,6 +36,7 @@ x-routing: &routing
   Geoapify__BudgetScope: "${GEOAPIFY_BUDGET_SCOPE:-demo}"
   Geoapify__RequestsPerSecond: "${GEOAPIFY_REQUESTS_PER_SECOND:-0}"
   Geoapify__DailyCreditBudget: "${GEOAPIFY_DAILY_CREDIT_BUDGET:-0}"
+  Geoapify__DailyCreditHeadroom: "${GEOAPIFY_DAILY_CREDIT_HEADROOM:-0}"
   Geoapify__CacheTtl: "${GEOAPIFY_CACHE_TTL:-00:00:00}"
 
 services:
