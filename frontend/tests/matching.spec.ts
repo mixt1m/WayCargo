@@ -462,7 +462,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 80
     await expect(dialog.getByText(publishedDetails.shipperDisplayName)).toBeVisible();
     await expect(dialog.getByText("Характеристики грузовых мест")).toBeVisible();
     await expect(dialog.getByText(/4 шт. · 1200 × 800 × 1000 мм · 200 кг за место/)).toBeVisible();
-    await expect(dialog.getByText(/XYZ, YXZ.*300 кг.*2 до 8 °C.*Сухое хранение/)).toBeVisible();
+    await expect(dialog.getByText(/Не кантовать\. Можно поворачивать горизонтально.*300 кг.*2 до 8 °C.*Сухое хранение/)).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "Расписание с грузом" })).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "Деньги и место" })).toBeVisible();
     await expect(dialog.getByText("−20 мин", { exact: true })).toBeVisible();

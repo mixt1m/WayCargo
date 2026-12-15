@@ -53,6 +53,7 @@ public static class ApiHost
 
         services.AddIdentityModule(configuration)
             .AddCargoModule(configuration)
+            .AddCargoDescription(configuration)
             .AddOrdersModule(configuration)
             .AddDocumentsModule(configuration)
             .AddTrackingStorage(configuration.GetSection("Tracking").Get<TrackingOptions>())
@@ -168,6 +169,7 @@ public static class ApiHost
         app.MapIdentity();
         app.MapIdentityAdministration();
         app.MapCargo();
+        app.MapCargoDescription();
         app.MapFleet();
         app.MapRoutingGeocoding(geocodingPolicy);
         app.MapTrips();

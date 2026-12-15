@@ -93,8 +93,7 @@ function checkVisit(visit: VisitForm, path: "pickup" | "delivery", errors: FormE
 }
 
 export function validateCargo(form: CargoFormValue): FormErrors {
-  const errors: FormErrors = {};
-  if (!form.title.trim() || form.title.length > 120) errors.title = "Укажите название, до 120 символов.";
+  const errors = validateCharacteristics(form);
   if (form.description.length > 2000) errors.description = "Не больше 2000 символов.";
   if (!decimal(form.price, 2, 0.01, 1e9)) errors.price = "Укажите цену в рублях больше нуля.";
   checkVisit(form.pickup, "pickup", errors);
@@ -104,6 +103,12 @@ export function validateCargo(form: CargoFormValue): FormErrors {
     errors["delivery.window"] = "Выгрузка должна закончиться после начала погрузки.";
   }
 
+  return errors;
+}
+
+function validateCharacteristics(form: CargoFormValue, requireTopMass = true): FormErrors {
+  const errors: FormErrors = {};
+  if (!form.title.trim() || form.title.length > 120) errors.title = "Укажите название, до 120 символов.";
   let pieces = 0;
   form.groups.forEach((group, index) => {
     const path = `groups[${index}]`;
@@ -120,7 +125,9 @@ export function validateCargo(form: CargoFormValue): FormErrors {
       if (!decimal(group.volume, 9, 0.000000001, 1000)) add("declaredVolumeM3", "Объём одного места в м³, больше нуля.");
     }
     // Without this limit the load calculation cannot place anything on top and refuses the cargo.
-    if (group.stackable && !decimal(group.maxTopMassKg, 3, 0, 1_000_000)) add("maxTopMassKg", "Укажите, сколько кг можно поставить сверху.");
+    if (group.stackable && (requireTopMass || group.maxTopMassKg.trim()) && !decimal(group.maxTopMassKg, 3, 0, 1_000_000)) {
+      add("maxTopMassKg", "Укажите, сколько кг можно поставить сверху.");
+    }
     if (group.minCelsius.trim() || group.maxCelsius.trim()) {
       const [min, max] = [group.minCelsius, group.maxCelsius].map(value => decimal(value, 1, -60, 60));
       if (!min || !max || Number(min) > Number(max)) add("requiredTemperature", "Укажите обе границы от −60 до 60 °C.");
@@ -141,6 +148,29 @@ function visitBody(visit: VisitForm): Schemas["CargoVisit"] {
   };
 }
 
+function groupCharacteristics(group: GroupForm) {
+  return {
+    quantity: Number(normalize(group.quantity)), massKg: normalize(group.massKg),
+    size: group.box ? {
+      lengthMm: Number(normalize(group.length)), widthMm: Number(normalize(group.width)), heightMm: Number(normalize(group.height)),
+    } : undefined,
+    declaredVolumeM3: group.box ? null : normalize(group.volume),
+    allowedOrientations: group.orientations, stackable: group.stackable,
+    maxTopMassKg: group.stackable ? normalize(group.maxTopMassKg) || null : null, uniformMass: group.uniformMass,
+    constraintsKnown: group.constraintsKnown,
+    requiredTemperature: group.minCelsius.trim()
+      ? { minCelsius: normalize(group.minCelsius), maxCelsius: normalize(group.maxCelsius) } : undefined,
+  };
+}
+
+export function descriptionRequest(form: CargoFormValue): Schemas["CargoDescriptionRequest"] | undefined {
+  if (Object.keys(validateCharacteristics(form, false)).length > 0) return undefined;
+  return {
+    title: form.title.trim(),
+    groups: form.groups.map(group => ({ cuboid: group.box, ...groupCharacteristics(group) })),
+  };
+}
+
 // Expects a form without validation errors.
 export function toBody(form: CargoFormValue) {
   const [rubles, kopecks = ""] = normalize(form.price).split(".");
@@ -149,16 +179,7 @@ export function toBody(form: CargoFormValue) {
     price: { amount: `${rubles}.${kopecks.padEnd(2, "0")}`, currency: "RUB" as const },
     pickup: visitBody(form.pickup), delivery: visitBody(form.delivery),
     groups: form.groups.map(group => ({
-      id: group.id ?? null, quantity: Number(normalize(group.quantity)), shape: group.box ? "Cuboid" : group.shape.trim(),
-      size: group.box ? {
-        lengthMm: Number(normalize(group.length)), widthMm: Number(normalize(group.width)), heightMm: Number(normalize(group.height)),
-      } : undefined,
-      declaredVolumeM3: group.box ? null : normalize(group.volume), massKg: normalize(group.massKg),
-      allowedOrientations: group.orientations, stackable: group.stackable,
-      maxTopMassKg: group.stackable ? normalize(group.maxTopMassKg) : null, uniformMass: group.uniformMass,
-      constraintsKnown: group.constraintsKnown,
-      requiredTemperature: group.minCelsius.trim()
-        ? { minCelsius: normalize(group.minCelsius), maxCelsius: normalize(group.maxCelsius) } : undefined,
+      id: group.id ?? null, shape: group.box ? "Cuboid" : group.shape.trim(), ...groupCharacteristics(group),
       tags: splitTags(group.tags), incompatibleTags: splitTags(group.incompatibleTags),
     })),
   };

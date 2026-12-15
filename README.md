@@ -32,6 +32,7 @@ dotnet run --project src/Host/WayCargo.Api --launch-profile https
 
 - [ТЗ 2.1](FreightPlatform_TZ_Architecture_v2.1.md) определяет сценарии, правила, данные, API, испытания и очередь работ A/B (§17).
 - [Дополнение 2.3](FreightPlatform_TZ_Amendment_v2.3.md) фиксирует редактирование рейсов, гибкий финиш с сохранением обязательных точек, начало и досрочное завершение рейсов (R05.1.1–R05.1.4).
+- [Дополнение 2.4](FreightPlatform_TZ_Amendment_v2.4.md) фиксирует отображение грузовых мест и подготовку черновика описания в R07.2. [Подключение и smoke GigaChat](docs/cargo/gigachat.md)
 - [Контракты v1](docs/api/module-contracts.md) задают сигнатуры, снимки, права, ошибки и транзакционные условия для независимой разработки.
 - Причины решений описаны в ADR по [границам модулей](docs/adr/0001-module-boundaries.md), [Geoapify](docs/adr/0002-geoapify.md), [отбору кандидатов](docs/adr/0003-matching.md), [укладке](docs/adr/0004-packing.md) и [подтверждению отклика](docs/adr/0006-application-approval.md).
 - [Редакция 2.0](FreightPlatform_TZ_Architecture_v2.0.md) сохранена для истории.

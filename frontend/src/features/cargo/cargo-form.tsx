@@ -15,8 +15,9 @@ import { timeZoneLabel } from "@/lib/time-zones";
 import { useFormErrors, type FormErrors } from "@/lib/use-form-errors";
 import { api } from "@/session/session";
 import { loadCargo, type LoadedCargo } from "./cargo-api";
+import { AI_DESCRIPTION_NOTICE, CargoDescriptionSuggestion } from "./cargo-description-suggestion";
 import {
-  canTip, emptyCargo, emptyGroup, isEditable, serverErrors, tipping, toBody, toForm, validateCargo,
+  canTip, descriptionRequest, emptyCargo, emptyGroup, isEditable, serverErrors, tipping, toBody, toForm, validateCargo,
   type GroupForm, type VisitForm,
 } from "./cargo-model";
 
@@ -40,6 +41,10 @@ export function CargoForm({ initial }: { initial?: LoadedCargo }) {
   const [etag, setEtag] = useState(initial?.etag);
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [usedAiDescription, setUsedAiDescription] = useState(false);
+  const aiRequest = descriptionRequest(form);
+  const aiRequestKey = aiRequest && JSON.stringify([aiRequest, form.groups.map(group =>
+    [group.box ? null : group.shape, group.tags, group.incompatibleTags])]);
   const id = initial?.cargo.id;
   const setVisit = (name: "pickup" | "delivery") => (change: Partial<VisitForm>) =>
     setForm(current => ({ ...current, [name]: { ...current[name], ...change } }));
@@ -90,6 +95,9 @@ export function CargoForm({ initial }: { initial?: LoadedCargo }) {
       <FormField id="description" label="Описание" description="Видно всем перевозчикам. Не указывайте здесь телефон и точный адрес" error={errors.description}>
         {props => <Textarea {...props} value={form.description} rows={3} maxLength={2000} onChange={event => setForm({ ...form, description: event.target.value })} />}
       </FormField>
+      {usedAiDescription && form.description && <p className="muted text-small">{AI_DESCRIPTION_NOTICE}</p>}
+      <CargoDescriptionSuggestion key={aiRequestKey} body={aiRequest} hasDescription={!!form.description.trim()}
+        onUse={description => { setForm(current => ({ ...current, description })); setUsedAiDescription(true); }} />
     </Card>
     <div className="two-columns">
       <VisitFields title="Погрузка" path="pickup" value={form.pickup} errors={errors} onChange={setVisit("pickup")} />

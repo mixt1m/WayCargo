@@ -139,6 +139,14 @@ services:
       Identity__Smtp__Host: mail
       Identity__Smtp__Port: 1025
       Identity__Smtp__PublicBaseUrl: "${WAYCARGO_PUBLIC_URL:-http://localhost:3000}"
+      GigaChat__Enabled: "${GIGACHAT_ENABLED:-false}"
+      GigaChat__AuthorizationKey: "${GIGACHAT_AUTHORIZATION_KEY:-}"
+      GigaChat__Scope: "${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}"
+      GigaChat__Model: "${GIGACHAT_MODEL:-GigaChat-2}"
+      GigaChat__TimeoutSeconds: "${GIGACHAT_TIMEOUT_SECONDS:-20}"
+      GigaChat__QueueLimit: "${GIGACHAT_QUEUE_LIMIT:-2}"
+      GigaChat__RequestsPerUserPerMinute: "${GIGACHAT_REQUESTS_PER_USER_PER_MINUTE:-3}"
+      GigaChat__RequestsPerDay: "${GIGACHAT_REQUESTS_PER_DAY:-200}"
     volumes: [data-protection:/var/lib/waycargo/data-protection]
     depends_on:
       migrator: {condition: service_completed_successfully}

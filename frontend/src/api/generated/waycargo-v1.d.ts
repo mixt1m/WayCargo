@@ -227,6 +227,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/cargo-description": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["CargoGenerateDescription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -1737,6 +1753,27 @@ export interface components {
             tags: components["schemas"]["ImmutableArrayOfstring"];
             volumeM3: string;
         };
+        CargoDescriptionGroup: {
+            allowedOrientations: components["schemas"]["ImmutableArrayOfOrientation"];
+            constraintsKnown: boolean;
+            cuboid: boolean;
+            declaredVolumeM3?: null | string;
+            massKg: string;
+            maxTopMassKg?: null | string;
+            /** Format: int32 */
+            quantity: number;
+            requiredTemperature?: null | components["schemas"]["Temperature"];
+            size?: null | components["schemas"]["SizeMm"];
+            stackable: boolean;
+            uniformMass: boolean;
+        };
+        CargoDescriptionRequest: {
+            groups: components["schemas"]["ImmutableArrayOfCargoDescriptionGroup"];
+            title: string;
+        };
+        CargoDescriptionResponse: {
+            description: string;
+        };
         CargoDetails: {
             /** Format: uuid */
             assignedOrderId: null | string;
@@ -2009,6 +2046,7 @@ export interface components {
         ImmutableArrayOfBusinessRole: components["schemas"]["BusinessRole"][];
         ImmutableArrayOfCargoCard: components["schemas"]["CargoCard"][];
         ImmutableArrayOfCargoCardGroup: components["schemas"]["CargoCardGroup"][];
+        ImmutableArrayOfCargoDescriptionGroup: components["schemas"]["CargoDescriptionGroup"][];
         ImmutableArrayOfCargoDetails: components["schemas"]["CargoDetails"][];
         ImmutableArrayOfCargoGroupDetails: components["schemas"]["CargoGroupDetails"][];
         ImmutableArrayOfCargoGroupForm: components["schemas"]["CargoGroupForm"][];
@@ -3880,6 +3918,102 @@ export interface operations {
             };
             /** @description Precondition Required */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    CargoGenerateDescription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CargoDescriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CargoDescriptionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
